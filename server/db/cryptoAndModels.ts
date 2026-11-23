@@ -2,14 +2,10 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import {
-  deduplicateModelIds,
-  isAuxiliaryOrEmbeddingModel,
-  isNomicEmbeddingModel,
-  isOcrModelId
-} from '../../src/utils/rag';
+import { deduplicateModelIds, isAuxiliaryOrEmbeddingModel, isNomicEmbeddingModel } from '../../src/utils/modelIdResolver';
 import { APP_ENV, ensureModelsDirectory, WORKSPACE_ROOT } from '../config/env';
 import { classifyGgufRole } from './ggufMetadata';
+import { SECURITY_DEFAULTS } from '../../src/data/runtimeDefaults';
 
 export interface DiscoveredGgufFile {
   id: string;
@@ -28,7 +24,6 @@ export function scanLocalFilesystemModels(): {
   chatIds: string[];
   nonChatIds: string[];
   ggufFiles: DiscoveredGgufFile[];
-  ocrFiles: DiscoveredGgufFile[];
   embeddingModels: string[];
   embeddingFiles: DiscoveredGgufFile[];
   octoHeartModel: string | null;
@@ -38,7 +33,6 @@ export function scanLocalFilesystemModels(): {
   const chatIds: string[] = [];
   const nonChatIds: string[] = [];
   const ggufFiles: DiscoveredGgufFile[] = [];
-  const ocrFiles: DiscoveredGgufFile[] = [];
   const embeddingFiles: DiscoveredGgufFile[] = [];
   const seenFileNames = new Set<string>();
   const primaryDir = ensureModelsDirectory();
@@ -94,16 +88,13 @@ export function scanLocalFilesystemModels(): {
           quantization: extractQuantTag(baseFile)
         };
 
-        // GGUF metadata decides projector/embedding/chat; filenames only mark OCR purpose and files with unreadable headers.
+        // GGUF metadata decides projector/embedding/chat; filenames only classify files with unreadable headers.
         const role = classifyGgufRole(fullPath);
         if (role === 'projector') {
           nonChatIds.push(baseFile);
         } else if (role === 'embedding') {
           nonChatIds.push(baseFile);
           embeddingFiles.push(entryRecord);
-        } else if (isOcrModelId(baseFile) || lowerName.includes('olmocr')) {
-          nonChatIds.push(baseFile);
-          if (!lowerName.includes('olmocr') && !lowerName.includes('mmproj')) ocrFiles.push(entryRecord);
         } else if (role === 'chat' || !isAuxiliaryOrEmbeddingModel(baseFile)) {
           chatIds.push(baseFile);
           rawDiskModels.push(baseFile);
@@ -135,7 +126,6 @@ export function scanLocalFilesystemModels(): {
     chatIds,
     nonChatIds,
     ggufFiles,
-    ocrFiles,
     embeddingModels,
     embeddingFiles,
     octoHeartModel: preferredHeart ? preferredHeart.fileName : null,
@@ -145,7 +135,7 @@ export function scanLocalFilesystemModels(): {
 
 export function hashPassphrase(passphrase: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.pbkdf2Sync(passphrase, salt, 100_000, 32, 'sha256').toString('hex');
+  const derived = crypto.pbkdf2Sync(passphrase, salt, SECURITY_DEFAULTS.pbkdf2Iterations, SECURITY_DEFAULTS.pbkdf2KeyBytes, SECURITY_DEFAULTS.pbkdf2Digest).toString('hex');
   return `${salt}:${derived}`;
 }
 
@@ -162,7 +152,7 @@ export function verifyPassphrase(passphrase: string, storedHash: string): boolea
     }
     const [salt, expectedHex] = storedHash.split(':');
     if (!salt || !expectedHex) return false;
-    const derivedHex = crypto.pbkdf2Sync(passphrase, salt, 100_000, 32, 'sha256').toString('hex');
+    const derivedHex = crypto.pbkdf2Sync(passphrase, salt, SECURITY_DEFAULTS.pbkdf2Iterations, SECURITY_DEFAULTS.pbkdf2KeyBytes, SECURITY_DEFAULTS.pbkdf2Digest).toString('hex');
     const a = Buffer.from(derivedHex, 'hex');
     const b = Buffer.from(expectedHex, 'hex');
     return a.length === b.length && crypto.timingSafeEqual(a, b);
@@ -174,7 +164,7 @@ export function verifyPassphrase(passphrase: string, storedHash: string): boolea
 export interface EncryptedVaultEnvelope {
   encryptedVault: true;
   algorithm: 'AES-256-GCM';
-  kdf: 'PBKDF2-SHA256-100000';
+  kdf: typeof SECURITY_DEFAULTS.vaultKdf;
   saltHex: string;
   ivHex: string;
   authTagHex: string;
@@ -192,7 +182,7 @@ export function encryptVaultSnapshot(
 ): EncryptedVaultEnvelope {
   const salt = crypto.randomBytes(16);
   const iv = crypto.randomBytes(12);
-  const key = crypto.pbkdf2Sync(passphrase, salt, 100_000, 32, 'sha256');
+  const key = crypto.pbkdf2Sync(passphrase, salt, SECURITY_DEFAULTS.pbkdf2Iterations, SECURITY_DEFAULTS.pbkdf2KeyBytes, SECURITY_DEFAULTS.pbkdf2Digest);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const encrypted = Buffer.concat([cipher.update(plaintextJson, 'utf8'), cipher.final()]);
   const authTag = cipher.getAuthTag();
@@ -205,7 +195,7 @@ export function encryptVaultSnapshot(
   return {
     encryptedVault: true,
     algorithm: 'AES-256-GCM',
-    kdf: 'PBKDF2-SHA256-100000',
+    kdf: SECURITY_DEFAULTS.vaultKdf,
     saltHex,
     ivHex,
     authTagHex,
@@ -227,7 +217,7 @@ export function decryptVaultSnapshot(
   const authTag = Buffer.from(envelope.authTagHex || envelope.authTag || '', 'hex');
   const ciphertext = Buffer.from(envelope.ciphertextHex || envelope.ciphertext || '', 'hex');
 
-  const key = crypto.pbkdf2Sync(passphrase, salt, 100_000, 32, 'sha256');
+  const key = crypto.pbkdf2Sync(passphrase, salt, SECURITY_DEFAULTS.pbkdf2Iterations, SECURITY_DEFAULTS.pbkdf2KeyBytes, SECURITY_DEFAULTS.pbkdf2Digest);
   const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
   decipher.setAuthTag(authTag);
 

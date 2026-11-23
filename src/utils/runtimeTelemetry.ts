@@ -66,7 +66,6 @@ export interface RuntimeStatusResponse {
   models?: {
     chat: { selected: string; available: boolean; error?: string; action?: string };
     embedding: { selected: string; available: boolean; error?: string; action?: string };
-    ocr: { available: boolean; model?: string; projector?: string; error?: string; action?: string };
   };
 }
 

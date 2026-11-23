@@ -18,13 +18,12 @@ import {
 } from '../llamacpp/llamaCppTtl';
 import { resolveModelConfig } from '../db/modelConfigs';
 import { resolveEmbeddingModel } from '../llamacpp/embeddingRetrieval';
-import { findGlmOcrModel } from './glmOcr';
 import {
   ensureLlamaRouter,
   refreshLlamaRouterStatus,
   type LlamaRouterStatus
 } from '../llamacpp/llamaRouter';
-import { sanitizeLoopbackEndpoint } from '../../src/utils/rag';
+import { sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
 import { toAppErrorPayload } from '../../src/utils/appErrors';
 import { getTtsStatus } from '../tts/kokoroTtsEngine';
 
@@ -124,11 +123,10 @@ export function registerRuntimeRoutes(
     let models: {
       chat: { selected: string; available: boolean; error?: string; action?: string };
       embedding: { selected: string; available: boolean; error?: string; action?: string };
-      ocr: { available: boolean; model?: string; projector?: string; error?: string; action?: string };
       tts: { available: boolean; model?: string; voice?: string; speed?: number; error?: string; action?: string };
     } | undefined;
     if (req.query.includeModelChecks === 'true') {
-      const embeddingModel = localDb.ragConfig.embeddingModel || '';
+      const embeddingModel = localDb.memoryEmbeddingConfig.embeddingModel || '';
       let embeddingAvailable = false;
       let embeddingError: string | undefined;
       try {
@@ -137,20 +135,6 @@ export function registerRuntimeRoutes(
         embeddingError = error instanceof Error ? error.message : String(error);
       }
       const chatModel = resolveModelFileOnDisk(modelId);
-      let ocr: { available: boolean; model?: string; projector?: string; error?: string; action?: string };
-      try {
-        const ocrModel = await findGlmOcrModel(undefined, localDb.ragConfig.ocrModel || '');
-        ocr = {
-          available: true,
-          model: path.basename(ocrModel.model),
-          projector: path.basename(ocrModel.projector)
-        };
-      } catch (error) {
-        ocr = {
-          available: false,
-          error: error instanceof Error ? error.message : String(error)
-        };
-      }
       const ttsSnapshot = getTtsStatus(
         localDb.engineSettings.ttsModelId,
         localDb.engineSettings.ttsVoice,
@@ -167,9 +151,8 @@ export function registerRuntimeRoutes(
           selected: embeddingModel,
           available: embeddingAvailable,
           error: embeddingAvailable ? undefined : embeddingError || `Selected Nomic embedding model "${embeddingModel || '(none selected)'}" was not found in ${modelsDir}.`,
-          action: embeddingAvailable ? undefined : `Select or place an available Nomic model in ${modelsDir} via Settings > Knowledge.`
+          action: embeddingAvailable ? undefined : `Select or place an available Nomic model in ${modelsDir} via Settings > Memory.`
         },
-        ocr,
         tts: {
           available: ttsSnapshot.available,
           model: ttsSnapshot.modelId || undefined,
@@ -179,9 +162,6 @@ export function registerRuntimeRoutes(
           action: ttsSnapshot.action
         }
       };
-      if (!ocr.available) {
-        ocr.action = `Place a compatible GLM-OCR GGUF and its matching mmproj file together in ${modelsDir}.`;
-      }
     }
     res.setHeader('Cache-Control', 'no-store');
     res.json({

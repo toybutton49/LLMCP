@@ -1,24 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { Activity, Cpu, BookOpen, HardDrive } from 'lucide-react';
-import {
-  LocalProviderId,
-  WorkbenchAccentId,
-  UiDensityId,
-  WorkspaceBranding,
-  deduplicateModelIds
-} from '../utils/rag';
-import { DEFAULT_LLAMA_CPP_BASE_URL } from '../utils/rag';
+import { Activity, Cpu, Brain, HardDrive } from 'lucide-react';
+import { LocalProviderId, WorkbenchAccentId, UiDensityId, WorkspaceBranding, MemoryEmbeddingConfig } from '../utils/workspaceTypes';
+import { deduplicateModelIds } from '../utils/modelIdResolver';
+import { DEFAULT_LLAMA_CPP_BASE_URL } from '../utils/endpointSecurity';
 import { GENERATION_DEFAULTS, TTS_DEFAULTS } from '../data/runtimeDefaults';
 import { ProviderOption } from './ChatView';
-import { RagConfigState } from './rag/RagView';
-import { RagContextSettings } from './settings/RagContextSettings';
-import { OcrModelSettings } from './settings/OcrModelSettings';
+import { MemoryEmbeddingSettings } from './settings/MemoryEmbeddingSettings';
 import { LlamaCppEngineSettings } from './settings/LlamaCppEngineSettings';
 import { SecurityAndSnapshotsSettings } from './settings/SecurityAndSnapshotsSettings';
 import { DatabaseQuerySettings } from './settings/DatabaseQuerySettings';
 import { TtsModelSettings } from './settings/TtsModelSettings';
 import { OrchestratorSettingsSection } from './orchestrator/OrchestratorSettingsSection';
-import type { SystemPromptTemplate } from '../data/seedData';
+import { saveWorkspaceSettings } from '../utils/workspaceRevision';
 
 interface SettingsPayload {
   activePort: number;
@@ -39,7 +32,7 @@ interface SettingsPayload {
   uiDensity: UiDensityId;
   customGgufModels: string[];
   branding?: WorkspaceBranding;
-  ragConfig: RagConfigState;
+  memoryEmbeddingConfig: MemoryEmbeddingConfig;
   storagePath: string;
   databaseFilePath?: string;
 }
@@ -50,14 +43,10 @@ interface SettingsViewProps {
   activeModelId: string;
   activeChatModelId: string;
   defaultTemperature: number;
-  promptTemplates?: SystemPromptTemplate[];
-  activeSystemPrompt?: string;
-  onSelectPersona?: (template: SystemPromptTemplate) => void;
   onApplyGlobalWorkflowSettings?: (next: {
     llamaCppBaseUrl?: string;
     activeModelId: string;
     defaultTemperature: number;
-    systemInstruction?: string;
     thinkingEnabled: boolean;
     reasoningEffort: 'low' | 'medium' | 'high';
     thinkingBudget?: number;
@@ -69,7 +58,7 @@ interface SettingsViewProps {
   }) => void;
   modelTtlSeconds?: number;
   onUpdateModelTtl?: (seconds: number) => void;
-  ragConfig: RagConfigState;
+  memoryEmbeddingConfig: MemoryEmbeddingConfig;
   branding: WorkspaceBranding;
   onUpdateBranding: (updates: Partial<WorkspaceBranding>) => void;
   darkMode: boolean;
@@ -84,7 +73,7 @@ interface SettingsViewProps {
     temperature?: number
   ) => void;
   onSelectActiveChatModel: (modelId: string) => void;
-  onUpdateRagConfig: (updates: Partial<RagConfigState>) => void;
+  onUpdateMemoryEmbeddingConfig: (updates: Partial<MemoryEmbeddingConfig>) => void;
   onRefreshProviders: () => void;
   onExportWorkspaceJson: () => void;
   onImportWorkspaceJson: (jsonText: string) => void;
@@ -100,24 +89,21 @@ interface SettingsViewProps {
   }) => void;
 }
 
-type SettingsCategory = 'model' | 'knowledge' | 'storage' | 'diagnostics';
+type SettingsCategory = 'model' | 'memory' | 'storage' | 'diagnostics';
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   providers,
   activeModelId,
   activeChatModelId,
   defaultTemperature,
-  promptTemplates = [],
-  activeSystemPrompt = '',
-  onSelectPersona,
   onApplyGlobalWorkflowSettings,
   modelTtlSeconds = 1800,
   onUpdateModelTtl,
-  ragConfig,
+  memoryEmbeddingConfig,
   branding,
   onSelectGlobalProviderAndModel,
   onSelectActiveChatModel,
-  onUpdateRagConfig,
+  onUpdateMemoryEmbeddingConfig,
   onRefreshProviders,
   onExportWorkspaceJson,
   onImportWorkspaceJson,
@@ -158,7 +144,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     llamaCppBaseUrl: string;
     activeModelId: string;
     defaultTemperature: number;
-    systemInstruction?: string;
     thinkingEnabled: boolean;
     reasoningEffort: 'low' | 'medium' | 'high';
     thinkingBudget?: number;
@@ -168,32 +153,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     maxTokens: number;
     repeatPenalty: number;
   }) => {
-    const response = await fetch('/api/settings/keys', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        activeProviderId: 'llamacpp',
-        activeModelId: next.activeModelId,
-        llamaCppBaseUrl: next.llamaCppBaseUrl,
-        defaultTemperature: next.defaultTemperature,
-        thinkingEnabled: next.thinkingEnabled,
-        reasoningEffort: next.reasoningEffort,
-        thinkingBudget: next.thinkingBudget,
-        modelTtlSeconds: next.modelTtlSeconds,
-        topP: next.topP,
-        maxTokens: next.maxTokens,
-        repeatPenalty: next.repeatPenalty
-      })
+    await saveWorkspaceSettings<{ settings: SettingsPayload }>({
+      activeProviderId: 'llamacpp',
+      activeModelId: next.activeModelId,
+      llamaCppBaseUrl: next.llamaCppBaseUrl,
+      defaultTemperature: next.defaultTemperature,
+      thinkingEnabled: next.thinkingEnabled,
+      reasoningEffort: next.reasoningEffort,
+      thinkingBudget: next.thinkingBudget,
+      modelTtlSeconds: next.modelTtlSeconds,
+      topP: next.topP,
+      maxTokens: next.maxTokens,
+      repeatPenalty: next.repeatPenalty
+    }, (result) => {
+      setSettingsData(result.settings);
+      if (typeof next.modelTtlSeconds === 'number') onUpdateModelTtl?.(next.modelTtlSeconds);
+      onApplyGlobalWorkflowSettings?.(next);
+      if (!onApplyGlobalWorkflowSettings) onSelectGlobalProviderAndModel('llamacpp', next.activeModelId, next.defaultTemperature);
     });
-    if (!response.ok) {
-      const result = await response.json().catch(() => ({}));
-      throw new Error(result.error || `Settings could not be saved (${response.status}).`);
-    }
-    const result = await response.json() as { settings: SettingsPayload };
-    setSettingsData(result.settings);
-    if (typeof next.modelTtlSeconds === 'number') onUpdateModelTtl?.(next.modelTtlSeconds);
-    onApplyGlobalWorkflowSettings?.(next);
-    onSelectGlobalProviderAndModel('llamacpp', next.activeModelId, next.defaultTemperature);
     onRefreshProviders();
     fetchSettings();
   };
@@ -223,16 +200,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleAddModel = async (name: string) => {
     const next = Array.from(new Set([name, ...allModels]));
-    const response = await fetch('/api/settings/keys', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        activeProviderId: 'llamacpp',
-        activeModelId: name,
-        customGgufModels: next
-      })
+    await saveWorkspaceSettings({
+      activeProviderId: 'llamacpp',
+      activeModelId: name,
+      customGgufModels: next
     });
-    if (!response.ok) throw new Error(`Model selection could not be saved (${response.status}).`);
     onSelectGlobalProviderAndModel('llamacpp', name, defaultTemperature);
     onRefreshProviders();
     fetchSettings();
@@ -241,34 +213,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleRemoveModel = async (name: string) => {
     const next = allModels.filter((m) => m !== name);
     const nextActive = activeModelId === name ? next[0] || '' : activeModelId;
-    const response = await fetch('/api/settings/keys', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        activeProviderId: 'llamacpp',
-        activeModelId: nextActive,
-        customGgufModels: next
-      })
+    await saveWorkspaceSettings({
+      activeProviderId: 'llamacpp',
+      activeModelId: nextActive,
+      customGgufModels: next
     });
-    if (!response.ok) throw new Error(`Model selection could not be saved (${response.status}).`);
     onSelectGlobalProviderAndModel('llamacpp', nextActive, defaultTemperature);
     onRefreshProviders();
     fetchSettings();
   };
 
   const handleSaveStoragePaths = async (paths: { databaseFilePath: string }) => {
-    const response = await fetch('/api/settings/keys', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(paths)
-    });
-    if (!response.ok) throw new Error(`Storage settings could not be saved (${response.status}).`);
+    await saveWorkspaceSettings(paths);
     fetchSettings();
   };
 
   const categories: Array<{ id: SettingsCategory; label: string; icon: React.ReactNode }> = [
     { id: 'model', label: 'Model', icon: <Cpu className="w-4 h-4" /> },
-    { id: 'knowledge', label: 'Knowledge', icon: <BookOpen className="w-4 h-4" /> },
+    { id: 'memory', label: 'Memory', icon: <Brain className="w-4 h-4" /> },
     { id: 'storage', label: 'Data & Security', icon: <HardDrive className="w-4 h-4" /> },
     { id: 'diagnostics', label: 'Diagnostics', icon: <Activity className="w-4 h-4" /> }
   ];
@@ -282,7 +244,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Settings
             </h1>
             <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-              Centralized control for auto-discovered chat models, active persona, generation parameters, built-in OCR/embeddings, and security.
+              Configure the local chat model, persistent memory embeddings, workspace storage, and diagnostics.
             </p>
           </div>
         </div>
@@ -330,9 +292,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 maxTokens={settingsData?.maxTokens ?? GENERATION_DEFAULTS.maxTokens}
                 repeatPenalty={settingsData?.repeatPenalty ?? GENERATION_DEFAULTS.repeatPenalty}
                 models={allModels}
-                promptTemplates={promptTemplates}
-                activeSystemPrompt={activeSystemPrompt}
-                onSelectPersona={onSelectPersona}
                 onSaveSettings={handleSaveEngineSettings}
                 onSelectActiveModel={(modelId) => {
                   onSelectGlobalProviderAndModel('llamacpp', modelId);
@@ -365,12 +324,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {activeCategory === 'knowledge' && (
+        {activeCategory === 'memory' && (
           <div className="space-y-5">
-            <OcrModelSettings ragConfig={ragConfig} onUpdateRagConfig={onUpdateRagConfig} />
-            <RagContextSettings
-              ragConfig={ragConfig}
-              onUpdateRagConfig={onUpdateRagConfig}
+            <MemoryEmbeddingSettings
+              memoryEmbeddingConfig={memoryEmbeddingConfig}
+              onUpdateMemoryEmbeddingConfig={onUpdateMemoryEmbeddingConfig}
             />
           </div>
         )}

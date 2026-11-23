@@ -13,8 +13,9 @@
     "preview": "tsx server.ts --production",
     "clean": "node -e \"const fs = require('node:fs'); fs.rmSync('dist', { recursive: true, force: true }); fs.rmSync('server.js', { force: true });\"",
     "clean:data": "tsx scripts/clean-data.ts",
+    "clean:vectors": "tsx scripts/clean-vector-db.ts",
     "lint": "tsc --noEmit",
-    "test": "node -e \"const fs = require('node:fs'), cp = require('node:child_process'); process.exit(fs.existsSync('dev/run-tests.mjs') ? (cp.spawnSync(process.execPath, ['dev/run-tests.mjs'], { stdio: 'inherit' }).status ?? 1) : (cp.spawnSync(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit'], { stdio: 'inherit' }).status ?? 1));\""
+    "test": "node dev/run-tests.mjs"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.1.1",

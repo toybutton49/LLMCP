@@ -1,4 +1,4 @@
-import type { RetrievalHit } from '../utils/rag';
+
 import type { OrchestrateTurnResult } from '../orchestrators';
 
 type TurnTrace = OrchestrateTurnResult['trace'];
@@ -29,19 +29,6 @@ export function recordTokenStreamingStage(trace: TurnTrace, model: string, token
     summary: `Streamed ${tokens} tokens from ${model || 'local model'} in ${latencyMs}ms.`,
     details: { model, tokens }
   });
-}
-
-export function normalizeRagChunks(chunks: Record<string, unknown>[]): RetrievalHit[] {
-  return chunks.map((c, i) => ({
-    chunkId: typeof c.chunkId === 'string' ? c.chunkId : `rag-sse-${i}`,
-    docId: typeof c.docId === 'string' ? c.docId : `doc-${i}`,
-    docTitle: typeof c.docTitle === 'string' ? c.docTitle : 'File Repo Document',
-    category: typeof c.category === 'string' ? c.category : 'General',
-    chunkIndex: typeof c.chunkIndex === 'number' ? c.chunkIndex : i,
-    text: typeof c.text === 'string' ? c.text : '',
-    similarityScore:
-      typeof c.similarityScore === 'number' ? c.similarityScore : typeof c.score === 'number' ? c.score : 0.85
-  }));
 }
 
 export function parseChatStreamEvent(eventText: string): Record<string, any> | null {

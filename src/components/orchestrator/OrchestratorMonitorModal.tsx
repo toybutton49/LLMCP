@@ -13,12 +13,7 @@ import {
   OrchestratorDiagnosticReport,
   orchestrator
 } from '../../orchestrators';
-import {
-  LocalProviderId,
-  RagDocumentInput,
-  VaultFileEntry,
-  PluginDefinition
-} from '../../utils/rag';
+import { LocalProviderId } from '../../utils/workspaceTypes';
 import { useEscapeToClose } from '../../hooks/useEscapeToClose';
 
 interface OrchestratorMonitorModalProps {
@@ -27,9 +22,6 @@ interface OrchestratorMonitorModalProps {
   orchestratorInstance?: LLMCPOrchestrator;
   activeProviderId?: LocalProviderId;
   activeModelId?: string;
-  ragDocuments?: RagDocumentInput[];
-  vaultFiles?: VaultFileEntry[];
-  customPlugins?: PluginDefinition[];
 }
 
 export const OrchestratorMonitorModal: React.FC<OrchestratorMonitorModalProps> = ({
@@ -37,10 +29,7 @@ export const OrchestratorMonitorModal: React.FC<OrchestratorMonitorModalProps> =
   onClose,
   orchestratorInstance = orchestrator,
   activeProviderId = 'llamacpp',
-  activeModelId = 'local-model',
-  ragDocuments = [],
-  vaultFiles = [],
-  customPlugins = []
+  activeModelId = ''
 }) => {
   const [activeTab, setActiveTab] = useState<'trace' | 'modules' | 'diagnostics'>('modules');
   const [diagnosticReport, setDiagnosticReport] = useState<OrchestratorDiagnosticReport | null>(null);
@@ -56,9 +45,6 @@ export const OrchestratorMonitorModal: React.FC<OrchestratorMonitorModalProps> =
     setIsRunningDiagnostic(true);
     setTimeout(() => {
       const report = orchestratorInstance.runDiagnostics({
-        ragDocuments,
-        vaultFiles,
-        customPlugins,
         activeProviderId,
         activeModelId
       });
@@ -188,7 +174,7 @@ export const OrchestratorMonitorModal: React.FC<OrchestratorMonitorModalProps> =
                     <div className="text-xs font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
                       <span>{topology.mainHeart.name}</span>
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-accent-subtle text-accent">
-                        {topology.mainHeart.model || 'See Knowledge Settings'}
+                        {topology.mainHeart.model || 'See Memory Settings'}
                         {topology.mainHeart.dimensions !== null &&
                           topology.mainHeart.fallbackDimensions !== null &&
                           ` (${topology.mainHeart.dimensions}d / ${topology.mainHeart.fallbackDimensions}d)`}
@@ -298,7 +284,7 @@ export const OrchestratorMonitorModal: React.FC<OrchestratorMonitorModalProps> =
               <div className="flex items-center justify-between p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950">
                 <div>
                   <h3 className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
-                    Octopus 10-Arm Self-Test &amp; Baseline
+                    Octopus {topology.arms.length}-Arm Self-Test &amp; Baseline
                   </h3>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
                     Exercises every modular Arm Orchestrator in memory to measure latency and verify subsystem health.

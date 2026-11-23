@@ -4,12 +4,11 @@ import {
   CheckCircle2, AlertCircle, Clock
 } from 'lucide-react';
 import { GgufAndHardwareSection, DiscoveredGguf, AppSettings } from './GgufAndHardwareSection';
-import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS, RUNTIME_DEFAULTS } from '../../data/runtimeDefaults';
-import { DEFAULT_LLAMA_CPP_BASE_URL } from '../../utils/rag';
+import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS, RUNTIME_DEFAULTS, TELEMETRY_DEFAULTS } from '../../data/runtimeDefaults';
+import { DEFAULT_LLAMA_CPP_BASE_URL } from '../../utils/endpointSecurity';
 import { GlobalGenerationDefaultsSection } from './GlobalBrainDefaultsSection';
 import { useModelHardwareSettings } from './useModelHardwareSettings';
 import { persistGlobalModelSettings } from './persistGlobalModelSettings';
-import type { SystemPromptTemplate } from '../../data/seedData';
 
 const MAX_MODEL_UNLOAD_SECONDS = GENERATION_DEFAULTS.maxModelTtlSeconds;
 
@@ -34,14 +33,10 @@ export interface LlamaCppEngineSettingsProps {
   maxTokens?: number;
   repeatPenalty?: number;
   models?: string[];
-  promptTemplates?: SystemPromptTemplate[];
-  activeSystemPrompt?: string;
-  onSelectPersona?: (template: SystemPromptTemplate) => void;
   onSaveSettings?: (next: {
     llamaCppBaseUrl: string;
     activeModelId: string;
     defaultTemperature: number;
-    systemInstruction?: string;
     thinkingEnabled: boolean;
     reasoningEffort: 'low' | 'medium' | 'high';
     thinkingBudget?: number;
@@ -67,7 +62,6 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
     temperature: props.defaultTemperature ?? props.settings?.temperature ?? GENERATION_DEFAULTS.temperature,
     topP: props.topP ?? props.settings?.topP ?? GENERATION_DEFAULTS.topP,
     maxOutputTokens: props.maxTokens ?? props.settings?.maxOutputTokens ?? GENERATION_DEFAULTS.maxTokens,
-    systemInstruction: props.activeSystemPrompt ?? props.settings?.systemInstruction ?? '',
     enableThinking: props.thinkingEnabled ?? props.settings?.enableThinking ?? GENERATION_DEFAULTS.thinkingEnabled,
     reasoningEffort: props.reasoningEffort ?? props.settings?.reasoningEffort ?? GENERATION_DEFAULTS.reasoningEffort,
     thinkingBudget: props.thinkingBudget ?? props.settings?.thinkingBudget ?? GENERATION_DEFAULTS.thinkingBudget,
@@ -97,6 +91,7 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
     loadedModels: string[];
     availableModels: string[];
     discoveredGgufs: DiscoveredGguf[];
+    unloadModelId: string | null;
   } | null>(null);
   const [runtimeError, setRuntimeError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -128,7 +123,6 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
     targetModelId,
     effectiveSettings.llamaCppEndpoint || DEFAULT_LLAMA_CPP_BASE_URL,
     effectiveSettings.temperature,
-    effectiveSettings.systemInstruction || '',
     effectiveSettings.enableThinking,
     effectiveSettings.reasoningEffort || props.reasoningEffort || 'medium',
     effectiveSettings.thinkingBudget,
@@ -233,6 +227,7 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
         loadedModels: Array.isArray(data.loadedModels) ? data.loadedModels : [],
         availableModels: Array.isArray(data.availableModels) ? data.availableModels : [],
         discoveredGgufs: Array.isArray(localModels) ? localModels : [],
+        unloadModelId: typeof data.unloadModelId === 'string' ? data.unloadModelId : null,
       });
 
       setRuntimeError('');
@@ -242,7 +237,8 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
         managedByLlmcp: false,
         loadedModels: [],
         availableModels: [],
-        discoveredGgufs: []
+        discoveredGgufs: [],
+        unloadModelId: null
       });
       setRuntimeError(error instanceof Error ? error.message : 'Runtime status is unavailable.');
     } finally {
@@ -253,8 +249,12 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
   useEffect(() => {
     void fetchStatus();
     const onFocus = () => void fetchStatus();
+    const timer = setInterval(() => void fetchStatus(), TELEMETRY_DEFAULTS.routerPollIntervalMs);
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [effectiveSettings.llamaCppEndpoint]);
 
   const handleScanGgufDirectory = async () => {
@@ -316,15 +316,15 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
     setRuntimeError('');
     setActionLoading('unload-model');
     try {
-      const response = await fetch('/api/native/unload', { method: 'POST' });
+      const response = await fetch('/api/native/unload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modelId: status?.unloadModelId })
+      });
       const data = await response.json();
-      if (response.status === 409 && String(data.error || '').startsWith('No model is currently managed')) {
-        // Nothing to unload; just refresh so the UI shows the real state.
-        await fetchStatus();
-        return;
-      }
       if (!response.ok) throw new Error(data.error || `Model unload failed (${response.status}).`);
       await fetchStatus();
+      setSaveNotice({ message: data.message, kind: 'success' });
     } catch (error: unknown) {
       setRuntimeError(error instanceof Error ? error.message : 'Model unload failed.');
     } finally {
@@ -429,8 +429,6 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
       <GlobalGenerationDefaultsSection
         settings={effectiveSettings}
         setSettings={updateSettings}
-        promptTemplates={props.promptTemplates}
-        onSelectPersona={props.onSelectPersona}
       />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -462,8 +460,8 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
             <button
               type="button"
               onClick={handleUnloadModel}
-              disabled={actionLoading !== null || !status?.loadedModels?.length}
-              title={status?.loadedModels?.length ? undefined : 'No model is loaded.'}
+              disabled={actionLoading !== null || !status?.unloadModelId}
+              title={status?.unloadModelId ? undefined : 'The selected model is not loaded.'}
               className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 rounded-lg text-xs font-medium disabled:opacity-40 cursor-pointer"
             >
               <Square className="w-3.5 h-3.5" /> Unload Model

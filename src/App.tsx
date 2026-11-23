@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { Menu, Plus } from 'lucide-react';
 import { Sidebar } from './components/layout/Sidebar';
 import { ChatView } from './components/ChatView';
-import { RagView } from './components/rag/RagView';
 import { MemoryAndPromptsView } from './components/MemoryAndPromptsView';
 import { PluginsAndGatewayView } from './components/tools/PluginsAndGatewayView';
 import { SettingsView } from './components/SettingsView';
@@ -35,14 +34,10 @@ export default function App() {
     reasoningEffort: ws.reasoningEffort,
     thinkingBudget: ws.thinkingBudget,
     modelTtlSeconds: ws.modelTtlSeconds,
-    ragDocuments: ws.ragDocuments,
-    ragConfig: ws.ragConfig,
-    vaultFiles: ws.vaultFiles,
-    memories: ws.memories,
-    customPlugins: ws.customPlugins
+    memories: ws.memories
   });
 
-  const handlers = useAppHandlers(ws, chat);
+  const handlers = useAppHandlers(ws);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -85,7 +80,7 @@ export default function App() {
 
   return (
     <div
-      className={`flex h-screen w-screen overflow-hidden bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans antialiased ${
+      className={`flex h-screen h-dvh w-screen overflow-hidden bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans antialiased ${
         ws.uiDensity === 'compact' ? 'text-[13px]' : ''
       }`}
     >
@@ -109,8 +104,6 @@ export default function App() {
         collapsed={ws.sidebarCollapsed}
         onToggleCollapse={() => ws.setSidebarCollapsed((c) => !c)}
         onOpenQuickStart={() => setQuickStartOpen(true)}
-        vaultFileCount={ws.vaultFiles.length}
-        ragDocCount={ws.ragDocuments.length}
         activeMemoryCount={ws.memories.filter((m) => m.isActive).length}
         activeProviderId="llamacpp"
         activeModelId={ws.activeSession.modelId || ws.activeModelId}
@@ -118,7 +111,7 @@ export default function App() {
       />
 
       <div className="flex flex-col flex-1 h-full min-w-0 overflow-hidden relative">
-        <div className="lg:hidden flex items-center justify-between px-3 py-2 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shrink-0">
+        <div className="mobile-safe-area-top lg:hidden flex items-center justify-between px-3 py-2 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shrink-0">
           <button
             type="button"
             onClick={() => setMobileMenuOpen(true)}
@@ -158,18 +151,12 @@ export default function App() {
               providersLoaded={ws.providersLoaded}
               activeProviderId="llamacpp"
               activeModelId={ws.activeModelId}
-              promptTemplates={ws.promptTemplates}
-              customPlugins={ws.customPlugins}
-              ragDocuments={ws.ragDocuments}
-              vaultFiles={ws.vaultFiles}
               branding={ws.branding}
               memories={ws.memories}
               isStreaming={chat.isStreaming}
               busyInOtherChat={chat.busyInOtherChat}
               streamingText={chat.streamingText}
               streamingStatus={chat.streamingStatus}
-              liveRagHits={chat.liveRagHits}
-              liveVaultHits={chat.liveVaultHits}
               liveToolResults={chat.liveToolResults}
               liveMemoryCandidate={chat.liveMemoryCandidate}
               onDismissMemoryCandidate={chat.dismissMemoryCandidate}
@@ -180,7 +167,6 @@ export default function App() {
               onForkSession={chat.handleForkSession}
               onRegenerateLastResponse={chat.handleRegenerateLastResponse}
               onSaveMemoryCandidate={handlers.handleAddMemory}
-              onAddVaultFiles={handlers.handleAddVaultFiles}
               onUpdateSession={ws.handleUpdateSession}
               onClearSessionMessages={chat.handleClearSessionMessages}
               maxContextTokens={ws.maxContextTokens}
@@ -193,22 +179,6 @@ export default function App() {
             />
           )}
 
-          {ws.activeTab === 'rag' && (
-            <RagView
-              ragLabel={ws.branding.ragLabel}
-              documents={ws.ragDocuments}
-              vaultFiles={ws.vaultFiles}
-              ragConfig={ws.ragConfig}
-              onAddDocument={handlers.handleAddDocument}
-              onUpdateDocument={handlers.handleUpdateDocument}
-              onDeleteDocument={handlers.handleDeleteDocument}
-              onReplaceVaultFiles={handlers.handleReplaceVaultFiles}
-              onUpdateVaultFile={handlers.handleUpdateVaultFile}
-              onSetAllVaultPins={handlers.handleSetAllVaultPins}
-              onSendFilePromptToChat={handlers.handleSendVaultPromptToChat}
-            />
-          )}
-
           {ws.activeTab === 'memory' && (
             <MemoryAndPromptsView
               memories={ws.memories}
@@ -218,41 +188,17 @@ export default function App() {
               onDeleteMemory={handlers.handleDeleteMemory}
               onTogglePinMemory={handlers.handleTogglePinMemory}
               onImportMemories={handlers.handleImportMemories}
-              messagesBySession={ws.messagesBySession}
-              sessions={ws.sessions}
-              promptTemplates={ws.promptTemplates}
-              activeSystemPrompt={ws.activeSession.systemPrompt}
-              onAddPromptTemplate={handlers.handleAddPromptTemplate}
-              onUpdatePromptTemplate={handlers.handleUpdatePromptTemplate}
-              onDeletePromptTemplate={handlers.handleDeletePromptTemplate}
-              onApplyTemplateToActiveSession={(tpl) => {
-                ws.setDefaultTemperature(tpl.defaultTemperature);
-                ws.setSessions((prev) => prev.map((s) => ({
-                  ...s,
-                  systemPrompt: tpl.systemPrompt,
-                  systemPromptId: tpl.id,
-                  temperature: tpl.defaultTemperature
-                })));
-                ws.setStatusNotice(
-                  tpl.systemPrompt.trim()
-                    ? `Applied persona "${tpl.name}".`
-                    : 'Switched to Default (No Persona).',
-                  'success'
-                );
-              }}
             />
           )}
 
           {(ws.activeTab === 'tools' || ws.activeTab === 'plugins') && (
             <PluginsAndGatewayView
-              initialSubTab="tools"
               chatTitle={ws.activeSession.title}
               enabledPluginIds={ws.activeSession.enabledPluginIds}
-              webSearchEnabled={ws.activeSession.webSearchEnabled !== false}
+              webSearchEnabled={ws.activeSession.webSearchEnabled === true}
               onToggleWebSearch={() => {
                 ws.handleUpdateSession({ webSearchEnabled: ws.activeSession.webSearchEnabled === false });
               }}
-              customPlugins={ws.customPlugins}
               onTogglePlugin={(pluginId) => {
                 const exists = ws.activeSession.enabledPluginIds.includes(pluginId);
                 const next = exists
@@ -262,15 +208,6 @@ export default function App() {
               }}
               onSetEnabledPlugins={(pluginIds) => {
                 ws.handleUpdateSession({ enabledPluginIds: pluginIds });
-              }}
-              onAddCustomPlugin={handlers.handleAddCustomPlugin}
-              onUpdateCustomPlugin={handlers.handleUpdateCustomPlugin}
-              onDeleteCustomPlugin={handlers.handleDeleteCustomPlugin}
-              activeProviderId="llamacpp"
-              ragDocuments={ws.ragDocuments}
-              onSendContextToChat={(promptText) => {
-                ws.setActiveTab('chat');
-                chat.handleSendMessage(promptText);
               }}
             />
           )}
@@ -282,8 +219,6 @@ export default function App() {
               messagesBySession={ws.messagesBySession}
               activeProviderId="llamacpp"
               activeModelId={ws.activeSession.modelId || ws.activeModelId}
-              ragDocCount={ws.ragDocuments.length}
-              vaultFileCount={ws.vaultFiles.length}
               activeMemoryCount={ws.memories.filter((m) => m.isActive).length}
             />
           )}
@@ -295,22 +230,10 @@ export default function App() {
               activeModelId={ws.activeModelId}
               activeChatModelId={ws.activeModelId || ws.activeSession.modelId}
               defaultTemperature={ws.defaultTemperature}
-              promptTemplates={ws.promptTemplates}
-              activeSystemPrompt={ws.activeSession.systemPrompt}
-              onSelectPersona={(tpl) => {
-                ws.setDefaultTemperature(tpl.defaultTemperature);
-                ws.setSessions((prev) => prev.map((s) => ({
-                  ...s,
-                  systemPrompt: tpl.systemPrompt,
-                  systemPromptId: tpl.id,
-                  temperature: tpl.defaultTemperature
-                })));
-                ws.handleSelectGlobalProviderAndModel('llamacpp', ws.activeModelId, tpl.defaultTemperature);
-              }}
               onApplyGlobalWorkflowSettings={ws.handleApplyGlobalWorkflowSettings}
               modelTtlSeconds={ws.modelTtlSeconds}
               onUpdateModelTtl={ws.setModelTtlSeconds}
-              ragConfig={ws.ragConfig}
+              memoryEmbeddingConfig={ws.memoryEmbeddingConfig}
               branding={ws.branding}
               onUpdateBranding={handlers.handleUpdateBranding}
               darkMode={ws.darkMode}
@@ -324,8 +247,8 @@ export default function App() {
                 ws.setSessions((prev) => prev.map((s) => ({ ...s, modelId: '' })));
                 ws.setActiveModelId(modelId);
               }}
-              onUpdateRagConfig={(updates) =>
-                ws.setRagConfig((prev) => ({ ...prev, ...updates }))
+              onUpdateMemoryEmbeddingConfig={(updates) =>
+                ws.setMemoryEmbeddingConfig((prev) => ({ ...prev, ...updates }))
               }
               onRefreshProviders={ws.refreshProviders}
               onExportWorkspaceJson={handlers.handleExportWorkspaceJson}
@@ -347,7 +270,6 @@ export default function App() {
         <QuickStartModal
           isOpen={quickStartOpen}
           onClose={() => setQuickStartOpen(false)}
-          ragLabel={ws.branding.ragLabel}
         />
       </div>
     </div>

@@ -1,13 +1,7 @@
-import type {
-  LocalProviderId,
-  PluginDefinition,
-  RagDocumentInput,
-  VaultFileEntry
-} from '../utils/rag';
+import type { LocalProviderId } from '../utils/workspaceTypes';
 import type { OrchestratorDiagnosticReport } from './types';
 import { ChatOrchestrator } from './chatOrchestrator';
 import { PromptIntakeOrchestrator } from './intakeOrchestrator';
-import { KnowledgeOrchestrator } from './knowledgeOrchestrator';
 import { MemoryOrchestrator } from './memoryOrchestrator';
 import { ContextOrchestrator } from './contextOrchestrator';
 import { ToolOrchestrator } from './toolOrchestrator';
@@ -16,9 +10,6 @@ import { StorageOrchestrator } from './storageOrchestrator';
 import { LoggingOrchestrator } from './loggingOrchestrator';
 
 export interface DiagnosticsContext {
-  ragDocuments: RagDocumentInput[];
-  vaultFiles: VaultFileEntry[];
-  customPlugins: PluginDefinition[];
   activeProviderId: LocalProviderId;
   activeModelId: string;
 }
@@ -26,7 +17,6 @@ export interface DiagnosticsContext {
 export interface DiagnosticOrchestrators {
   chat: ChatOrchestrator;
   intake: PromptIntakeOrchestrator;
-  knowledge: KnowledgeOrchestrator;
   memory: MemoryOrchestrator;
   context: ContextOrchestrator;
   tools: ToolOrchestrator;
@@ -48,18 +38,6 @@ export function runOrchestratorDiagnostics(
     content: 'Exercise chat message construction without persisting or sending inference.',
     modelId: context.activeModelId
   });
-  const testIndex = arms.knowledge.index({
-    documents: context.ragDocuments.length > 0 ? context.ragDocuments.slice(0, 1) : [{
-      id: 'diagnostic-document',
-      title: 'Diagnostic fixture',
-      category: 'diagnostics',
-      content: 'Local knowledge indexing diagnostic fixture.'
-    }],
-    files: context.vaultFiles.slice(0, 1),
-    chunkSize: 420,
-    chunkOverlap: 60,
-    similarityMetric: 'cosine'
-  });
   const schemas = arms.tools.getCallableSchemas([
     'system_context', 'web_search', 'precision_calculator'
   ]);
@@ -67,31 +45,11 @@ export function runOrchestratorDiagnostics(
     userPrompt: 'Exercise context assembly.',
     session: diagnosticSession,
     historyMessages: [],
-    memories: [],
-    ragDocuments: [],
-    vaultFiles: [],
-    customPlugins: context.customPlugins
-  });
-  const memoryProbe = arms.memory.probeDatabase({
-    query: 'Exercise local conversation memory probing.',
-    messagesBySession: {
-      diagnostics: [{
-        ...diagnosticMessage,
-        content: 'A deterministic memory diagnostic fixture for local conversation retrieval.'
-      }]
-    },
-    sessions: [{ ...diagnosticSession, id: 'diagnostics' }],
-    currentSessionId: 'diagnostics',
-    scope: 'conversations',
-    topK: 1,
-    minSimilarityScore: 0,
-    maxTokens: 100
+    memories: []
   });
   const analytics = arms.analytics.computeWorkspaceAnalytics({
     sessions: [diagnosticSession],
     messagesBySession: { [diagnosticSession.id]: [diagnosticMessage] },
-    ragDocuments: [],
-    vaultFiles: [],
     memories: []
   });
   const serializedSnapshot = arms.storage.serializeSnapshot(
@@ -102,11 +60,9 @@ export function runOrchestratorDiagnostics(
   const baselineLatency = Math.round((performance.now() - start) * 100) / 100;
   const statuses = [
     testIntake.telemetry.status,
-    testIndex.telemetry.status,
     testContext.telemetry.status,
     diagnosticMessage.role === 'user' ? 'success' : 'error',
     schemas.length > 0 ? 'success' : 'error',
-    Array.isArray(memoryProbe.hits) ? 'success' : 'error',
     analytics.totalMessages === 1 ? 'success' : 'error',
     storagePassed ? 'success' : 'error'
   ];
@@ -146,16 +102,9 @@ export function runOrchestratorDiagnostics(
         activeCount: schemas.length,
         details: 'Callable tool schemas prepared; only schema registration is checked here, not external/network tool execution.'
       },
-      knowledge: {
-        status: testIndex.telemetry.status,
-        indexedDocs: testIndex.result.totalDocs,
-        indexedFiles: testIndex.result.totalFiles,
-        details: 'Local index construction exercised; Nomic model-backed retrieval is checked separately by live retrieval.'
-      },
       memory: {
-        status: Array.isArray(memoryProbe.hits) ? 'success' : 'error',
-        defaultTemplatesCount: arms.memory.getDefaultTemplates().length,
-        details: 'Local deterministic conversation probe exercised; persistent Nomic vector retrieval is not checked here.'
+        status: 'pending',
+        details: 'Model-backed Nomic retrieval was not run by this local self-test. Run a live memory probe to verify the selected embedding model and vector database.'
       },
       analytics: {
         status: analytics.totalMessages === 1 ? 'success' : 'error',

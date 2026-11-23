@@ -22,7 +22,7 @@ export async function sendAuxiliaryRequest(
   const address = new URL(server.baseUrl);
   if (address.protocol !== 'http:' || address.hostname !== '127.0.0.1' || !address.port ||
       address.username || address.password || address.pathname !== '/' || address.search || address.hash) {
-    throw new Error(`Invalid local ${label === 'GLM-OCR' ? 'OCR' : label} server address.`);
+    throw new Error(`Invalid local ${label} server address.`);
   }
   const body = JSON.stringify(payload);
   const agent = new http.Agent({ keepAlive: false });

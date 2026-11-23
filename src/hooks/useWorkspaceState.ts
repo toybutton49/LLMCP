@@ -1,35 +1,30 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  WorkspaceSession, WorkspaceMessage, SystemPromptTemplate, DEFAULT_BRANDING,
-  INITIAL_SESSIONS, INITIAL_MESSAGES_BY_SESSION, INITIAL_RAG_DOCUMENTS,
-  INITIAL_VAULT_FILES, INITIAL_VAULT_MATRIX_COLUMNS, INITIAL_MEMORIES,
-  INITIAL_PROMPT_TEMPLATES
+  WorkspaceSession, WorkspaceMessage, DEFAULT_BRANDING,
+  INITIAL_SESSIONS, INITIAL_MESSAGES_BY_SESSION, INITIAL_MEMORIES
 } from '../data/seedData';
-import {
-  RagDocumentInput, VaultFileEntry, VaultMatrixColumn, WorkspaceBranding,
-  MemoryFactInput, PluginDefinition, WorkbenchAccentId,
-  UiDensityId, LocalProviderId, mutateMemoryItem, mutateRagDocument,
-  mutateCustomPlugin, mutateVaultFile, createVaultFileEntry,
-  deduplicateModelIds, isNomicEmbeddingModel, sanitizeLoopbackEndpoint
-} from '../utils/rag';
+
+import { WorkspaceBranding, MemoryEmbeddingConfig, MemoryFactInput, WorkbenchAccentId, UiDensityId, LocalProviderId } from '../utils/workspaceTypes';
+import { mutateMemoryItem } from '../utils/promptAndMutations';
+import { deduplicateModelIds, isNomicEmbeddingModel } from '../utils/modelIdResolver';
+import { sanitizeLoopbackEndpoint } from '../utils/endpointSecurity';
 import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS, RUNTIME_DEFAULTS, TTS_DEFAULTS } from '../data/runtimeDefaults';
 import { clampTtsSpeed, isKnownKokoroVoice } from '../utils/ttsText';
 import { WorkspaceTab } from '../components/layout/Sidebar';
 import { ProviderOption } from '../components/ChatView';
-import { RagConfigState } from '../components/rag/RagView';
 import { orchestrator } from '../orchestrators';
 import { useStatusNotices } from './useStatusNotices';
 import { exportEncryptedWorkspace, restoreEncryptedWorkspace } from './restoreEncryptedWorkspace';
 import {
-  DEFAULT_RAG_CONFIG, DEFAULT_PROVIDERS,
+  DEFAULT_MEMORY_EMBEDDING_CONFIG, DEFAULT_PROVIDERS,
   normalizeLoadedSessions, normalizeLoadedBranding,
   reconcileProviderModelSelection
 } from './workspaceStateDefaults';
-import { setKnownWorkspaceRevision, withBaseRevision } from '../utils/workspaceRevision';
+import { saveWorkspaceSettings, setKnownWorkspaceRevision, withBaseRevision, workspaceWriteQueue } from '../utils/workspaceRevision';
 
-export { DEFAULT_RAG_CONFIG, DEFAULT_PROVIDERS };
+export { DEFAULT_MEMORY_EMBEDDING_CONFIG, DEFAULT_PROVIDERS };
 
-const WORKSPACE_TABS: readonly string[] = ['chat', 'rag', 'memory', 'tools', 'plugins', 'analytics', 'gateway'];
+const WORKSPACE_TABS: readonly string[] = ['chat', 'memory', 'tools', 'plugins', 'analytics', 'gateway'];
 
 /**
  * Workspace state is owned by the server (.local-data). The browser keeps nothing between
@@ -63,24 +58,20 @@ export function useWorkspaceState() {
   const [ttsVoice, setTtsVoice] = useState<string>(TTS_DEFAULTS.voice);
   const [ttsSpeed, setTtsSpeed] = useState<number>(TTS_DEFAULTS.speed);
   const [maxContextTokens, setMaxContextTokens] = useState<number>(HARDWARE_DEFAULTS.contextSize);
-  const [ragConfig, setRagConfig] = useState<RagConfigState>(DEFAULT_RAG_CONFIG);
+  const [memoryEmbeddingConfig, setMemoryEmbeddingConfig] = useState<MemoryEmbeddingConfig>(DEFAULT_MEMORY_EMBEDDING_CONFIG);
   const [messagesBySession, setMessagesBySession] = useState<Record<string, WorkspaceMessage[]>>(
     INITIAL_MESSAGES_BY_SESSION
   );
   const [sessions, setSessions] = useState<WorkspaceSession[]>(INITIAL_SESSIONS);
   const [activeSessionId, setActiveSessionId] = useState<string>(INITIAL_SESSIONS[0].id);
-  const [vaultFiles, setVaultFiles] = useState<VaultFileEntry[]>(() => INITIAL_VAULT_FILES.map(createVaultFileEntry));
-  const [vaultMatrixColumns, setVaultMatrixColumns] = useState<VaultMatrixColumn[]>(INITIAL_VAULT_MATRIX_COLUMNS);
-  const [ragDocuments, setRagDocuments] = useState<RagDocumentInput[]>(INITIAL_RAG_DOCUMENTS);
   const [memories, setMemories] = useState<MemoryFactInput[]>(INITIAL_MEMORIES);
-  const [promptTemplates, setPromptTemplates] = useState<SystemPromptTemplate[]>(INITIAL_PROMPT_TEMPLATES);
-  const [customPlugins, setCustomPlugins] = useState<PluginDefinition[]>([]);
 
   const [isHydrated, setIsHydrated] = useState(false);
   const [hydrationError, setHydrationError] = useState<string | null>(null);
   const [syncBlocked, setSyncBlocked] = useState(false);
-  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null), latestSyncRef = useRef<object | null>(null);
+  const syncQueueRef = workspaceWriteQueue;
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestSyncRef = useRef<(object & { engineSettings?: Record<string, unknown>; sessions?: WorkspaceSession[] }) | null>(null);
   const restoringRef = useRef(false);
   const unsavedRef = useRef(0);
 
@@ -143,7 +134,7 @@ export function useWorkspaceState() {
         ? nomicModels[0]
         : (!Array.isArray(data.embeddingModels) && data.octoHeartModel ? data.octoHeartModel : null);
       if (uniqueEmbedding) {
-        setRagConfig((prev) => prev.embeddingModel
+        setMemoryEmbeddingConfig((prev) => prev.embeddingModel
           ? prev
           : { ...prev, embeddingModel: uniqueEmbedding });
       }
@@ -185,13 +176,10 @@ export function useWorkspaceState() {
         if (typeof ui.activeTab === 'string' && WORKSPACE_TABS.includes(ui.activeTab)) {
           setActiveTab(ui.activeTab as WorkspaceTab);
         }
-        if (Array.isArray(data.vaultFiles)) setVaultFiles(data.vaultFiles.map(createVaultFileEntry));
-        if (Array.isArray(data.ragDocuments)) setRagDocuments(data.ragDocuments);
         if (Array.isArray(data.memories)) setMemories(data.memories);
-        if (Array.isArray(data.vaultMatrixColumns)) setVaultMatrixColumns(data.vaultMatrixColumns);
-        if (Array.isArray(data.promptTemplates)) setPromptTemplates(data.promptTemplates);
-        if (Array.isArray(data.customPlugins)) setCustomPlugins(data.customPlugins);
-        if (data.ragConfig) setRagConfig({ ...DEFAULT_RAG_CONFIG, ...data.ragConfig });
+        if (data.memoryEmbeddingConfig) {
+          setMemoryEmbeddingConfig({ ...DEFAULT_MEMORY_EMBEDDING_CONFIG, ...data.memoryEmbeddingConfig });
+        }
         if (data.branding) setBranding(normalizeLoadedBranding(data.branding));
         const eng = data.engineSettings;
         if (eng) {
@@ -264,16 +252,11 @@ export function useWorkspaceState() {
     const payload = {
       branding,
       engineSettings,
-      ragConfig,
+      memoryEmbeddingConfig,
       uiState: { darkMode, sidebarCollapsed, activeTab, activeSessionId },
       sessions,
       messagesBySession,
-      vaultFiles,
-      vaultMatrixColumns,
-      ragDocuments,
-      memories,
-      promptTemplates,
-      customPlugins
+      memories
     };
     latestSyncRef.current = payload;
     if (syncBlocked || restoringRef.current) return;
@@ -285,7 +268,7 @@ export function useWorkspaceState() {
         const response = await fetch('/api/local-db/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(withBaseRevision(payload))
+          body: JSON.stringify(withBaseRevision(latestSyncRef.current || payload))
         });
         const result = await response.json().catch(() => ({})) as { revision?: number; error?: string };
         if (response.status === 409) {
@@ -304,12 +287,11 @@ export function useWorkspaceState() {
     }, 250);
     return () => { if (syncTimerRef.current) clearTimeout(syncTimerRef.current); syncTimerRef.current = null; };
   }, [
-    branding, sessions, messagesBySession, vaultFiles, vaultMatrixColumns,
-    ragDocuments, memories, promptTemplates, ragConfig,
+    branding, sessions, messagesBySession, memories, memoryEmbeddingConfig,
     activeProviderId, activeModelId, llamaCppBaseUrl, defaultTemperature, topP, maxTokens,
     repeatPenalty, thinkingEnabled, reasoningEffort, thinkingBudget, modelTtlSeconds,
     ttsModelId, ttsVoice, ttsSpeed,
-    accentTheme, uiDensity, customPlugins, activeSessionId,
+    accentTheme, uiDensity, activeSessionId,
     activeTab, sidebarCollapsed, darkMode, isHydrated, syncBlocked
   ]);
 
@@ -319,18 +301,15 @@ export function useWorkspaceState() {
 
   const handleSelectGlobalProviderAndModel = useCallback(
     (_nextProviderId: LocalProviderId, nextModelId: string, nextTemp?: number) => {
-      void fetch('/api/settings/keys', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          activeProviderId: 'llamacpp',
-          activeModelId: nextModelId,
-          ...(typeof nextTemp === 'number' ? { defaultTemperature: nextTemp } : {})
-        })
-      }).then((response) => {
-        if (!response.ok) {
-          throw new Error(`Model settings could not be saved (${response.status}).`);
-        }
+      const patch = {
+        activeProviderId: 'llamacpp',
+        activeModelId: nextModelId,
+        ...(typeof nextTemp === 'number' ? { defaultTemperature: nextTemp } : {})
+      };
+      void saveWorkspaceSettings(patch, () => {
+        if (latestSyncRef.current) latestSyncRef.current = {
+          ...latestSyncRef.current, engineSettings: { ...latestSyncRef.current.engineSettings, ...patch }
+        };
         setActiveProviderId('llamacpp');
         setActiveModelId(nextModelId);
         if (typeof nextTemp === 'number') setDefaultTemperature(nextTemp);
@@ -348,7 +327,6 @@ export function useWorkspaceState() {
     llamaCppBaseUrl?: string;
     activeModelId: string;
     defaultTemperature: number;
-    systemInstruction?: string;
     thinkingEnabled: boolean;
     reasoningEffort: 'low' | 'medium' | 'high';
     thinkingBudget?: number;
@@ -358,6 +336,15 @@ export function useWorkspaceState() {
     maxTokens: number;
     repeatPenalty: number;
   }) => {
+    const nextSessions = (prev: WorkspaceSession[]) => prev.map((s) => ({
+      ...s, modelId: '', temperature: next.defaultTemperature,
+      thinkingEnabled: next.thinkingEnabled, reasoningEffort: next.reasoningEffort
+    }));
+    if (latestSyncRef.current) latestSyncRef.current = {
+      ...latestSyncRef.current,
+      engineSettings: { ...latestSyncRef.current.engineSettings, ...next },
+      sessions: nextSessions(latestSyncRef.current.sessions || [])
+    };
     if (typeof next.llamaCppBaseUrl === 'string' && next.llamaCppBaseUrl.trim()) {
       const safeUrl = sanitizeLoopbackEndpoint(next.llamaCppBaseUrl, RUNTIME_DEFAULTS.llamaCppBaseUrl);
       setLlamaCppBaseUrl(safeUrl);
@@ -373,14 +360,7 @@ export function useWorkspaceState() {
     if (typeof next.thinkingBudget === 'number') setThinkingBudget(next.thinkingBudget);
     if (typeof next.modelTtlSeconds === 'number') setModelTtlSeconds(next.modelTtlSeconds);
     if (typeof next.contextSize === 'number' && Number.isFinite(next.contextSize)) setMaxContextTokens(next.contextSize);
-    setSessions((prev) => prev.map((s) => ({
-      ...s,
-      modelId: '',
-      temperature: next.defaultTemperature,
-      ...(typeof next.systemInstruction === 'string' ? { systemPrompt: next.systemInstruction } : {}),
-      thinkingEnabled: next.thinkingEnabled,
-      reasoningEffort: next.reasoningEffort
-    })));
+    setSessions(nextSessions);
   }, []);
 
   const handleNewSession = useCallback(() => {
@@ -394,7 +374,6 @@ export function useWorkspaceState() {
       existingCount: sessions.length,
       modelId: '',
       temperature: defaultTemperature,
-      systemPrompt: activeSession.systemPrompt
     });
     newSession.thinkingEnabled = thinkingEnabled;
     newSession.reasoningEffort = reasoningEffort;
@@ -402,7 +381,7 @@ export function useWorkspaceState() {
     setMessagesBySession((prev) => ({ ...prev, [newSession.id]: [] }));
     setActiveSessionId(newSession.id);
     setStatusNotice('New chat created.', 'info');
-  }, [sessions, messagesBySession, defaultTemperature, activeSession.systemPrompt, thinkingEnabled, reasoningEffort, setStatusNotice]);
+  }, [sessions, messagesBySession, defaultTemperature, thinkingEnabled, reasoningEffort, setStatusNotice]);
 
   const handleUpdateSession = useCallback(
     (updates: Partial<WorkspaceSession>) => {
@@ -439,7 +418,7 @@ export function useWorkspaceState() {
   const handleFactoryResetWorkspace = useCallback(() => {
     const fresh = orchestrator.storageOrchestrator.createFreshInstallSnapshot();
     setBranding(fresh.branding);
-    setRagConfig(fresh.ragConfig);
+    setMemoryEmbeddingConfig(fresh.memoryEmbeddingConfig);
     setActiveModelId(fresh.engineSettings.activeModelId);
     setLlamaCppBaseUrl(fresh.engineSettings.llamaCppBaseUrl || RUNTIME_DEFAULTS.llamaCppBaseUrl);
     orchestrator.inferenceOrchestrator.setEndpoints(fresh.engineSettings.llamaCppBaseUrl || RUNTIME_DEFAULTS.llamaCppBaseUrl);
@@ -460,12 +439,7 @@ export function useWorkspaceState() {
     setSessions(fresh.sessions);
     setActiveSessionId(fresh.sessions[0].id);
     setMessagesBySession(fresh.messagesBySession);
-    setVaultFiles(fresh.vaultFiles);
-    setVaultMatrixColumns(fresh.vaultMatrixColumns);
-    setRagDocuments(fresh.ragDocuments);
     setMemories(fresh.memories);
-    setPromptTemplates(fresh.promptTemplates);
-    setCustomPlugins(fresh.customPlugins);
     syncQueueRef.current = syncQueueRef.current.then(async () => {
       const response = await fetch('/api/local-db/reset', { method: 'POST' });
       const result = await response.json().catch(() => ({})) as { revision?: number };
@@ -485,20 +459,17 @@ export function useWorkspaceState() {
     thinkingEnabled, setThinkingEnabled, reasoningEffort, setReasoningEffort, thinkingBudget, setThinkingBudget,
     modelTtlSeconds, setModelTtlSeconds, ttsModelId, setTtsModelId, ttsVoice, setTtsVoice, ttsSpeed, setTtsSpeed,
     maxContextTokens, setMaxContextTokens, handleApplyGlobalWorkflowSettings,
-    ragConfig, setRagConfig, sessions, setSessions, activeSessionId, setActiveSessionId,
+    memoryEmbeddingConfig, setMemoryEmbeddingConfig, sessions, setSessions, activeSessionId, setActiveSessionId,
     activeSession, messagesBySession, setMessagesBySession, activeMessages,
-    vaultFiles, setVaultFiles, vaultMatrixColumns, setVaultMatrixColumns,
-    ragDocuments, setRagDocuments, memories, setMemories, promptTemplates, setPromptTemplates,
-    customPlugins, setCustomPlugins,
+    memories, setMemories,
     refreshProviders, handleSelectGlobalProviderAndModel, handleNewSession,
     handleUpdateSession, handleRenameSession, handleDeleteSession, handleFactoryResetWorkspace,
     restoreEncryptedWorkspace: (envelope: unknown, passphrase: string) => restoreEncryptedWorkspace(envelope, passphrase, snapshotSync,
-      { setBranding, setRagConfig, setSessions, setActiveSessionId, setMessagesBySession, setVaultFiles,
-        setVaultMatrixColumns, setRagDocuments, setMemories, setPromptTemplates, setCustomPlugins,
+      { setBranding, setMemoryEmbeddingConfig, setSessions, setActiveSessionId, setMessagesBySession, setMemories,
         setActiveModelId, setLlamaCppBaseUrl, setDefaultTemperature, setTopP, setMaxTokens, setRepeatPenalty,
         setThinkingEnabled, setReasoningEffort, setThinkingBudget, setModelTtlSeconds,
         setTtsModelId, setTtsVoice, setTtsSpeed, setMaxContextTokens, setAccentTheme, setUiDensity }),
     exportEncryptedWorkspace: (passphrase: string) => exportEncryptedWorkspace(passphrase, snapshotSync),
-    mutateMemoryItem, mutateRagDocument, mutateCustomPlugin, mutateVaultFile
+    mutateMemoryItem
   };
 }

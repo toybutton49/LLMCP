@@ -1,7 +1,7 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS, RUNTIME_DEFAULTS } from '../data/runtimeDefaults';
 import { orchestrator, type WorkspaceSnapshot } from '../orchestrators';
-import { sanitizeLoopbackEndpoint } from '../utils/rag';
+import { sanitizeLoopbackEndpoint } from '../utils/endpointSecurity';
 import { setKnownWorkspaceRevision, withBaseRevision } from '../utils/workspaceRevision';
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
@@ -60,16 +60,11 @@ export async function exportEncryptedWorkspace(passphrase: string, sync: Workspa
 
 type SnapshotSetters = {
   setBranding: Setter<WorkspaceSnapshot['branding']>;
-  setRagConfig: Setter<WorkspaceSnapshot['ragConfig']>;
+  setMemoryEmbeddingConfig: Setter<WorkspaceSnapshot['memoryEmbeddingConfig']>;
   setSessions: Setter<WorkspaceSnapshot['sessions']>;
   setActiveSessionId: Setter<string>;
   setMessagesBySession: Setter<WorkspaceSnapshot['messagesBySession']>;
-  setVaultFiles: Setter<WorkspaceSnapshot['vaultFiles']>;
-  setVaultMatrixColumns: Setter<WorkspaceSnapshot['vaultMatrixColumns']>;
-  setRagDocuments: Setter<WorkspaceSnapshot['ragDocuments']>;
   setMemories: Setter<WorkspaceSnapshot['memories']>;
-  setPromptTemplates: Setter<WorkspaceSnapshot['promptTemplates']>;
-  setCustomPlugins: Setter<WorkspaceSnapshot['customPlugins']>;
   setActiveModelId: Setter<string>;
   setLlamaCppBaseUrl?: Setter<string>;
   setDefaultTemperature: Setter<number>;
@@ -114,16 +109,11 @@ export async function restoreEncryptedWorkspace(
     setKnownWorkspaceRevision(result.revision);
     const s = result.snapshot;
     setters.setBranding(s.branding);
-    setters.setRagConfig(s.ragConfig);
+    setters.setMemoryEmbeddingConfig(s.memoryEmbeddingConfig);
     setters.setSessions(s.sessions);
     setters.setActiveSessionId(s.sessions[0].id);
     setters.setMessagesBySession(s.messagesBySession);
-    setters.setVaultFiles(s.vaultFiles);
-    setters.setVaultMatrixColumns(s.vaultMatrixColumns);
-    setters.setRagDocuments(s.ragDocuments);
     setters.setMemories(s.memories);
-    setters.setPromptTemplates(s.promptTemplates);
-    setters.setCustomPlugins(s.customPlugins);
     setters.setActiveModelId(s.engineSettings.activeModelId);
     if (s.engineSettings.llamaCppBaseUrl) {
       const safeUrl = sanitizeLoopbackEndpoint(s.engineSettings.llamaCppBaseUrl, RUNTIME_DEFAULTS.llamaCppBaseUrl);

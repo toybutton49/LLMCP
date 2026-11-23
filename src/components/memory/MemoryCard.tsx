@@ -15,7 +15,7 @@ import {
   Tag,
   Sparkles
 } from 'lucide-react';
-import type { MemoryFactInput, MemoryCategory } from '../../utils/rag/ragTypes';
+import type { MemoryFactInput, MemoryCategory } from '../../utils/workspaceTypes';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 
 interface MemoryCardProps {
@@ -292,7 +292,7 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
           onDelete(memory.id);
         }}
         title="Delete Directive?"
-        description="Are you sure you want to delete this memory directive? This will remove the directive from persistent storage."
+        description="Are you sure you want to delete this memory directive? It stops being applied to chats. Its archived record stays in the append-only memory store."
         itemName={memory.key}
         confirmLabel="Delete"
       />

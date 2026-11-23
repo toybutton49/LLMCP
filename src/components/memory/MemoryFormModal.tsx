@@ -9,7 +9,7 @@ import {
   Compass,
   Pin
 } from 'lucide-react';
-import type { MemoryFactInput, MemoryCategory } from '../../utils/rag/ragTypes';
+import type { MemoryFactInput, MemoryCategory } from '../../utils/workspaceTypes';
 
 interface MemoryFormModalProps {
   isOpen: boolean;

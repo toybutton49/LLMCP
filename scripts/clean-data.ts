@@ -1,4 +1,4 @@
-// Script to wipe all personal data, chats, prompts, RAG DB, File Repo uploads, and memories cleanly.
+// Script to wipe all personal data, chats, prompts, vector memory, and memories cleanly.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -23,7 +23,6 @@ const ROOT_ARTIFACT_PREFIXES = [
 ] as const;
 
 const ROOT_TEMP_DIR_PREFIXES = [
-  '.ocr-',
   'llmcp-router-'
 ] as const;
 
@@ -43,46 +42,20 @@ function removeFileIfExists(targetPath: string, root: string, removedFiles: stri
   }
 }
 
-function emptyDirectoryKeepingGitkeep(
-  dirPath: string,
-  root: string,
-  removedFiles: string[],
-  removedDirs: string[]
-): void {
-  if (!isInsideRoot(dirPath, root) || !fs.existsSync(dirPath)) return;
-  const entries = fs.readdirSync(dirPath, { withFileTypes: true });
-  for (const entry of entries) {
-    if (entry.name === '.gitkeep') continue;
-    const fullPath = path.join(dirPath, entry.name);
-    const relPath = path.relative(root, fullPath).split(path.sep).join('/');
-    if (entry.isDirectory()) {
-      fs.rmSync(fullPath, { recursive: true, force: true });
-      removedDirs.push(relPath);
-    } else {
-      fs.rmSync(fullPath, { force: true });
-      removedFiles.push(relPath);
-    }
-  }
-}
-
 export function cleanAllAppData(workspaceRoot: string = PROJECT_ROOT): CleanDataReport {
   const root = path.resolve(workspaceRoot);
   const removedFiles: string[] = [];
   const removedDirs: string[] = [];
 
   const localDataDir = path.join(root, '.local-data');
-  const fileRepoDir = path.join(root, ...RUNTIME_DEFAULTS.fileRepoDir.split('/'));
   const dbFilePath = path.join(root, ...RUNTIME_DEFAULTS.localDbPath.split('/'));
   const vectorDbPath = path.join(path.dirname(dbFilePath), RUNTIME_DEFAULTS.vectorDbFileName);
 
-  // 1. Remove uploaded/OCR File Repo contents (preserving .gitkeep)
-  emptyDirectoryKeepingGitkeep(fileRepoDir, root, removedFiles, removedDirs);
-
-  // 2. Remove vector DB, backups, temp files, snapshots, and logs inside .local-data/
+  // 1. Remove vector DB, backups, temp files, snapshots, and logs inside .local-data/
   if (fs.existsSync(localDataDir)) {
     const entries = fs.readdirSync(localDataDir, { withFileTypes: true });
     for (const entry of entries) {
-      if (entry.name === '.gitkeep' || entry.name === 'file-repo') continue;
+      if (entry.name === '.gitkeep') continue;
       const fullPath = path.join(localDataDir, entry.name);
       const relPath = path.relative(root, fullPath).split(path.sep).join('/');
       if (entry.isDirectory()) {
@@ -105,7 +78,7 @@ export function cleanAllAppData(workspaceRoot: string = PROJECT_ROOT): CleanData
   removeFileIfExists(bakPath, root, removedFiles);
   removeFileIfExists(`${dbFilePath}.tmp`, root, removedFiles);
 
-  // 3. Remove any stray root exports, temp OCR/router directories, or local DB copies
+  // 2. Remove any stray root exports, temp router directories, or local DB copies
   if (fs.existsSync(root)) {
     const rootEntries = fs.readdirSync(root, { withFileTypes: true });
     for (const entry of rootEntries) {
@@ -130,11 +103,7 @@ export function cleanAllAppData(workspaceRoot: string = PROJECT_ROOT): CleanData
     }
   }
 
-  // 4. Write a clean fresh-install workspace database (zero chats, prompts, RAG docs, files, or memories)
-  fs.mkdirSync(fileRepoDir, { recursive: true });
-  if (!fs.existsSync(path.join(fileRepoDir, '.gitkeep'))) {
-    fs.writeFileSync(path.join(fileRepoDir, '.gitkeep'), '', 'utf-8');
-  }
+  // 3. Write a clean fresh-install workspace database (zero chats, prompts, or memories)
   resetLocalDbToFreshInstall(root === path.resolve(process.cwd()) ? undefined : root);
 
   return {

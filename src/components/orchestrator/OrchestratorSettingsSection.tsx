@@ -6,8 +6,7 @@ import {
   Play,
   RefreshCw,
   Activity,
-  ShieldCheck,
-  Zap
+  ShieldCheck
 } from 'lucide-react';
 import {
   LLMCPOrchestrator,
@@ -15,12 +14,7 @@ import {
   PipelineTrace,
   orchestrator
 } from '../../orchestrators';
-import {
-  LocalProviderId,
-  RagDocumentInput,
-  VaultFileEntry,
-  PluginDefinition
-} from '../../utils/rag';
+import { LocalProviderId } from '../../utils/workspaceTypes';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 import { fetchRuntimeStatus, type RuntimeStatusResponse } from '../../utils/runtimeTelemetry';
 
@@ -28,18 +22,12 @@ interface OrchestratorSettingsSectionProps {
   orchestratorInstance?: LLMCPOrchestrator;
   activeProviderId?: LocalProviderId;
   activeModelId?: string;
-  ragDocuments?: RagDocumentInput[];
-  vaultFiles?: VaultFileEntry[];
-  customPlugins?: PluginDefinition[];
 }
 
 export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionProps> = ({
   orchestratorInstance = orchestrator,
   activeProviderId = 'llamacpp',
-  activeModelId = 'local-model',
-  ragDocuments = [],
-  vaultFiles = [],
-  customPlugins = []
+  activeModelId = ''
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'trace' | 'diagnostics'>('trace');
   const [trace, setTrace] = useState<PipelineTrace | null>(() => orchestratorInstance.getLatestTrace());
@@ -47,7 +35,6 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(() => orchestratorInstance.getLatestTrace()?.id || null);
   const [diagnosticReport, setDiagnosticReport] = useState<OrchestratorDiagnosticReport | null>(null);
   const [isRunningDiagnostic, setIsRunningDiagnostic] = useState(false);
-  const [isGeneratingSample, setIsGeneratingSample] = useState(false);
   const [isConfirmClearOpen, setIsConfirmClearOpen] = useState(false);
   const [runtimeCheck, setRuntimeCheck] = useState<RuntimeStatusResponse | null>(null);
   const [runtimeCheckError, setRuntimeCheckError] = useState('');
@@ -83,9 +70,6 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
     setRuntimeCheckError('');
     try {
       const report = orchestratorInstance.runDiagnostics({
-        ragDocuments,
-        vaultFiles,
-        customPlugins,
         activeProviderId,
         activeModelId
       });
@@ -101,27 +85,6 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
       setRuntimeCheckError(error instanceof Error ? error.message : String(error));
     } finally {
       setIsRunningDiagnostic(false);
-    }
-  };
-
-  const handleGenerateSampleTrace = async () => {
-    setIsGeneratingSample(true);
-    try {
-      const sampleTrace = orchestratorInstance.recordToolExecutionTrace({
-        toolName: 'System Context & Host Metadata',
-        toolId: 'system_context',
-        inputSummary: 'Format: json · Host inspection',
-        outputSummary: 'Host: 127.0.0.1, Engine: built-in server, Status: operational',
-        durationMs: 4,
-        sessionId: 'diagnostics',
-        status: 'success',
-        details: { loopback: orchestratorInstance.inferenceOrchestrator.getActiveEndpoint(), verified: true }
-      });
-      setTrace(sampleTrace);
-      setTraces(orchestratorInstance.getTraceHistory());
-      setSelectedTraceId(sampleTrace.id);
-    } finally {
-      setIsGeneratingSample(false);
     }
   };
 
@@ -316,16 +279,7 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
             </>
           ) : (
             <div className="p-8 text-center text-xs text-zinc-400 border border-dashed border-zinc-200 dark:border-zinc-800 rounded-xl space-y-3">
-              <div>No trace recorded yet. Run a chat turn or tool execution to capture live telemetry.</div>
-              <button
-                type="button"
-                onClick={handleGenerateSampleTrace}
-                disabled={isGeneratingSample}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent text-zinc-950 font-semibold cursor-pointer disabled:opacity-50"
-              >
-                <Zap className="w-3.5 h-3.5" />
-                <span>Capture Tool Run Trace</span>
-              </button>
+              <div>No trace recorded yet. Run a chat turn or a real tool execution to capture live telemetry.</div>
             </div>
           )}
         </div>
@@ -337,7 +291,7 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
           <div className="flex items-center justify-between p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
             <div>
               <h3 className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
-                Octopus 10-Arm Self-Test &amp; Baseline
+                Octopus {orchestratorInstance.getOctopusTopology().arms.length}-Arm Self-Test &amp; Baseline
               </h3>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
                 Runs local subsystem checks and reads live runtime telemetry. It does not load a model or claim live inference passed.
@@ -415,20 +369,6 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
                       </div>
                       <div className="text-[10px] text-zinc-500 mt-1">
                         {runtimeCheck.models?.embedding.error || runtimeCheck.models?.embedding.selected || 'Model checks were not included.'}
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-zinc-50 dark:bg-zinc-950 p-2.5">
-                      <div className="text-[10px] text-zinc-500 uppercase">GLM-OCR</div>
-                      <div className="font-semibold mt-1">
-                        {!runtimeCheck.models
-                          ? 'Not checked'
-                          : runtimeCheck.models.ocr.available ? 'Model pair available' : 'Unavailable'}
-                      </div>
-                      <div className="text-[10px] text-zinc-500 mt-1">
-                        {runtimeCheck.models?.ocr.error ||
-                          (runtimeCheck.models?.ocr.model && runtimeCheck.models.ocr.projector
-                            ? `${runtimeCheck.models.ocr.model} + ${runtimeCheck.models.ocr.projector}`
-                            : 'Model checks were not included.')}
                       </div>
                     </div>
                     <div className="rounded-lg bg-zinc-50 dark:bg-zinc-950 p-2.5">

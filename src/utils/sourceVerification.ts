@@ -1,12 +1,9 @@
 // Source Verification, Fact Grounding Classification, and Citation Extraction Engine
 import { WorkspaceMessage } from '../data/seedData';
 import { extractUrlsFromText } from './webTools';
-import { isBinaryOrImageFile } from './rag/binaryGuards';
 
 export type FactGroundingLevel =
   | 'web_context'
-  | 'local_repo_context'
-  | 'rag_context'
   | 'system_context'
   | 'model_links'
   | 'parametric_model';
@@ -18,9 +15,7 @@ export interface ParsedSourceItem {
   domain?: string;
   excerpt: string;
   score?: number;
-  sourceKind: 'web' | 'vault' | 'rag' | 'system' | 'reference';
-  lineRange?: string;
-  sha256Preview?: string;
+  sourceKind: 'web' | 'system' | 'reference';
   timestamp?: string;
 }
 
@@ -28,7 +23,7 @@ export interface FactGroundingAnalysis {
   level: FactGroundingLevel;
   levelLabel: string;
   levelDescription: string;
-  badgeVariant: 'emerald' | 'sky' | 'indigo' | 'purple' | 'zinc';
+  badgeVariant: 'emerald' | 'purple' | 'zinc';
   sources: ParsedSourceItem[];
   hasSources: boolean;
   citationCount: number;
@@ -164,50 +159,7 @@ export function analyzeMessageFactGrounding(msg: WorkspaceMessage): FactGroundin
           excerpt: tool.outputSummary.slice(0, 300),
           sourceKind: 'system'
         });
-      } else if (tool.pluginId === 'agent_file_ops' || tool.pluginId === 'file_ops') {
-        sourceCounter++;
-        sources.push({
-          id: `file_ops_src_${sourceCounter}`,
-          title: tool.pluginName || 'File Repo & Database Probe',
-          excerpt: tool.outputSummary.slice(0, 300),
-          sourceKind: 'vault'
-        });
       }
-    }
-  }
-
-  if (Array.isArray(msg.vaultCitations) && msg.vaultCitations.length > 0) {
-    for (const v of msg.vaultCitations) {
-      if (
-        isBinaryOrImageFile(v.fileName, undefined, v.excerpt) ||
-        v.excerpt.startsWith('[Binary Media:') ||
-        v.excerpt.startsWith('[Attached Binary Media:')
-      ) {
-        continue;
-      }
-      sourceCounter++;
-      sources.push({
-        id: `vault_src_${sourceCounter}`,
-        title: v.fileName,
-        excerpt: v.excerpt,
-        score: v.score,
-        lineRange: v.lineRange,
-        sha256Preview: v.sha256Preview,
-        sourceKind: 'vault'
-      });
-    }
-  }
-
-  if (Array.isArray(msg.ragCitations) && msg.ragCitations.length > 0) {
-    for (const r of msg.ragCitations) {
-      sourceCounter++;
-      sources.push({
-        id: `rag_src_${sourceCounter}`,
-        title: r.docTitle,
-        excerpt: r.excerpt,
-        score: r.score,
-        sourceKind: 'rag'
-      });
     }
   }
 
@@ -217,8 +169,6 @@ export function analyzeMessageFactGrounding(msg: WorkspaceMessage): FactGroundin
   }
 
   const hasWeb = sources.some((s) => s.sourceKind === 'web');
-  const hasVault = sources.some((s) => s.sourceKind === 'vault');
-  const hasRag = sources.some((s) => s.sourceKind === 'rag');
   const hasSystem = sources.some((s) => s.sourceKind === 'system');
 
   if (hasWeb) {
@@ -227,30 +177,6 @@ export function analyzeMessageFactGrounding(msg: WorkspaceMessage): FactGroundin
       levelLabel: 'Web Tool Context',
       levelDescription: 'Web tool output was available for this response. It does not independently verify the answer.',
       badgeVariant: 'emerald',
-      sources,
-      hasSources: true,
-      citationCount: sources.length
-    };
-  }
-
-  if (hasVault) {
-    return {
-      level: 'local_repo_context',
-      levelLabel: 'File Repo Context',
-      levelDescription: 'File Repo excerpts or tool output were available for this response. They may not support every claim; inspect the sources.',
-      badgeVariant: 'sky',
-      sources,
-      hasSources: true,
-      citationCount: sources.length
-    };
-  }
-
-  if (hasRag) {
-    return {
-      level: 'rag_context',
-      levelLabel: 'Knowledge Base Context',
-      levelDescription: 'Knowledge Base passages were available for this response. They may not support every claim; inspect the sources.',
-      badgeVariant: 'indigo',
       sources,
       hasSources: true,
       citationCount: sources.length

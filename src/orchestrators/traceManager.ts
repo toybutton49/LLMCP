@@ -1,5 +1,5 @@
 import { PipelineTrace, StageTelemetry, StageStatus } from './types';
-import { estimateTokenCount } from '../utils/rag';
+import { estimateTokenCount } from '../utils/tokens';
 
 export class PipelineTraceManager {
   private latestTrace: PipelineTrace | null = null;
@@ -33,9 +33,7 @@ export class PipelineTraceManager {
         : {
             systemTokens: 0,
             userTokens: 0,
-            ragTokens: 0,
-            fileTokens: 0,
-            completionTokens: 0,
+                                    completionTokens: 0,
             totalTokens: 0,
             headroomPct: 100
           }
@@ -108,14 +106,11 @@ export class PipelineTraceManager {
       tokenBreakdown: {
         systemTokens: 0,
         userTokens: estimateTokenCount(safeInput),
-        ragTokens: 0,
-        fileTokens: 0,
-        completionTokens: estimateTokenCount(safeOutput),
+                        completionTokens: estimateTokenCount(safeOutput),
         totalTokens: estimateTokenCount(safeInput) + estimateTokenCount(safeOutput),
         headroomPct: 95
       },
-      toolsExecuted: 1,
-      citationsCount: 0
+      toolsExecuted: 1
     };
 
     this.recordTrace(trace);

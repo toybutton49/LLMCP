@@ -1,4 +1,4 @@
-// Centralized defaults for engine, hardware, retrieval, memory probing, telemetry, and storage.
+// Centralized defaults for engine, hardware, memory embeddings, memory probing, telemetry, and storage.
 // All runtime modules read saved workspace settings or environment variables first, using these only as defaults.
 
 export const RUNTIME_DEFAULTS = {
@@ -9,7 +9,6 @@ export const RUNTIME_DEFAULTS = {
   llamaCppBaseUrl: 'http://127.0.0.1:8080',
   modelsDir: './models',
   localDbPath: '.local-data/llmcp-db.json',
-  fileRepoDir: '.local-data/file-repo',
   vectorDbFileName: 'octo-vector-db.json',
   defaultSessionId: 'session_default_1',
   maxJsonPayloadBytes: 10 * 1024 * 1024,
@@ -34,6 +33,12 @@ export const GENERATION_DEFAULTS = {
   thinkingBudget: 1024,
   minThinkingBudget: 128,
   maxThinkingBudget: 8192,
+  reasoningAnswerReserveTokens: 128,
+  reasoningEffortRatios: { low: 0.35, medium: 0.65, high: 1 },
+  temperatureStep: 0.05,
+  topPStep: 0.05,
+  repeatPenaltyStep: 0.05,
+  tokenSliderStep: 64,
   modelTtlSeconds: 1800,
   maxModelTtlSeconds: 86400,
   maxToolRounds: 4,
@@ -56,26 +61,20 @@ export const HARDWARE_DEFAULTS = {
   routerMaxLoadedModels: 1
 } as const;
 
-export const RAG_DEFAULTS = {
+export const MEMORY_EMBEDDING_DEFAULTS = {
   embeddingModel: '',
-  ocrModel: '',
   embeddingDimensions: 768,
-  fallbackDimensions: 384,
   minEmbeddingDimensions: 64,
-  maxEmbeddingDimensions: 1536,
+  maxEmbeddingDimensions: 768,
+  // Nomic v1.5 Matryoshka sizes; vectors are truncated to the selected size.
+  dimensionOptions: [768, 512, 256, 128, 64],
   embeddingBatchSize: 512,
+  minEmbeddingBatchSize: 512,
   maxEmbeddingBatchSize: 2048,
+  // Tokens kept free inside each physical batch for the embedder's [CLS]/[SEP] markers.
+  specialTokenReserve: 4,
   normalizeEmbeddings: true,
   hybridDenseWeight: 0.55,
-  chunkSize: 420,
-  minChunkSize: 120,
-  maxChunkSize: 2000,
-  chunkOverlap: 60,
-  maxChunkOverlap: 400,
-  topK: 3,
-  minTopK: 1,
-  maxTopK: 8,
-  similarityMetric: 'cosine' as const,
   minScore: 0.45,
   legacyPreNomicMinScore: 0.08,
   minAllowedScore: 0.01,
@@ -86,10 +85,22 @@ export const MEMORY_PROBE_DEFAULTS = {
   minCosineScore: 0.28,
   topK: 4,
   directiveTopK: 12,
+  userTopK: 8,
+  maxTopK: 20,
+  maxQueryChars: 2000,
   maxTokens: 500,
   hybridDenseWeight: 0.65,
   maxEmbeddedRecordChars: 1800,
+  recordChunkOverlapChars: 120,
   recordChunkSize: 2000
+} as const;
+
+export const SECURITY_DEFAULTS = {
+  pbkdf2Iterations: 100_000,
+  pbkdf2KeyBytes: 32,
+  pbkdf2Digest: 'sha256',
+  vaultAlgorithm: 'AES-256-GCM',
+  vaultKdf: 'PBKDF2-SHA256-100000'
 } as const;
 
 export const TELEMETRY_DEFAULTS = {
@@ -108,19 +119,10 @@ export const AUXILIARY_SERVER_DEFAULTS = {
   httpThreads: 2,
   embeddingContextSize: 8192,
   embeddingIdleMs: 0,
-  ocrContextSize: 4096,
-  ocrMaxTokens: 2048,
   startupTimeoutMs: 90000,
   requestTimeoutMs: 300000,
   maxResponseBytes: 4 * 1024 * 1024,
   maxIndexChunks: 10000
-} as const;
-
-export const OCR_DEFAULTS = {
-  maxUploadBytes: 40 * 1024 * 1024,
-  maxPages: 20,
-  maxPixelsPerPage: 16_000_000,
-  pdfRenderScale: 1.5
 } as const;
 
 export const TTS_DEFAULTS = {
@@ -135,3 +137,38 @@ export const TTS_DEFAULTS = {
   idleUnloadMs: 180_000
 } as const;
 
+export const WEB_SEARCH_DEFAULTS = {
+  searchResults: 6,
+  pagesToRead: 4,
+  pageFetchChars: 12000,
+  pageFetchTimeoutMs: 4500,
+  providerTimeoutMs: 3200,
+  duckDuckGoTimeoutMs: 5000,
+  passageTargetChars: 420,
+  excerptChars: 640,
+  contextTopK: 4,
+  maxQueryChars: 200,
+  // Questions about live readings rank passages that carry numbers and units higher.
+  liveMeasurementTerms: [
+    'weather', 'temperature', 'forecast', 'humidity', 'wind', 'rain', 'snow', 'air quality',
+    'price', 'stock', 'exchange rate', 'traffic'
+  ],
+  measurementSymbols: ['°', '%', '$', '€', '£', 'mph', 'km/h', 'kph'],
+  measurementBonus: 0.3,
+  liveTriggerTerms: ['weather', 'forecast'],
+  relativeTimeTerms: [
+    'today', 'tonight', 'right now', 'currently', 'current', 'latest',
+    'this morning', 'this afternoon', 'this evening', 'this week', 'this weekend'
+  ],
+  // Words that point back to the subject of the previous user turn.
+  referentialTerms: ['there', 'here', 'it', 'that', 'this', 'them', 'they', 'those', 'he', 'she', 'his', 'her'],
+  followUpStopWords: [
+    'what', 'whats', 'what\'s', 'is', 'the', 'a', 'an', 'in', 'on', 'at', 'of', 'for', 'to', 'and', 'or',
+    'how', 'about', 'tell', 'me', 'please', 'can', 'you', 'do', 'does', 'now', 'today', 'current', 'currently'
+  ]
+} as const;
+
+export const CHAT_NOTICES = {
+  responseTokenLimitReached:
+    'The response reached the Maximum Response Tokens limit and was cut off. Raise the limit in Settings for longer answers.'
+} as const;

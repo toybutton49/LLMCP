@@ -1,19 +1,16 @@
 import type { LocalDatabaseSchema } from '../db/localDatabase';
-import { RAG_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { MEMORY_PROBE_DEFAULTS, WEB_SEARCH_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { MEMORY_PROBE_TOOL_NAME } from '../../src/tools/memoryProbeSystemTool';
 import {
   performWebSearch,
   performWebFetch,
   performWebContext
 } from '../tools/webSearchAndFetch';
-import {
-  buildVectorIndex,
-  invokeToolCallByName,
-  PluginDefinition,
-  RagDocumentInput,
-  VaultFileEntry
-} from '../../src/utils/rag';
+import { invokeToolCallByName } from '../../src/tools';
 import { getSysContextMetadata } from '../../src/tools/plugins/systemContextTool';
-import { detectWebGroundingNeed } from '../../src/utils/webTools';
+import { detectWebGroundingNeed, extractUrlsFromText, queryWantsLiveMeasurement } from '../../src/utils/webTools';
+import { probeWorkspaceMemory } from '../llamacpp/octoMemoryRetrieval';
+import { APP_ENV } from '../config/env';
 
 export { extractInlineGgufToolCalls as extractInlineModelToolCalls } from './chatToolDetector';
 
@@ -21,6 +18,41 @@ export interface ChatWebGroundingRequest {
   query: string;
   retrievedAt: string;
   timezone: string;
+}
+
+function previousUserPrompt(prompt: string, history: Array<{ role: string; content: string }>): string {
+  const current = prompt.trim();
+  let skippedCurrent = false;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const item = history[i];
+    if (item.role !== 'user' || typeof item.content !== 'string') continue;
+    const text = item.content.trim();
+    if (!skippedCurrent && text === current) {
+      skippedCurrent = true;
+      continue;
+    }
+    if (text) return text;
+  }
+  return '';
+}
+
+/** Rewrites a referential follow-up ("what about there now?") so it carries the earlier subject. */
+export function resolveFollowUpSearchQuery(
+  prompt: string,
+  history: Array<{ role: string; content: string }>
+): string {
+  const words = prompt.toLowerCase().split(' ').map((w) => w.split('').filter((ch) =>
+    (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch === '\'').join('')).filter(Boolean);
+  const referential = new Set<string>(WEB_SEARCH_DEFAULTS.referentialTerms);
+  if (!words.some((w) => referential.has(w))) return prompt;
+  const previous = previousUserPrompt(prompt, history);
+  if (!previous) return prompt;
+  const stop = new Set<string>([...WEB_SEARCH_DEFAULTS.followUpStopWords, ...referential]);
+  const keep = (text: string) => text.toLowerCase().split(' ').map((w) => w.split('').filter((ch) =>
+    (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')).join('')).filter((w) => w && !stop.has(w));
+  const currentTerms = keep(prompt);
+  const subjectTerms = keep(previous).filter((w) => !currentTerms.includes(w));
+  return [...currentTerms, ...subjectTerms].join(' ').slice(0, WEB_SEARCH_DEFAULTS.maxQueryChars) || prompt;
 }
 
 export function prepareChatWebGroundingRequest(
@@ -32,17 +64,18 @@ export function prepareChatWebGroundingRequest(
   const decision = detectWebGroundingNeed(prompt, history);
   if (!prompt || (!forced && !decision.trigger)) return null;
   const clock = getSysContextMetadata(now);
-  const baseQuery = decision.suggestedQuery || prompt;
+  const suggested = decision.suggestedQuery || prompt;
+  const baseQuery = decision.reason === 'url_reference' || decision.reason === 'correction'
+    ? suggested
+    : resolveFollowUpSearchQuery(suggested, history);
   const queryLower = baseQuery.toLowerCase();
-  const relativeTimeTerms = [
-    'today', 'tonight', 'right now', 'currently', 'current', 'latest',
-    'this morning', 'this afternoon', 'this evening', 'this week', 'this weekend'
-  ];
-  const needsDateAnchor = decision.reason === 'factual_inquiry' ||
+  // A live reading is always "now"; a date or timezone in the query pulls in archives or other cities.
+  const needsDateAnchor = decision.reason !== 'url_reference' && !queryWantsLiveMeasurement(baseQuery) && (
+    decision.reason === 'factual_inquiry' ||
     decision.reason === 'correction' ||
-    relativeTimeTerms.some((term) => queryLower.includes(term));
+    WEB_SEARCH_DEFAULTS.relativeTimeTerms.some((term) => queryLower.includes(term)));
   return {
-    query: needsDateAnchor ? `${baseQuery} (as of ${clock.sys_date}, ${clock.timezone})` : baseQuery,
+    query: needsDateAnchor ? `${baseQuery} ${clock.sys_date}` : baseQuery,
     retrievedAt: clock.iso_timestamp,
     timezone: clock.timezone
   };
@@ -69,8 +102,6 @@ export async function executeChatWebGrounding(
 export async function performBuiltInWebGrounding(input: string | {
   query: string;
   reason?: string;
-  docsToUse?: RagDocumentInput[];
-  vaultToUse?: VaultFileEntry[];
 }): Promise<{
   pluginId: 'web_search';
   outputSummary: string;
@@ -81,8 +112,10 @@ export async function performBuiltInWebGrounding(input: string | {
 } | null> {
   const start = performance.now();
   try {
+    const query = typeof input === 'string' ? input : input.query;
     const context = await performWebContext({
-      query: typeof input === 'string' ? input : input.query,
+      query,
+      urls: extractUrlsFromText(query),
       topK: 4
     });
     if (!context.passages || context.passages.length === 0) {
@@ -114,13 +147,31 @@ export async function performBuiltInWebGrounding(input: string | {
 }
 
 export function parseToolArgsObject(rawArgs: string): Record<string, unknown> {
-  if (!rawArgs || !rawArgs.trim()) return {};
+  if (!rawArgs || !rawArgs.trim()) throw new Error('Model tool arguments must contain a JSON object.');
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(rawArgs);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return { input: rawArgs };
+    parsed = JSON.parse(rawArgs);
+  } catch (error) {
+    throw new Error(`Model tool arguments must be valid JSON: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Model tool arguments must be a JSON object.');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+export interface MemoryProbeStats {
+  scope: string;
+  searchedRecords: number;
+  totalIndexedRecords: number;
+  hits: number;
+}
+
+export function describeMemoryProbeStatus(stats: MemoryProbeStats): string {
+  const searched = `searched ${stats.searchedRecords} of ${stats.totalIndexedRecords} records (scope ${stats.scope})`;
+  return stats.hits > 0
+    ? `Memory probe ${searched} and matched ${stats.hits} relevant record(s).`
+    : `Memory probe ${searched}; no records met the retrieval threshold.`;
 }
 
 /**
@@ -129,17 +180,56 @@ export function parseToolArgsObject(rawArgs: string): Record<string, unknown> {
 export async function executeModelToolCallOnServer(
   toolName: string,
   args: Record<string, unknown>,
-  customPlugins: PluginDefinition[],
-  localDb: LocalDatabaseSchema
+  localDb: LocalDatabaseSchema,
+  runMemoryProbe: typeof probeWorkspaceMemory = probeWorkspaceMemory,
+  options: { memoryProbeMaxTokens?: number } = {}
 ): Promise<{
   pluginId: string;
   pluginName: string;
   inputSummary: string;
   outputSummary: string;
   durationMs: number;
+  memoryProbe?: MemoryProbeStats;
 }> {
   const start = performance.now();
   const normalizedName = String(toolName || '').trim().toLowerCase();
+
+  if (normalizedName === MEMORY_PROBE_TOOL_NAME) {
+    const query = typeof args.query === 'string' ? args.query.trim() : '';
+    const scope = args.scope === undefined ? 'all' : args.scope;
+    if (!query) throw new Error('memory_probe requires a nonempty query.');
+    if (scope !== 'all' && scope !== 'memories' && scope !== 'conversations') {
+      throw new Error('memory_probe scope must be all, memories, or conversations.');
+    }
+    const requestedTopK = Number(args.topK);
+    const topK = Number.isFinite(requestedTopK)
+      ? Math.max(1, Math.min(MEMORY_PROBE_DEFAULTS.maxTopK, Math.round(requestedTopK)))
+      : MEMORY_PROBE_DEFAULTS.topK;
+    const result = await runMemoryProbe(localDb, {
+      query,
+      scope: scope === 'all' ? 'memory_context' : scope,
+      topK,
+      minCosineScore: localDb.memoryEmbeddingConfig.minScore,
+      hybridDenseWeight: localDb.memoryEmbeddingConfig.hybridDenseWeight,
+      maxTokens: Math.max(1, Math.min(APP_ENV.memoryProbeMaxTokens, options.memoryProbeMaxTokens ?? APP_ENV.memoryProbeMaxTokens))
+    });
+    const scopeNote = result.searchedRecords === 0 && scope !== 'all'
+      ? ` No records exist in scope "${scope}"; facts from earlier chats are archived conversation turns, so retry with scope "all".`
+      : '';
+    return {
+      pluginId: MEMORY_PROBE_TOOL_NAME,
+      pluginName: 'Memory Probe',
+      inputSummary: `Nomic memory retrieval: "${query.slice(0, 80)}" (scope=${scope}, topK=${topK})`,
+      outputSummary: `Model: ${result.model} (${result.dimensions} dimensions). Searched ${result.searchedRecords} of ${result.totalIndexedRecords} CUID-tagged records in scope "${scope}" in ${result.durationMs}ms; matched ${result.hits.length} hit(s).${scopeNote}\n\n${result.formattedContext || (result.hits.length ? 'Matching records could not fit in the available context budget.' : 'No records met the configured retrieval threshold.')}`,
+      durationMs: Math.max(1, Math.round(performance.now() - start)),
+      memoryProbe: {
+        scope: String(scope),
+        searchedRecords: result.searchedRecords,
+        totalIndexedRecords: result.totalIndexedRecords,
+        hits: result.hits.length
+      }
+    };
+  }
 
   try {
     if (
@@ -169,27 +259,36 @@ export async function executeModelToolCallOnServer(
       }
 
       if (mode.includes('search') && !mode.includes('context')) {
+        if (!queryArg) throw new Error('A search query is required.');
         const results = await performWebSearch(
-          queryArg || 'local LLM architecture',
-          Number(args.maxResults) || 5
+          queryArg,
+          Number(args.maxResults) || WEB_SEARCH_DEFAULTS.searchResults
         );
         const formatted = results
           .map(
             (r, i) =>
-              `${i + 1}. ${r.title} (${r.url}) [${r.source} · score ${r.score.toFixed(2)}]\n   ${r.snippet}`
+              `${i + 1}. ${r.title} (${r.url}) [${r.source}]\n   ${r.snippet}`
           )
           .join('\n\n');
+        // Snippets rarely carry the actual answer, so the top result pages are read as well.
+        const pages = results.length > 0
+          ? await performWebContext({ query: queryArg, searchResults: results })
+          : null;
+        const excerpts = pages && pages.passages.length > 0
+          ? `\n\nPage excerpts:\n${pages.synthesizedSummary}`
+          : '';
         return {
           pluginId: 'web_search',
           pluginName: 'Live Web Search & Reader',
           inputSummary: `Search: "${queryArg}"`,
-          outputSummary: formatted || 'No results returned.',
+          outputSummary: formatted ? `${formatted}${excerpts}` : 'No results returned.',
           durationMs: Math.max(1, Math.round(performance.now() - start))
         };
       }
 
+      if (!queryArg) throw new Error('A context query is required.');
       const ctx = await performWebContext({
-        query: queryArg || 'local LLM inference',
+        query: queryArg,
         topK: Number(args.maxResults) || 4
       });
       return {
@@ -211,21 +310,10 @@ export async function executeModelToolCallOnServer(
     };
   }
 
-  const index = buildVectorIndex(
-    localDb.ragDocuments,
-    localDb.ragConfig.chunkSize ?? RAG_DEFAULTS.chunkSize,
-    localDb.ragConfig.chunkOverlap ?? RAG_DEFAULTS.chunkOverlap,
-    localDb.ragConfig.embeddingDimensions,
-    localDb.ragConfig.normalizeEmbeddings !== false
-  );
   return invokeToolCallByName(toolName, args, {
-    vectorIndex: index,
-    vaultFiles: localDb.vaultFiles,
     memories: localDb.memories,
     messagesBySession: localDb.messagesBySession,
     sessions: localDb.sessions,
-    distanceMetric: localDb.ragConfig.similarityMetric || RAG_DEFAULTS.similarityMetric,
-    providerId: 'llamacpp',
-    customPlugins
+    providerId: 'llamacpp'
   });
 }

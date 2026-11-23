@@ -1,19 +1,16 @@
 import { useCallback, useRef, useState } from 'react';
-import type {
-  MemoryFactInput,
-  RetrievalHit,
-  ToolInvocationResult,
-  VaultExcerptHit
-} from '../utils/rag';
+import type { MemoryFactInput, ToolInvocationResult } from '../utils/workspaceTypes';
+import type { VectorProbeHit, VectorProbeSummary } from '../utils/memory/octoVectorTypes';
 
 export function useChatStreamingState() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingSessionId, setStreamingSessionId] = useState<string | null>(null);
   const [streamingText, setStreamingText] = useState('');
   const [streamingStatus, setStreamingStatus] = useState('');
-  const [liveRagHits, setLiveRagHits] = useState<RetrievalHit[]>([]);
-  const [liveVaultHits, setLiveVaultHits] = useState<VaultExcerptHit[]>([]);
   const [liveToolResults, setLiveToolResults] = useState<ToolInvocationResult[]>([]);
+  const [liveMemoryHits, setLiveMemoryHits] = useState<VectorProbeHit[]>([]);
+  const [liveMemoryProbeSummary, setLiveMemoryProbeSummary] = useState<VectorProbeSummary | null>(null);
+  const [liveMemorySessionId, setLiveMemorySessionId] = useState<string | null>(null);
   const [liveMemoryCandidate, setLiveMemoryCandidate] = useState<{
     sessionId: string;
     candidate: Omit<MemoryFactInput, 'id'>;
@@ -34,12 +31,14 @@ export function useChatStreamingState() {
     setStreamingText,
     streamingStatus,
     setStreamingStatus,
-    liveRagHits,
-    setLiveRagHits,
-    liveVaultHits,
-    setLiveVaultHits,
     liveToolResults,
     setLiveToolResults,
+    liveMemoryHits,
+    setLiveMemoryHits,
+    liveMemoryProbeSummary,
+    setLiveMemoryProbeSummary,
+    liveMemorySessionId,
+    setLiveMemorySessionId,
     liveMemoryCandidate,
     setLiveMemoryCandidate,
     streamAbortRef,

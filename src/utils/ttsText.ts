@@ -99,6 +99,58 @@ function stripInlineFormatting(line: string): string {
   const withoutLinks = stripMarkdownLinks(line);
   let out = '';
   for (let i = 0; i < withoutLinks.length; i++) {
+    if (
+      withoutLinks.startsWith('http://', i) ||
+      withoutLinks.startsWith('https://', i)
+    ) {
+      while (
+        i < withoutLinks.length &&
+        withoutLinks[i] !== ' ' &&
+        withoutLinks[i] !== '\t' &&
+        withoutLinks[i] !== '\r' &&
+        withoutLinks[i] !== '\n' &&
+        withoutLinks[i] !== ')' &&
+        withoutLinks[i] !== ']'
+      ) {
+        i++;
+      }
+      while (
+        i < withoutLinks.length &&
+        (withoutLinks[i] === ')' || withoutLinks[i] === ']' || withoutLinks[i] === ',' || withoutLinks[i] === '.')
+      ) {
+        i++;
+      }
+      i--;
+      continue;
+    }
+
+    if (withoutLinks[i] === '[') {
+      const closeBracket = withoutLinks.indexOf(']', i + 1);
+      if (closeBracket !== -1) {
+        let isCitation = closeBracket > i + 1;
+        for (let j = i + 1; j < closeBracket; j++) {
+          if (withoutLinks[j] < '0' || withoutLinks[j] > '9') {
+            isCitation = false;
+            break;
+          }
+        }
+        if (withoutLinks[i + 1] === '^') {
+          isCitation = true;
+          for (let j = i + 2; j < closeBracket; j++) {
+            const ch = withoutLinks[j];
+            if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '-' || ch === '_')) {
+              isCitation = false;
+              break;
+            }
+          }
+        }
+        if (isCitation) {
+          i = closeBracket;
+          continue;
+        }
+      }
+    }
+
     const ch = withoutLinks[i];
     if (ch === '`' || ch === '*' || ch === '~') {
       continue;
@@ -128,9 +180,16 @@ function stripOrderedPrefix(trimmed: string): string {
     i++;
   }
   if (i > 0 && (trimmed[i] === '.' || trimmed[i] === ')') && trimmed[i + 1] === ' ') {
-    return trimmed.slice(i + 2);
+    return `${trimmed.slice(0, i)}. ${trimmed.slice(i + 2)}`;
   }
   return trimmed;
+}
+
+function parseTableCells(line: string): string[] {
+  const cells = line.split('|').map((cell) => cell.trim());
+  if (cells[0] === '') cells.shift();
+  if (cells[cells.length - 1] === '') cells.pop();
+  return cells;
 }
 
 function collapseSpaces(text: string): string {
@@ -157,8 +216,10 @@ export function prepareTextForSpeech(rawMarkdown: string): string {
   const rawLines = withoutThink.split('\n');
   const spokenLines: string[] = [];
   let inCodeFence = false;
+  let tableHeaders: string[] | null = null;
 
-  for (const rawLine of rawLines) {
+  for (let lineIndex = 0; lineIndex < rawLines.length; lineIndex++) {
+    const rawLine = rawLines[lineIndex];
     const trimmed = rawLine.trim();
     if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
       if (!inCodeFence) {
@@ -170,14 +231,38 @@ export function prepareTextForSpeech(rawMarkdown: string): string {
       continue;
     }
     if (inCodeFence) continue;
-    if (!trimmed) continue;
+    if (!trimmed) {
+      tableHeaders = null;
+      continue;
+    }
 
     // Skip horizontal rules
     if (trimmed === '---' || trimmed === '***' || trimmed === '___') continue;
-    // Skip markdown table alignment rows
-    if (trimmed.startsWith('|') && isTableSeparatorLine(trimmed)) continue;
+    let tableLine = trimmed;
+    if (trimmed.startsWith('|')) {
+      if (isTableSeparatorLine(trimmed)) continue;
+      const cells = parseTableCells(trimmed);
+      const nextLine = rawLines[lineIndex + 1]?.trim() || '';
+      if (nextLine.startsWith('|') && isTableSeparatorLine(nextLine)) {
+        tableHeaders = cells;
+        continue;
+      }
+      if (tableHeaders) {
+        tableLine = cells
+          .map((cell, index) => {
+            const header = tableHeaders?.[index];
+            return cell && header ? `${header}: ${cell}` : cell;
+          })
+          .filter(Boolean)
+          .join('; ');
+      } else {
+        tableLine = cells.join(', ');
+      }
+    } else {
+      tableHeaders = null;
+    }
 
-    let line = trimmed;
+    let line = tableLine;
     while (line.startsWith('#')) line = line.slice(1);
     line = line.trim();
     if (line.startsWith('>')) {
@@ -188,14 +273,6 @@ export function prepareTextForSpeech(rawMarkdown: string): string {
       line = line.slice(2).trim();
     } else {
       line = stripOrderedPrefix(line).trim();
-    }
-
-    if (line.includes('|')) {
-      const cells = line
-        .split('|')
-        .map((c) => c.trim())
-        .filter(Boolean);
-      line = cells.join(', ');
     }
 
     const cleaned = collapseSpaces(stripInlineFormatting(line));

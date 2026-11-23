@@ -1,26 +1,22 @@
 import { ProviderOption } from '../components/ChatView';
-import { RagConfigState } from '../components/rag/RagView';
-import { DEFAULT_BRANDING, INITIAL_SESSIONS, WorkspaceSession } from '../data/seedData';
 import {
-  WorkspaceBranding,
-  getModelComparisonStem,
-  resolveCanonicalModelId
-} from '../utils/rag';
-import { DEFAULT_LLAMA_CPP_BASE_URL } from '../utils/rag';
-import { RAG_DEFAULTS } from '../data/runtimeDefaults';
+  DEFAULT_BRANDING,
+  INITIAL_SESSIONS,
+  WorkspaceSession,
+  stripLegacySessionFeatureFlags
+} from '../data/seedData';
+import { MemoryEmbeddingConfig, WorkspaceBranding } from '../utils/workspaceTypes';
+import { getModelComparisonStem, resolveCanonicalModelId } from '../utils/modelIdResolver';
+import { DEFAULT_LLAMA_CPP_BASE_URL } from '../utils/endpointSecurity';
+import { MEMORY_EMBEDDING_DEFAULTS } from '../data/runtimeDefaults';
 
-export const DEFAULT_RAG_CONFIG: RagConfigState = {
-  embeddingModel: RAG_DEFAULTS.embeddingModel,
-  ocrModel: RAG_DEFAULTS.ocrModel,
-  embeddingDimensions: RAG_DEFAULTS.embeddingDimensions,
-  embeddingBatchSize: RAG_DEFAULTS.embeddingBatchSize,
-  normalizeEmbeddings: RAG_DEFAULTS.normalizeEmbeddings,
-  hybridDenseWeight: RAG_DEFAULTS.hybridDenseWeight,
-  chunkSize: RAG_DEFAULTS.chunkSize,
-  chunkOverlap: RAG_DEFAULTS.chunkOverlap,
-  topK: RAG_DEFAULTS.topK,
-  similarityMetric: RAG_DEFAULTS.similarityMetric,
-  minScore: RAG_DEFAULTS.minScore
+export const DEFAULT_MEMORY_EMBEDDING_CONFIG: MemoryEmbeddingConfig = {
+  embeddingModel: MEMORY_EMBEDDING_DEFAULTS.embeddingModel,
+  embeddingDimensions: MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions,
+  embeddingBatchSize: MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize,
+  normalizeEmbeddings: MEMORY_EMBEDDING_DEFAULTS.normalizeEmbeddings,
+  hybridDenseWeight: MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight,
+  minScore: MEMORY_EMBEDDING_DEFAULTS.minScore
 };
 
 export const DEFAULT_PROVIDERS: ProviderOption[] = [
@@ -44,17 +40,16 @@ export function normalizeSessionPluginIds(rawIds?: string[]): string[] {
     if (['web_search', 'web_fetch', 'web_context', 'web_tool', 'web_ops'].includes(id)) {
       // Web search is built-in to the engine runtime; excluded from optional plugin IDs
       continue;
-    } else if (
-      [
-        'agent_file_ops',
-        'file_ops',
-        'knowledge_file_inspector',
-        'codex_vault_inspector',
-        'agent_symbol_navigator',
-        'code_complexity_analyzer'
-      ].includes(id)
-    ) {
-      canonical.add('agent_file_ops');
+    } else if ([
+      'agent_file_ops',
+      'file_ops',
+      'knowledge_file_inspector',
+      'codex_vault_inspector',
+      'agent_symbol_navigator',
+      'code_complexity_analyzer',
+      'vector_rag_search'
+    ].includes(id)) {
+      continue;
     } else if (['system_context', 'sys_context', 'system_time'].includes(id)) {
       canonical.add('system_context');
     } else if (['precision_calculator', 'calculator'].includes(id)) {
@@ -78,10 +73,10 @@ export function normalizeLoadedSessions(
   return list.map((s) => {
     const msgs = messagesBySession?.[s.id];
     return {
-      ...s,
+      ...stripLegacySessionFeatureFlags(s),
       providerId: 'llamacpp',
       messageCount: Array.isArray(msgs) ? msgs.length : (s.messageCount ?? 0),
-      webSearchEnabled: typeof s.webSearchEnabled === 'boolean' ? s.webSearchEnabled : true,
+      webSearchEnabled: typeof s.webSearchEnabled === 'boolean' ? s.webSearchEnabled : false,
       enabledPluginIds: normalizeSessionPluginIds(s.enabledPluginIds)
     };
   });
@@ -120,10 +115,8 @@ export function normalizeLoadedBranding(loaded: Partial<WorkspaceBranding>): Wor
       ? DEFAULT_BRANDING.appName
       : loaded.appName;
   return {
-    ...DEFAULT_BRANDING,
-    ...loaded,
     appName: cleanAppName,
-    vaultLabel: 'File Repo',
-    ragLabel: 'File Repo'
+    appMonogram: loaded.appMonogram || DEFAULT_BRANDING.appMonogram,
+    appSubtitle: loaded.appSubtitle || DEFAULT_BRANDING.appSubtitle
   };
 }

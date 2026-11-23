@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { AlertCircle, BookOpen, CheckCircle2, Cpu, FolderSearch, Info, RotateCcw } from 'lucide-react';
-import { RagConfigState } from '../rag/RagView';
-import { isNomicEmbeddingModel, MIN_EMBEDDING_BATCH_SIZE, SimilarityMetricId } from '../../utils/rag';
-import { RAG_DEFAULTS, RUNTIME_DEFAULTS } from '../../data/runtimeDefaults';
+import { AlertCircle, CheckCircle2, Cpu, FolderSearch, Info, RotateCcw } from 'lucide-react';
+import { isNomicEmbeddingModel } from '../../utils/modelIdResolver';
+import { MEMORY_EMBEDDING_DEFAULTS, RUNTIME_DEFAULTS } from '../../data/runtimeDefaults';
+import type { MemoryEmbeddingConfig } from '../../utils/workspaceTypes';
 
 interface DiscoveredEmbeddingFile {
   id: string;
@@ -12,9 +12,9 @@ interface DiscoveredEmbeddingFile {
   quantization: string;
 }
 
-interface RagContextSettingsProps {
-  ragConfig: RagConfigState;
-  onUpdateRagConfig: (updates: Partial<RagConfigState>) => void;
+interface MemoryEmbeddingSettingsProps {
+  memoryEmbeddingConfig: MemoryEmbeddingConfig;
+  onUpdateMemoryEmbeddingConfig: (updates: Partial<MemoryEmbeddingConfig>) => void;
 }
 
 interface ParamLabelWithTooltipProps {
@@ -75,9 +75,9 @@ const ParamLabelWithTooltip: React.FC<ParamLabelWithTooltipProps> = ({
   );
 };
 
-export const RagContextSettings: React.FC<RagContextSettingsProps> = ({
-  ragConfig,
-  onUpdateRagConfig
+export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = ({
+  memoryEmbeddingConfig,
+  onUpdateMemoryEmbeddingConfig
 }) => {
   const [activeTooltipId, setActiveTooltipId] = useState<string | null>(null);
   const [discoveredEmbeddingFiles, setDiscoveredEmbeddingFiles] = useState<DiscoveredEmbeddingFile[]>([]);
@@ -113,10 +113,10 @@ export const RagContextSettings: React.FC<RagContextSettingsProps> = ({
       setDiscoveredEmbeddingFiles(files);
       const nextModel = reconcileEmbeddingModelSelection(
         files.map((file) => file.fileName),
-        ragConfig.embeddingModel
+        memoryEmbeddingConfig.embeddingModel
       );
       if (nextModel !== null) {
-        onUpdateRagConfig({ embeddingModel: nextModel });
+        onUpdateMemoryEmbeddingConfig({ embeddingModel: nextModel });
       }
       const statusRes = await fetch('/api/runtime/status?includeModelChecks=true', { cache: 'no-store' });
       if (!statusRes.ok) throw new Error(`Embedding status check returned HTTP ${statusRes.status}.`);
@@ -138,7 +138,7 @@ export const RagContextSettings: React.FC<RagContextSettingsProps> = ({
     } finally {
       setIsScanningEmbeds(false);
     }
-  }, [modelsDirectory, onUpdateRagConfig, ragConfig.embeddingModel]);
+  }, [modelsDirectory, onUpdateMemoryEmbeddingConfig, memoryEmbeddingConfig.embeddingModel]);
 
   useEffect(() => {
     void refreshEmbeddingDiscovery(false);
@@ -147,20 +147,16 @@ export const RagContextSettings: React.FC<RagContextSettingsProps> = ({
     return () => window.removeEventListener('focus', onFocus);
   }, [refreshEmbeddingDiscovery]);
 
-  const embeddingModel = ragConfig.embeddingModel || '';
-  const embeddingDimensions = ragConfig.embeddingDimensions || RAG_DEFAULTS.embeddingDimensions;
-  const embeddingBatchSize = ragConfig.embeddingBatchSize || RAG_DEFAULTS.embeddingBatchSize;
-  const normalizeEmbeddings = ragConfig.normalizeEmbeddings ?? RAG_DEFAULTS.normalizeEmbeddings;
+  const embeddingModel = memoryEmbeddingConfig.embeddingModel || '';
+  const embeddingDimensions = memoryEmbeddingConfig.embeddingDimensions || MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions;
+  const embeddingBatchSize = memoryEmbeddingConfig.embeddingBatchSize || MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize;
+  const normalizeEmbeddings = memoryEmbeddingConfig.normalizeEmbeddings ?? MEMORY_EMBEDDING_DEFAULTS.normalizeEmbeddings;
   const hybridDenseWeight =
-    typeof ragConfig.hybridDenseWeight === 'number'
-      ? ragConfig.hybridDenseWeight
-      : RAG_DEFAULTS.hybridDenseWeight;
+    typeof memoryEmbeddingConfig.hybridDenseWeight === 'number'
+      ? memoryEmbeddingConfig.hybridDenseWeight
+      : MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight;
 
-  const chunkSize = ragConfig.chunkSize || RAG_DEFAULTS.chunkSize;
-  const chunkOverlap = ragConfig.chunkOverlap ?? RAG_DEFAULTS.chunkOverlap;
-  const topK = ragConfig.topK || RAG_DEFAULTS.topK;
-  const metric = ragConfig.similarityMetric || RAG_DEFAULTS.similarityMetric;
-  const minScore = typeof ragConfig.minScore === 'number' ? ragConfig.minScore : RAG_DEFAULTS.minScore;
+  const minScore = typeof memoryEmbeddingConfig.minScore === 'number' ? memoryEmbeddingConfig.minScore : MEMORY_EMBEDDING_DEFAULTS.minScore;
 
   const embeddingOptions = Array.from(
     new Set([
@@ -171,33 +167,28 @@ export const RagContextSettings: React.FC<RagContextSettingsProps> = ({
 
   const handleResetDefaults = () => {
     const autoSelected = discoveredEmbeddingFiles.length === 1 ? discoveredEmbeddingFiles[0].fileName : '';
-    onUpdateRagConfig({
+    onUpdateMemoryEmbeddingConfig({
       embeddingModel: autoSelected,
-      ocrModel: RAG_DEFAULTS.ocrModel,
-      embeddingDimensions: RAG_DEFAULTS.embeddingDimensions,
-      embeddingBatchSize: RAG_DEFAULTS.embeddingBatchSize,
-      normalizeEmbeddings: RAG_DEFAULTS.normalizeEmbeddings,
-      hybridDenseWeight: RAG_DEFAULTS.hybridDenseWeight,
-      chunkSize: RAG_DEFAULTS.chunkSize,
-      chunkOverlap: RAG_DEFAULTS.chunkOverlap,
-      topK: RAG_DEFAULTS.topK,
-      similarityMetric: RAG_DEFAULTS.similarityMetric,
-      minScore: RAG_DEFAULTS.minScore
+      embeddingDimensions: MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions,
+      embeddingBatchSize: MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize,
+      normalizeEmbeddings: MEMORY_EMBEDDING_DEFAULTS.normalizeEmbeddings,
+      hybridDenseWeight: MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight,
+      minScore: MEMORY_EMBEDDING_DEFAULTS.minScore
     });
   };
 
   return (
     <div className="space-y-5">
-      {/* Section 1: Memory & File Repo embedding model parameters */}
+      {/* Nomic configuration shared by saved memories and archived chat turns. */}
       <div className="p-5 rounded-xl border border-zinc-800 bg-zinc-900/60 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
           <div>
             <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
               <Cpu className="w-4 h-4 text-accent" />
-              <span>Embedding Model</span>
+              <span>Persistent Memory Embeddings</span>
             </h3>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Discovers Nomic embedding <code className="text-accent font-mono">.gguf</code> files in <code className="text-accent font-mono">{modelsDirectory}</code> and runs temporary CPU-only embedding servers on demand. Missing or failing models return an explicit error with zero fallback.
+              Nomic embeds saved memories and archived chat turns on the CPU for retrieval. Missing or failing models return an explicit error with zero fallback.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -216,7 +207,7 @@ export const RagContextSettings: React.FC<RagContextSettingsProps> = ({
               type="button"
               onClick={() => void refreshEmbeddingDiscovery(true)}
               disabled={isScanningEmbeds}
-              title={`Scan ${modelsDirectory} for embedding .gguf models`}
+              title={`Scan ${modelsDirectory} for Nomic embedding .gguf models`}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950 hover:bg-zinc-800 text-xs font-mono text-zinc-300 transition-colors cursor-pointer"
             >
               <FolderSearch className="w-3.5 h-3.5 text-accent" />
@@ -225,7 +216,7 @@ export const RagContextSettings: React.FC<RagContextSettingsProps> = ({
             <button
               type="button"
               onClick={handleResetDefaults}
-              title="Reset all embedding and retrieval parameters to defaults"
+              title="Reset all memory embedding parameters to defaults"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950 hover:bg-zinc-800 text-xs font-mono text-zinc-300 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5 text-accent" />
@@ -242,19 +233,19 @@ export const RagContextSettings: React.FC<RagContextSettingsProps> = ({
         )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3.5">
-          {/* 1. Discovered Embedding Model */}
+          {/* Discovered embedding model */}
           <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
             <ParamLabelWithTooltip
               htmlFor="settings-embedding-model"
-              label="Embedding Model"
-              tooltip="Select a discovered Nomic embedding GGUF model. Retrieval returns an explicit error if unavailable."
+              label="CPU Embedding Model"
+              tooltip="Select a discovered Nomic embedding GGUF model. Nomic inference is CPU-only. Retrieval returns an explicit error if unavailable."
               activeTooltipId={activeTooltipId}
               onToggleTooltip={setActiveTooltipId}
             />
             <select
               id="settings-embedding-model"
               value={embeddingModel}
-              onChange={(e) => onUpdateRagConfig({ embeddingModel: e.target.value })}
+              onChange={(e) => onUpdateMemoryEmbeddingConfig({ embeddingModel: e.target.value })}
               className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent truncate cursor-pointer"
             >
               <option value="">Select a required Nomic model</option>
@@ -275,41 +266,43 @@ export const RagContextSettings: React.FC<RagContextSettingsProps> = ({
 
           {/* 2. Vector Dimensions */}
           <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-embedding-dims" label="Vector Detail (Dimensions)" tooltip="Precision of text representations. 768 captures maximum semantic nuances; 512 or 384 uses less RAM and searches faster." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
+            <ParamLabelWithTooltip htmlFor="settings-embedding-dims" label="Vector Detail (Dimensions)" tooltip={`Precision of stored memory vectors. ${MEMORY_EMBEDDING_DEFAULTS.maxEmbeddingDimensions} keeps the full Nomic detail; smaller sizes use less storage and search faster. Changing it re-embeds archived memory.`} activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
             <select
               id="settings-embedding-dims"
               value={embeddingDimensions}
-              onChange={(e) => onUpdateRagConfig({ embeddingDimensions: Number(e.target.value) || RAG_DEFAULTS.embeddingDimensions })}
+              onChange={(e) => onUpdateMemoryEmbeddingConfig({ embeddingDimensions: Number(e.target.value) || MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions })}
               className="w-full px-3 py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent"
             >
-              <option value={768}>768d (Maximum Detail)</option>
-              <option value={512}>512d (Balanced)</option>
-              <option value={384}>384d (Fast &amp; Compact)</option>
-              <option value={256}>256d (Lightweight)</option>
-              <option value={128}>128d (Ultra-Light)</option>
+              {[...new Set<number>([...MEMORY_EMBEDDING_DEFAULTS.dimensionOptions, embeddingDimensions])]
+                .sort((a, b) => b - a)
+                .map((dims) => (
+                  <option key={dims} value={dims}>
+                    {dims}d{dims === MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions ? ' (default, full detail)' : ''}
+                  </option>
+                ))}
             </select>
             <p className="text-[11px] text-zinc-500">Higher = finer detail · Lower = faster</p>
           </div>
 
           {/* 3. Batch Size */}
           <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-embedding-batch" label="Embedding Batch Size" tooltip="How many text tokens are converted in one pass during indexing. The minimum is 512." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
+            <ParamLabelWithTooltip htmlFor="settings-embedding-batch" label="Embedding Batch Size" tooltip={`How many text tokens Nomic embeds in one pass while indexing memories. The minimum is ${MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize}.`} activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
             <input
               id="settings-embedding-batch"
               type="number"
-              min={MIN_EMBEDDING_BATCH_SIZE}
-              max={RAG_DEFAULTS.maxEmbeddingBatchSize}
-              step={MIN_EMBEDDING_BATCH_SIZE}
+              min={MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize}
+              max={MEMORY_EMBEDDING_DEFAULTS.maxEmbeddingBatchSize}
+              step={MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize}
               value={embeddingBatchSize}
-              onChange={(e) => onUpdateRagConfig({ embeddingBatchSize: Math.max(MIN_EMBEDDING_BATCH_SIZE, Number(e.target.value) || MIN_EMBEDDING_BATCH_SIZE) })}
+              onChange={(e) => onUpdateMemoryEmbeddingConfig({ embeddingBatchSize: Math.max(MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize, Number(e.target.value) || MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize) })}
               className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent"
             />
-            <p className="text-[11px] text-zinc-500">{MIN_EMBEDDING_BATCH_SIZE} token minimum</p>
+            <p className="text-[11px] text-zinc-500">{MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize} token minimum</p>
           </div>
 
           {/* 4. Hybrid Dense Weight */}
           <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-dense-weight" label="Search Balance" tooltip="Blend between meaning-based search (concepts and synonyms) versus exact keyword matching. 55% semantic meaning and 45% exact match gives the best accuracy." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
+            <ParamLabelWithTooltip htmlFor="settings-dense-weight" label="Search Balance" tooltip="Blend between meaning-based similarity and exact keyword matching when ranking memories." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
             <input
               id="settings-dense-weight"
               type="number"
@@ -319,7 +312,7 @@ export const RagContextSettings: React.FC<RagContextSettingsProps> = ({
               value={hybridDenseWeight}
               onChange={(e) => {
                 const parsed = parseFloat(e.target.value);
-                onUpdateRagConfig({ hybridDenseWeight: Number.isNaN(parsed) ? RAG_DEFAULTS.hybridDenseWeight : Math.max(0, Math.min(1, parsed)) });
+                onUpdateMemoryEmbeddingConfig({ hybridDenseWeight: Number.isNaN(parsed) ? MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight : Math.max(0, Math.min(1, parsed)) });
               }}
               className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent"
             />
@@ -330,11 +323,11 @@ export const RagContextSettings: React.FC<RagContextSettingsProps> = ({
 
           {/* 5. Score Normalization */}
           <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-normalize-embeddings" label="Score Normalization" tooltip="Scales vector scores so similarity ratings stay uniform and comparable across different passage lengths." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
+            <ParamLabelWithTooltip htmlFor="settings-normalize-embeddings" label="Score Normalization" tooltip="Scales embedding vectors to unit length so similarity ratings stay comparable across memories of different lengths." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
             <select
               id="settings-normalize-embeddings"
               value={normalizeEmbeddings ? 'true' : 'false'}
-              onChange={(e) => onUpdateRagConfig({ normalizeEmbeddings: e.target.value === 'true' })}
+              onChange={(e) => onUpdateMemoryEmbeddingConfig({ normalizeEmbeddings: e.target.value === 'true' })}
               className="w-full px-3 py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent"
             >
               <option value="true">Enabled (Recommended)</option>
@@ -345,88 +338,29 @@ export const RagContextSettings: React.FC<RagContextSettingsProps> = ({
         </div>
       </div>
 
-      {/* Section 2: File Repo Retrieval Parameters */}
+      {/* Nomic-only retrieval controls. */}
       <div className="p-5 rounded-lg border border-zinc-800 bg-zinc-900/60 space-y-5">
         <div className="border-b border-zinc-800/80 pb-3.5">
           <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-accent" />
-            <span>File Repo Retrieval Parameters</span>
+            <Cpu className="w-4 h-4 text-accent" />
+            <span>Memory Retrieval</span>
           </h3>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Tune how Explorer-managed File Repo files are chunked and retrieved.
+            Tune how Nomic ranks saved memories and archived conversation turns when the model requests context.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-chunk-size" label="Chunk Size (Chars)" tooltip="Target character length per passage. Smaller chunks isolate specific facts; larger chunks keep surrounding context." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
-            <input
-              id="settings-chunk-size"
-              type="number"
-              min={RAG_DEFAULTS.minChunkSize}
-              max={RAG_DEFAULTS.maxChunkSize}
-              step={20}
-              value={chunkSize}
-              onChange={(e) => onUpdateRagConfig({ chunkSize: Number(e.target.value) || RAG_DEFAULTS.chunkSize })}
-              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent"
-            />
-            <p className="text-[11px] text-zinc-500 tabular-nums">~{Math.round(chunkSize / 4)} tokens/chunk</p>
-          </div>
-
-          <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-chunk-overlap" label="Chunk Overlap (Chars)" tooltip="Shared characters between adjacent chunks so sentences split across chunk boundaries keep their meaning." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
-            <input
-              id="settings-chunk-overlap"
-              type="number"
-              min={0}
-              max={300}
-              step={10}
-              value={chunkOverlap}
-              onChange={(e) => onUpdateRagConfig({ chunkOverlap: Number(e.target.value) || RAG_DEFAULTS.chunkOverlap })}
-              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent"
-            />
-            <p className="text-[11px] text-zinc-500">Boundary continuity</p>
-          </div>
-
-          <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-top-k" label="Top-K Passages" tooltip="Maximum number of highest-scoring passages injected into the LLM prompt per chat turn." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
-            <input
-              id="settings-top-k"
-              type="number"
-              min={RAG_DEFAULTS.minTopK}
-              max={RAG_DEFAULTS.maxTopK}
-              value={topK}
-              onChange={(e) => onUpdateRagConfig({ topK: Number(e.target.value) || RAG_DEFAULTS.topK })}
-              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent"
-            />
-            <p className="text-[11px] text-zinc-500">Max passages per turn</p>
-          </div>
-
-          <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-metric" label="Similarity Metric" tooltip="Formula used to rank vectors: Cosine (angle), Dot Product (magnitude), or Euclidean (straight-line distance)." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
-            <select
-              id="settings-metric"
-              value={metric}
-              onChange={(e) => onUpdateRagConfig({ similarityMetric: e.target.value as SimilarityMetricId })}
-              className="w-full px-3 py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent"
-            >
-              <option value="cosine">Cosine</option>
-              <option value="dotproduct">Dot Product</option>
-              <option value="euclidean">Euclidean</option>
-            </select>
-            <p className="text-[11px] text-zinc-500">Vector distance metric</p>
-          </div>
-
-          <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-min-score" label={`Min Score (${minScore.toFixed(2)})`} tooltip="Minimum semantic relevance for unpinned File Repo passages and memory retrieval from past chats. Both sources are ranked separately and only share this cutoff setting." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
+            <ParamLabelWithTooltip htmlFor="settings-min-score" label={`Minimum Relevance (${minScore.toFixed(2)})`} tooltip="Minimum Nomic relevance score for saved memories and archived conversation turns." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
             <input
               id="settings-min-score"
               type="number"
-              min={RAG_DEFAULTS.minAllowedScore}
-              max={RAG_DEFAULTS.maxAllowedScore}
+              min={MEMORY_EMBEDDING_DEFAULTS.minAllowedScore}
+              max={MEMORY_EMBEDDING_DEFAULTS.maxAllowedScore}
               step={0.01}
               value={minScore}
-              onChange={(e) => onUpdateRagConfig({ minScore: Number(e.target.value) || RAG_DEFAULTS.minScore })}
+              onChange={(e) => onUpdateMemoryEmbeddingConfig({ minScore: Number(e.target.value) || MEMORY_EMBEDDING_DEFAULTS.minScore })}
               className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent"
             />
             <p className="text-[11px] text-zinc-500">Prunes low-relevance noise</p>

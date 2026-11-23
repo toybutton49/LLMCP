@@ -20,7 +20,6 @@ interface UsageChartsPanelProps {
   runtimeStatus: RuntimeStatusResponse | null;
   runtimeStatusError: string;
   analytics: {
-    totalSystemTokens: number;
     totalPromptTokens: number;
     totalCompletionTokens: number;
     totalTokens: number;

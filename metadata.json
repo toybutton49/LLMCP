@@ -1,4 +1,4 @@
 {
   "name": "LLMCP",
-  "description": "Large Language Model Control Portal. Offline inference with zero cloud telemetry. An OCR model turns documents into RAG context, and an embedding model vectorizes memories, files, prompts and responses so similar stored data is added to the prompt."
+  "description": "Large Language Model Control Portal. Private local chat with GGUF models and always-on memory backed by CPU Nomic embeddings."
 }

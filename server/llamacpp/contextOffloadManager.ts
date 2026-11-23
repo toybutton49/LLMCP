@@ -2,11 +2,12 @@ import type { LocalDatabaseSchema } from '../db/localDatabase';
 import { resolveModelConfig } from '../db/modelConfigs';
 import { APP_ENV } from '../config/env';
 import { serverLogger } from '../config/logger';
-import { RAG_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { MEMORY_EMBEDDING_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { getNeuralEmbeddingHash, octoVectorDb } from '../../src/utils/memory/octoVectorDatabase';
 import type { OctoVectorDatabase } from '../../src/utils/memory/octoVectorDatabase';
 import type { VectorDbRecord } from '../../src/utils/memory/octoVectorTypes';
-import { MIN_EMBEDDING_BATCH_SIZE } from '../../src/utils/rag';
+import { filterSupersededConversationChunks, isConversationSourceActive } from '../../src/utils/memory/octoVectorRecords';
+
 import { embeddingRetrieval, resolveEmbeddingModel } from './embeddingRetrieval';
 import { estimateSessionContextUsage, type ContextPressureSnapshot } from './runtimeTelemetry';
 
@@ -45,6 +46,7 @@ export class ContextOffloadManager {
   private nextAttemptAt = 0;
   private continuationTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly dependencies: ContextOffloadDependencies;
+  private readonly statusListeners = new Set<(status: ContextOffloadStatus) => void>();
   private status: ContextOffloadStatus = {
     state: 'idle',
     thresholdPercent: APP_ENV.contextPressureThresholdPercent,
@@ -66,6 +68,12 @@ export class ContextOffloadManager {
 
   public getStatus(): ContextOffloadStatus {
     return { ...this.status };
+  }
+
+  public subscribeStatus(listener: (status: ContextOffloadStatus) => void): () => void {
+    this.statusListeners.add(listener);
+    listener(this.getStatus());
+    return () => this.statusListeners.delete(listener);
   }
 
   public onContextPressure(snapshot: ContextPressureSnapshot): void {
@@ -111,15 +119,15 @@ export class ContextOffloadManager {
         }
       }
 
-      const staleConversationRecords = this.dependencies.vectorDb.getAllRecords()
+      const staleConversationRecords = filterSupersededConversationChunks(this.dependencies.vectorDb.getAllRecords())
         .filter((record) =>
           record.recordType === 'conversation_turn' &&
-          !activeKeys.has(record.sourceKey)
+          !isConversationSourceActive(record.sourceKey, activeKeys)
         )
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-      const model = this.dependencies.resolveModel(localDb.ragConfig.embeddingModel || '');
+      const model = this.dependencies.resolveModel(localDb.memoryEmbeddingConfig.embeddingModel || '');
       if (!model) {
-        const error = `Required Nomic embedding model is missing or not selected in ${APP_ENV.modelsDir}: "${localDb.ragConfig.embeddingModel || ''}".`;
+        const error = `Required Nomic embedding model is missing or not selected in ${APP_ENV.modelsDir}: "${localDb.memoryEmbeddingConfig.embeddingModel || ''}".`;
         this.nextAttemptAt = Date.now() + APP_ENV.offloadRetryDelayMs;
         this.setStatus({ state: 'blocked', staleRecords: staleConversationRecords.length, lastError: error });
         serverLogger.error('context', 'Context-length pressure offload blocked', new Error(error));
@@ -127,17 +135,17 @@ export class ContextOffloadManager {
       }
 
       const dimensions = Math.max(
-        RAG_DEFAULTS.minEmbeddingDimensions,
+        MEMORY_EMBEDDING_DEFAULTS.minEmbeddingDimensions,
         Math.min(
-          RAG_DEFAULTS.maxEmbeddingDimensions,
-          Number(localDb.ragConfig.embeddingDimensions) || RAG_DEFAULTS.embeddingDimensions
+          MEMORY_EMBEDDING_DEFAULTS.maxEmbeddingDimensions,
+          Number(localDb.memoryEmbeddingConfig.embeddingDimensions) || MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions
         )
       );
       const records = staleConversationRecords.filter((record) =>
         !neuralEmbeddingIsCurrent(
           record,
           model,
-          localDb.ragConfig.normalizeEmbeddings !== false,
+          localDb.memoryEmbeddingConfig.normalizeEmbeddings !== false,
           dimensions
         )
       );
@@ -158,13 +166,13 @@ export class ContextOffloadManager {
         })),
         dimensions,
         batchSize: Math.max(
-          MIN_EMBEDDING_BATCH_SIZE,
+          MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize,
           Math.min(
-            RAG_DEFAULTS.maxEmbeddingBatchSize,
-            Number(localDb.ragConfig.embeddingBatchSize) || RAG_DEFAULTS.embeddingBatchSize
+            MEMORY_EMBEDDING_DEFAULTS.maxEmbeddingBatchSize,
+            Number(localDb.memoryEmbeddingConfig.embeddingBatchSize) || MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize
           )
         ),
-        normalize: localDb.ragConfig.normalizeEmbeddings !== false
+        normalize: localDb.memoryEmbeddingConfig.normalizeEmbeddings !== false
       }, model);
       const recordByCuid = new Map(batch.map((record) => [record.cuid, record]));
       const updatedCount = this.dependencies.vectorDb.updateNeuralEmbeddings(
@@ -178,7 +186,7 @@ export class ContextOffloadManager {
             expectedHash: getNeuralEmbeddingHash(record)
           }] : [];
         }),
-        localDb.ragConfig.normalizeEmbeddings !== false
+        localDb.memoryEmbeddingConfig.normalizeEmbeddings !== false
       );
       if (updatedCount === 0) {
         throw new Error(`Nomic returned no persisted embeddings for a batch of ${batch.length} stale conversation turns.`);
@@ -219,5 +227,7 @@ export class ContextOffloadManager {
       ...next,
       lastUpdatedAt: new Date().toISOString()
     };
+    const status = this.getStatus();
+    for (const listener of this.statusListeners) listener(status);
   }
 }

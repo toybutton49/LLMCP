@@ -1,12 +1,9 @@
 import type { Express } from 'express';
-import {
-  deduplicateModelIds,
-  resolveCanonicalModelId,
-  sanitizeJsonObject,
-  sanitizeLoopbackEndpoint
-} from '../../src/utils/rag';
+import { deduplicateModelIds, resolveCanonicalModelId } from '../../src/utils/modelIdResolver';
+import { sanitizeJsonObject, sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
 import { GENERATION_DEFAULTS, RUNTIME_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { clampTtsSpeed, isKnownKokoroVoice } from '../../src/utils/ttsText';
+import { stripLegacySessionFeatureFlags } from '../../src/data/seedData';
 import { octoVectorDb } from '../../src/utils/memory/octoVectorDatabase';
 import { resolveModelConfig } from '../db/modelConfigs';
 import { estimateSessionContextTokens, getContextBudgetForUsage, publishContextPressure } from '../llamacpp/runtimeTelemetry';
@@ -19,7 +16,7 @@ import {
   normalizeAccentTheme,
   normalizeBranding,
   normalizeProviderId,
-  normalizeRagConfig,
+  normalizeMemoryEmbeddingConfig,
   normalizeUiDensity,
   normalizeUiState,
   resetLocalDbToFreshInstall,
@@ -32,12 +29,11 @@ import {
   formatProvidersList
 } from '../llamacpp/llamaCppEngine';
 import { APP_ENV } from '../config/env';
-import { registerVaultAndFileRoutes } from './vaultAndFileRoutes';
 import { registerNativeAndQueryRoutes } from './nativeAndQueryRoutes';
-import { getActiveLoadedLlamaModel, schedulePostResponseTtl } from '../llamacpp/llamaCppTtl';
-import { registerMemoryProbeRoute } from './memoryProbeRoute';
+import { updateActiveModelTtl } from '../llamacpp/llamaCppTtl';
 import { registerSnapshotImportRoute } from './snapshotImport';
 import { validateWorkspaceSync } from './workspaceValidation';
+import { registerMemoryProbeRoute } from './memoryProbeRoute';
 
 export function registerWorkspaceRoutes(
   app: Express,
@@ -45,10 +41,8 @@ export function registerWorkspaceRoutes(
   setLocalDb: (next: LocalDatabaseSchema) => void,
   port: number
 ): void {
-  // Mount modular File Repo, Vault Encryption, Native Model, and Local DB Query Routes
-  registerVaultAndFileRoutes(app, getLocalDb);
-  registerNativeAndQueryRoutes(app, getLocalDb);
   registerMemoryProbeRoute(app, getLocalDb);
+  registerNativeAndQueryRoutes(app, getLocalDb);
   registerSnapshotImportRoute(app, getLocalDb, setLocalDb);
 
   // 1. Local Disk Database Persistence Endpoints
@@ -62,15 +56,10 @@ export function registerWorkspaceRoutes(
       uiState: localDb.uiState,
       branding: localDb.engineSettings.branding,
       engineSettings: localDb.engineSettings,
-      ragConfig: localDb.ragConfig,
+      memoryEmbeddingConfig: localDb.memoryEmbeddingConfig,
       sessions: localDb.sessions,
       messagesBySession: localDb.messagesBySession,
-      ragDocuments: localDb.ragDocuments,
-      vaultFiles: localDb.vaultFiles,
-      vaultMatrixColumns: localDb.vaultMatrixColumns,
-      memories: localDb.memories,
-      promptTemplates: localDb.promptTemplates,
-      customPlugins: localDb.customPlugins
+      memories: localDb.memories
     });
   });
 
@@ -89,14 +78,11 @@ export function registerWorkspaceRoutes(
     const freshDb = resetLocalDbToFreshInstall();
     setLocalDb(freshDb);
     const { current } = bumpWorkspaceRevision();
-    octoVectorDb.clear();
+    // The vector memory store is append-only; a workspace reset only detaches its sources.
     octoVectorDb.syncFromStores({
       messagesBySession: freshDb.messagesBySession,
       memories: freshDb.memories,
-      sessions: freshDb.sessions,
-      vaultFiles: freshDb.vaultFiles,
-      fileChunkSize: freshDb.ragConfig.chunkSize,
-      fileChunkOverlap: freshDb.ragConfig.chunkOverlap
+      sessions: freshDb.sessions
     });
     res.json({
       ok: true,
@@ -104,8 +90,6 @@ export function registerWorkspaceRoutes(
       resetAt: new Date().toISOString(),
       sessions: freshDb.sessions,
       messagesBySession: freshDb.messagesBySession,
-      ragDocuments: freshDb.ragDocuments,
-      vaultFiles: freshDb.vaultFiles,
       memories: freshDb.memories
     });
   });
@@ -133,8 +117,8 @@ export function registerWorkspaceRoutes(
     if (incoming.uiState && typeof incoming.uiState === 'object') {
       localDb.uiState = normalizeUiState({ ...localDb.uiState, ...incoming.uiState });
     }
-    if (incoming.ragConfig) {
-      localDb.ragConfig = normalizeRagConfig(incoming.ragConfig, localDb.ragConfig);
+    if (incoming.memoryEmbeddingConfig && typeof incoming.memoryEmbeddingConfig === 'object') {
+      localDb.memoryEmbeddingConfig = normalizeMemoryEmbeddingConfig(incoming.memoryEmbeddingConfig, localDb.memoryEmbeddingConfig);
     }
     if (incoming.branding && typeof incoming.branding === 'object') {
       localDb.engineSettings.branding = normalizeBranding({
@@ -226,12 +210,12 @@ export function registerWorkspaceRoutes(
       localDb.sessions = incoming.sessions.map((s) => {
         const msgs = localDb.messagesBySession[s.id];
         return {
-          ...s,
+          ...stripLegacySessionFeatureFlags(s),
           providerId: 'llamacpp',
           messageCount: Array.isArray(msgs) ? msgs.length : (s.messageCount ?? 0),
-          vaultEnabled: typeof s.vaultEnabled === 'boolean' ? s.vaultEnabled : true,
-          webSearchEnabled: typeof s.webSearchEnabled === 'boolean' ? s.webSearchEnabled : true,
-          vaultScopeMode: s.vaultScopeMode === 'pinned' ? 'pinned' : 'all',
+          enabledPluginIds: (Array.isArray(s.enabledPluginIds) ? s.enabledPluginIds : [])
+            .filter((id) => !['agent_file_ops', 'vector_rag_search', 'file_ops'].includes(id)),
+          webSearchEnabled: typeof s.webSearchEnabled === 'boolean' ? s.webSearchEnabled : false,
           thinkingEnabled: typeof s.thinkingEnabled === 'boolean' ? s.thinkingEnabled : true,
           reasoningEffort:
             s.reasoningEffort === 'low' || s.reasoningEffort === 'high'
@@ -240,34 +224,15 @@ export function registerWorkspaceRoutes(
         };
       });
     }
-    if (Array.isArray(incoming.ragDocuments)) {
-      localDb.ragDocuments = incoming.ragDocuments;
-    }
-    if (Array.isArray(incoming.vaultFiles)) {
-      localDb.vaultFiles = incoming.vaultFiles;
-    }
-    if (Array.isArray(incoming.vaultMatrixColumns)) {
-      localDb.vaultMatrixColumns = incoming.vaultMatrixColumns;
-    }
     if (Array.isArray(incoming.memories)) {
       localDb.memories = incoming.memories;
     }
-    if (Array.isArray(incoming.promptTemplates)) {
-      localDb.promptTemplates = incoming.promptTemplates;
-    }
-    if (Array.isArray(incoming.customPlugins)) {
-      localDb.customPlugins = incoming.customPlugins;
-    }
-
     saveLocalDb(localDb);
     const { current: revision } = bumpWorkspaceRevision();
     octoVectorDb.syncFromStores({
       messagesBySession: localDb.messagesBySession,
       memories: localDb.memories,
-      sessions: localDb.sessions,
-      vaultFiles: localDb.vaultFiles,
-      fileChunkSize: localDb.ragConfig.chunkSize,
-      fileChunkOverlap: localDb.ragConfig.chunkOverlap
+      sessions: localDb.sessions
     });
     const activeSid = localDb.uiState?.activeSessionId || localDb.sessions[0]?.id;
     const activeSession = localDb.sessions.find((s) => s.id === activeSid);
@@ -297,10 +262,7 @@ export function registerWorkspaceRoutes(
     const stats = octoVectorDb.syncFromStores({
       messagesBySession: localDb.messagesBySession,
       memories: localDb.memories,
-      sessions: localDb.sessions,
-      vaultFiles: localDb.vaultFiles,
-      fileChunkSize: localDb.ragConfig.chunkSize,
-      fileChunkOverlap: localDb.ragConfig.chunkOverlap
+      sessions: localDb.sessions
     });
     res.json({
       ok: true,
@@ -319,6 +281,13 @@ export function registerWorkspaceRoutes(
   app.post('/api/settings/keys', asyncRoute(async (req, res) => {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
       res.status(400).json({ error: 'Request body must be a JSON object.' });
+      return;
+    }
+    if (req.body.baseRevision !== undefined && req.body.baseRevision !== getWorkspaceRevision()) {
+      res.status(409).json({
+        error: 'The workspace changed since this page loaded. Reload before saving settings.',
+        revision: getWorkspaceRevision()
+      });
       return;
     }
     const localDb = getLocalDb();
@@ -363,8 +332,6 @@ export function registerWorkspaceRoutes(
     if (typeof body.modelTtlSeconds === 'number' && Number.isFinite(body.modelTtlSeconds)) {
       const ttlSec = Math.max(0, Math.min(GENERATION_DEFAULTS.maxModelTtlSeconds, Math.round(body.modelTtlSeconds)));
       nextEngine.modelTtlSeconds = ttlSec;
-      const active = getActiveLoadedLlamaModel();
-      if (active) schedulePostResponseTtl(active, ttlSec);
     }
     if (typeof body.accentTheme === 'string') {
       nextEngine.accentTheme = normalizeAccentTheme(body.accentTheme);
@@ -394,9 +361,6 @@ export function registerWorkspaceRoutes(
     if (typeof body.databaseFilePath === 'string' && body.databaseFilePath.trim()) {
       nextEngine.databaseFilePath = body.databaseFilePath.trim();
     }
-    if (typeof body.ragStorageDirectory === 'string' && body.ragStorageDirectory.trim()) {
-      nextEngine.ragStorageDirectory = body.ragStorageDirectory.trim();
-    }
     if (typeof body.ttsModelId === 'string') {
       nextEngine.ttsModelId = body.ttsModelId.trim().slice(0, 120);
     }
@@ -406,19 +370,24 @@ export function registerWorkspaceRoutes(
     if (typeof body.ttsSpeed === 'number' && Number.isFinite(body.ttsSpeed)) {
       nextEngine.ttsSpeed = clampTtsSpeed(body.ttsSpeed);
     }
-    if (body.ragConfig && typeof body.ragConfig === 'object') {
-      localDb.ragConfig = normalizeRagConfig(
-        body.ragConfig as Partial<LocalDatabaseSchema['ragConfig']>,
-        localDb.ragConfig
+    if (body.memoryEmbeddingConfig && typeof body.memoryEmbeddingConfig === 'object') {
+      localDb.memoryEmbeddingConfig = normalizeMemoryEmbeddingConfig(
+        body.memoryEmbeddingConfig as Partial<LocalDatabaseSchema['memoryEmbeddingConfig']>,
+        localDb.memoryEmbeddingConfig
       );
     }
 
     localDb.engineSettings = nextEngine;
     saveLocalDb(localDb);
+    if (typeof body.modelTtlSeconds === 'number' && Number.isFinite(body.modelTtlSeconds)) {
+      updateActiveModelTtl(nextEngine.modelTtlSeconds!);
+    }
+    const { current: revision } = bumpWorkspaceRevision();
     const discovered = await discoverInstalledModels(localDb);
 
     res.json({
       ok: true,
+      revision,
       settings: buildSettingsPayload(localDb, port, discovered),
       providers: formatProvidersList(localDb, discovered)
     });

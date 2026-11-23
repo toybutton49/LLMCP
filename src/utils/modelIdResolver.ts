@@ -49,7 +49,7 @@ function stripTrailingQuantOrInstruct(stem: string): string {
 
 /**
  * Identifies non-chat model artifacts such as multimodal projector weights (mmproj-*)
- * or specialized OCR and text embedding models so they do not appear in chat.
+ * or text embedding models so they do not appear in chat.
  */
 export function isAuxiliaryOrEmbeddingModel(rawId: string): boolean {
   if (!rawId || typeof rawId !== 'string') return true;
@@ -64,8 +64,6 @@ export function isAuxiliaryOrEmbeddingModel(rawId: string): boolean {
   }
   const auxMarkers = [
     'mmproj',
-    'glm-ocr',
-    'olmocr',
     'embed',
     'embedding',
     'bge-',
@@ -156,10 +154,6 @@ export function deduplicateModelIds(
   }
 
   return Array.from(byStem.values()).map((entry) => entry.id);
-}
-
-export function isOcrModelId(rawId: string): boolean {
-  return String(rawId || '').toLowerCase().includes('glm-ocr');
 }
 
 /**

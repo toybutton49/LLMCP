@@ -1,27 +1,14 @@
 import {
   WorkspaceSession,
   WorkspaceMessage,
-  SystemPromptTemplate,
   DEFAULT_BRANDING,
   INITIAL_SESSIONS,
   INITIAL_MESSAGES_BY_SESSION,
-  INITIAL_RAG_DOCUMENTS,
-  INITIAL_VAULT_FILES,
-  INITIAL_VAULT_MATRIX_COLUMNS,
-  INITIAL_MEMORIES,
-  INITIAL_PROMPT_TEMPLATES
+  INITIAL_MEMORIES
 } from '../data/seedData';
-import {
-  RagDocumentInput,
-  VaultFileEntry,
-  VaultMatrixColumn,
-  WorkspaceBranding,
-  MemoryFactInput,
-  PluginDefinition,
-  WorkbenchAccentId,
-  UiDensityId
-} from '../utils/rag';
-import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS, RAG_DEFAULTS, RUNTIME_DEFAULTS, TTS_DEFAULTS } from '../data/runtimeDefaults';
+import { WorkspaceBranding, MemoryEmbeddingConfig, MemoryFactInput, WorkbenchAccentId, UiDensityId } from '../utils/workspaceTypes';
+import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS, MEMORY_EMBEDDING_DEFAULTS, RUNTIME_DEFAULTS, TTS_DEFAULTS } from '../data/runtimeDefaults';
+import { validateWorkspaceSync } from '../utils/workspaceValidation';
 
 export interface WorkspaceSnapshot {
   exportedAt: string;
@@ -52,27 +39,10 @@ export interface WorkspaceSnapshot {
     accentTheme: WorkbenchAccentId;
     uiDensity: UiDensityId;
   };
-  ragConfig: {
-    embeddingModel?: string;
-    ocrModel?: string;
-    embeddingDimensions?: number;
-    embeddingBatchSize?: number;
-    normalizeEmbeddings?: boolean;
-    hybridDenseWeight?: number;
-    chunkSize: number;
-    chunkOverlap: number;
-    topK: number;
-    similarityMetric?: 'cosine' | 'dotproduct' | 'euclidean';
-    minScore?: number;
-  };
+  memoryEmbeddingConfig: MemoryEmbeddingConfig;
   sessions: WorkspaceSession[];
   messagesBySession: Record<string, WorkspaceMessage[]>;
-  vaultFiles: VaultFileEntry[];
-  vaultMatrixColumns: VaultMatrixColumn[];
-  ragDocuments: RagDocumentInput[];
   memories: MemoryFactInput[];
-  promptTemplates: SystemPromptTemplate[];
-  customPlugins: PluginDefinition[];
 }
 
 /**
@@ -128,27 +98,17 @@ export class StorageOrchestrator {
         accentTheme: 'copper',
         uiDensity: 'comfortable'
       },
-      ragConfig: {
-        embeddingModel: RAG_DEFAULTS.embeddingModel,
-        ocrModel: RAG_DEFAULTS.ocrModel,
-        embeddingDimensions: RAG_DEFAULTS.embeddingDimensions,
-        embeddingBatchSize: RAG_DEFAULTS.embeddingBatchSize,
-        normalizeEmbeddings: RAG_DEFAULTS.normalizeEmbeddings,
-        hybridDenseWeight: RAG_DEFAULTS.hybridDenseWeight,
-        chunkSize: RAG_DEFAULTS.chunkSize,
-        chunkOverlap: RAG_DEFAULTS.chunkOverlap,
-        topK: RAG_DEFAULTS.topK,
-        similarityMetric: RAG_DEFAULTS.similarityMetric,
-        minScore: RAG_DEFAULTS.minScore
+      memoryEmbeddingConfig: {
+        embeddingModel: MEMORY_EMBEDDING_DEFAULTS.embeddingModel,
+        embeddingDimensions: MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions,
+        embeddingBatchSize: MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize,
+        normalizeEmbeddings: MEMORY_EMBEDDING_DEFAULTS.normalizeEmbeddings,
+        hybridDenseWeight: MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight,
+        minScore: MEMORY_EMBEDDING_DEFAULTS.minScore
       },
       sessions: [cleanSession],
       messagesBySession: { [cleanSession.id]: [] },
-      vaultFiles: [...INITIAL_VAULT_FILES],
-      vaultMatrixColumns: [...INITIAL_VAULT_MATRIX_COLUMNS],
-      ragDocuments: [...INITIAL_RAG_DOCUMENTS],
-      memories: [...INITIAL_MEMORIES],
-      promptTemplates: [...INITIAL_PROMPT_TEMPLATES],
-      customPlugins: []
+      memories: [...INITIAL_MEMORIES]
     };
   }
 
@@ -166,7 +126,7 @@ export class StorageOrchestrator {
   public parseSnapshot(jsonText: string): Partial<WorkspaceSnapshot> | null {
     try {
       const parsed = JSON.parse(jsonText);
-      if (!parsed || typeof parsed !== 'object') return null;
+      if (validateWorkspaceSync(parsed)) return null;
       return parsed as Partial<WorkspaceSnapshot>;
     } catch {
       return null;

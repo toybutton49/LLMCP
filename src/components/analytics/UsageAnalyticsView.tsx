@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { BarChart3, Terminal } from 'lucide-react';
 import { WorkspaceSession, WorkspaceMessage } from '../../data/seedData';
-import { estimateTokenCount, LocalProviderId } from '../../utils/rag';
+import { estimateTokenCount } from '../../utils/tokens';
+import { LocalProviderId } from '../../utils/workspaceTypes';
 import {
   orchestrator,
   StructuredLogEntry
@@ -16,8 +17,6 @@ export interface UsageAnalyticsViewProps {
   messagesBySession: Record<string, WorkspaceMessage[]>;
   activeProviderId: LocalProviderId;
   activeModelId: string;
-  ragDocCount: number;
-  vaultFileCount: number;
   activeMemoryCount: number;
 }
 
@@ -81,7 +80,6 @@ export const UsageAnalyticsView: React.FC<UsageAnalyticsViewProps> = ({
   const analytics = useMemo(() => {
     let totalPromptTokens = 0;
     let totalCompletionTokens = 0;
-    let totalSystemTokens = 0;
     let totalLatencyMs = 0;
     let assistantTurns = 0;
 
@@ -100,8 +98,6 @@ export const UsageAnalyticsView: React.FC<UsageAnalyticsViewProps> = ({
     let globalIndex = 0;
 
     for (const sess of targetSessions) {
-      const sysTok = estimateTokenCount(sess.systemPrompt || '');
-      totalSystemTokens += sysTok;
       const msgs = messagesBySession[sess.id] || [];
 
       for (const m of msgs) {
@@ -132,7 +128,7 @@ export const UsageAnalyticsView: React.FC<UsageAnalyticsViewProps> = ({
     }
 
     const windowedTurns = rawTurns.slice(-turnWindow);
-    const totalTokens = totalSystemTokens + totalPromptTokens + totalCompletionTokens;
+    const totalTokens = totalPromptTokens + totalCompletionTokens;
     const avgLatencyMs = assistantTurns > 0 ? Math.round(totalLatencyMs / assistantTurns) : 0;
     const avgTokPerSec =
       totalLatencyMs > 0 && totalCompletionTokens > 0
@@ -140,7 +136,6 @@ export const UsageAnalyticsView: React.FC<UsageAnalyticsViewProps> = ({
         : '0.0';
 
     return {
-      totalSystemTokens,
       totalPromptTokens,
       totalCompletionTokens,
       totalTokens,

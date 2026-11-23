@@ -1,11 +1,7 @@
 // Diamond Memory Analytics, Hygiene & Import/Export Engine
 import { tokenizeWords } from '../structuredParsers';
-import { estimateTokenCount } from '../rag/vectorEngine';
-import type {
-  MemoryFactInput,
-  MemoryCategory,
-  MemoryStatsReport
-} from '../rag/ragTypes';
+import { estimateTokenCount } from '../tokens';
+import type { MemoryFactInput, MemoryCategory, MemoryStatsReport } from '../workspaceTypes';
 
 export function computeMemoryStats(memories: MemoryFactInput[]): MemoryStatsReport {
   const byCategory: Record<MemoryCategory, number> = {

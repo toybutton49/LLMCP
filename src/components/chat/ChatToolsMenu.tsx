@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Wrench } from 'lucide-react';
-import { PluginDefinition } from '../../utils/rag';
+import { PluginDefinition } from '../../utils/workspaceTypes';
 import { ToolToggleList } from '../tools/ToolToggleList';
 
 interface ChatToolsMenuProps {
   allPlugins: PluginDefinition[];
   enabledPluginIds: string[];
+  lockedPluginIds?: string[];
   webSearchEnabled?: boolean;
   onToggleWebSearch?: () => void;
   onChangePluginIds: (pluginIds: string[]) => void;
@@ -16,6 +17,7 @@ const BUILT_IN_PLUGIN_IDS = new Set(['web_search', 'live_search']);
 export const ChatToolsMenu: React.FC<ChatToolsMenuProps> = ({
   allPlugins,
   enabledPluginIds,
+  lockedPluginIds = [],
   webSearchEnabled = true,
   onToggleWebSearch,
   onChangePluginIds
@@ -26,7 +28,8 @@ export const ChatToolsMenu: React.FC<ChatToolsMenuProps> = ({
     () => allPlugins.filter((plugin) => !BUILT_IN_PLUGIN_IDS.has(plugin.id)).map((plugin) => plugin.id),
     [allPlugins]
   );
-  const enabledOptionalCount = enabledPluginIds.filter((id) => optionalIds.includes(id)).length;
+  const effectiveEnabledPluginIds = [...new Set([...enabledPluginIds, ...lockedPluginIds])];
+  const enabledOptionalCount = effectiveEnabledPluginIds.filter((id) => optionalIds.includes(id)).length;
 
   useEffect(() => {
     if (!open) return undefined;
@@ -45,10 +48,11 @@ export const ChatToolsMenu: React.FC<ChatToolsMenuProps> = ({
   }, [open]);
 
   const togglePlugin = (pluginId: string) => {
+    if (lockedPluginIds.includes(pluginId)) return;
     onChangePluginIds(
-      enabledPluginIds.includes(pluginId)
-        ? enabledPluginIds.filter((id) => id !== pluginId)
-        : [...enabledPluginIds, pluginId]
+      effectiveEnabledPluginIds.includes(pluginId)
+        ? effectiveEnabledPluginIds.filter((id) => id !== pluginId)
+        : [...effectiveEnabledPluginIds, pluginId]
     );
   };
 
@@ -73,12 +77,15 @@ export const ChatToolsMenu: React.FC<ChatToolsMenuProps> = ({
       {open && (
         <ToolToggleList
           allPlugins={allPlugins}
-          enabledPluginIds={enabledPluginIds}
+          enabledPluginIds={effectiveEnabledPluginIds}
+          lockedPluginIds={lockedPluginIds}
           webSearchEnabled={webSearchEnabled}
           onToggleWebSearch={onToggleWebSearch}
           onTogglePlugin={togglePlugin}
-          onEnableAll={() => onChangePluginIds([...new Set([...enabledPluginIds, ...optionalIds])])}
-          onDisableAll={() => onChangePluginIds(enabledPluginIds.filter((id) => !optionalIds.includes(id)))}
+          onEnableAll={() => onChangePluginIds([...new Set([...effectiveEnabledPluginIds, ...optionalIds])])}
+          onDisableAll={() => onChangePluginIds(effectiveEnabledPluginIds.filter(
+            (id) => !optionalIds.includes(id) || lockedPluginIds.includes(id)
+          ))}
           popupMode
           onClose={() => setOpen(false)}
           className="absolute bottom-full left-0 mb-2 z-20 w-[min(90vw,28rem)]"

@@ -6,12 +6,11 @@ import {
   AUXILIARY_SERVER_DEFAULTS,
   GENERATION_DEFAULTS,
   MEMORY_PROBE_DEFAULTS,
-  OCR_DEFAULTS,
   RUNTIME_DEFAULTS,
   TELEMETRY_DEFAULTS,
   TTS_DEFAULTS
 } from '../../src/data/runtimeDefaults';
-import { sanitizeLoopbackEndpoint } from '../../src/utils/rag';
+import { sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
 import { isAllowedClientIp } from './networkAccess';
 
 function resolveWorkspaceRoot(): string {
@@ -156,9 +155,6 @@ export const APP_ENV = {
   get localDbPath(): string {
     return (process.env.LOCAL_DB_PATH || RUNTIME_DEFAULTS.localDbPath).trim();
   },
-  get fileRepoDir(): string {
-    return (process.env.FILE_REPO_DIR || RUNTIME_DEFAULTS.fileRepoDir).trim();
-  },
   get enableThinking(): boolean {
     const val = (process.env.ENABLE_THINKING || String(GENERATION_DEFAULTS.thinkingEnabled)).toLowerCase();
     return val !== 'false' && val !== '0';
@@ -247,41 +243,6 @@ export const APP_ENV = {
       AUXILIARY_SERVER_DEFAULTS.embeddingContextSize,
       512,
       32768
-    );
-  },
-  get ocrContextSize(): number {
-    return parseBoundedInt(
-      process.env.OCR_CONTEXT_SIZE,
-      AUXILIARY_SERVER_DEFAULTS.ocrContextSize,
-      512,
-      32768
-    );
-  },
-  get ocrMaxTokens(): number {
-    return parseBoundedInt(
-      process.env.OCR_MAX_TOKENS,
-      AUXILIARY_SERVER_DEFAULTS.ocrMaxTokens,
-      256,
-      16384
-    );
-  },
-  get ocrMaxUploadBytes(): number {
-    return parseBoundedInt(
-      process.env.OCR_MAX_UPLOAD_BYTES,
-      OCR_DEFAULTS.maxUploadBytes,
-      1024 * 1024,
-      256 * 1024 * 1024
-    );
-  },
-  get ocrMaxPages(): number {
-    return parseBoundedInt(process.env.OCR_MAX_PAGES, OCR_DEFAULTS.maxPages, 1, 200);
-  },
-  get ocrMaxPixelsPerPage(): number {
-    return parseBoundedInt(
-      process.env.OCR_MAX_PIXELS_PER_PAGE,
-      OCR_DEFAULTS.maxPixelsPerPage,
-      1_000_000,
-      64_000_000
     );
   },
   get auxiliaryMaxThreads(): number {

@@ -1,14 +1,13 @@
 import React from 'react';
 import { FolderSearch, Sliders } from 'lucide-react';
 import { HARDWARE_DEFAULTS, RUNTIME_DEFAULTS } from '../../data/runtimeDefaults';
-import { DEFAULT_LLAMA_CPP_BASE_URL } from '../../utils/rag';
+import { DEFAULT_LLAMA_CPP_BASE_URL } from '../../utils/endpointSecurity';
 
 export interface AppSettings {
   activeModelId: string;
   temperature: number;
   topP: number;
   maxOutputTokens?: number;
-  systemInstruction: string;
   enableThinking: boolean;
   thinkingBudget: number;
   reasoningEffort?: 'low' | 'medium' | 'high';
@@ -43,6 +42,16 @@ interface GgufAndHardwareSectionProps {
   ttsSection?: React.ReactNode;
 }
 
+function buildContextOptions(selected: number): number[] {
+  const sizes = new Set<number>([HARDWARE_DEFAULTS.contextSize, selected]);
+  for (let size = HARDWARE_DEFAULTS.minContextSize; size <= HARDWARE_DEFAULTS.maxContextSize; size *= 2) {
+    sizes.add(size);
+  }
+  return [...sizes]
+    .filter((size) => size >= HARDWARE_DEFAULTS.minContextSize && size <= HARDWARE_DEFAULTS.maxContextSize)
+    .sort((a, b) => a - b);
+}
+
 export function GgufAndHardwareSection({
   settings,
   setSettings,
@@ -62,6 +71,8 @@ export function GgufAndHardwareSection({
   };
 
   const modelsDir = settings.ggufModelsDir || RUNTIME_DEFAULTS.modelsDir;
+  const selectedContext = settings.defaultContextLength || HARDWARE_DEFAULTS.contextSize;
+  const contextOptions = buildContextOptions(selectedContext);
   const cleanModelsDir = modelsDir.endsWith('/') ? modelsDir.slice(0, -1) : modelsDir;
 
   return (
@@ -157,9 +168,10 @@ export function GgufAndHardwareSection({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-3.5 space-y-1.5">
-            <label className="block text-xs font-medium text-zinc-300">Context Ceiling (n_ctx)</label>
+            <label htmlFor="settings-context-size" className="block text-xs font-medium text-zinc-300">Context Ceiling (n_ctx)</label>
             <select
-              value={settings.defaultContextLength || HARDWARE_DEFAULTS.contextSize}
+              id="settings-context-size"
+              value={selectedContext}
               onChange={(e) => {
                 const val = Number(e.target.value);
                 onContextLengthChange(val);
@@ -167,35 +179,37 @@ export function GgufAndHardwareSection({
               }}
               className="w-full bg-zinc-900 border border-zinc-800 rounded-lg pl-3 pr-8 py-2 text-xs font-mono text-zinc-100 focus-accent"
             >
-              <option value={2048}>2,048 tokens</option>
-              <option value={4096}>4,096 tokens</option>
-              <option value={8192}>8,192 tokens (8 GB)</option>
-              <option value={16384}>16,384 tokens</option>
-              <option value={32768}>32,768 tokens</option>
+              {contextOptions.map((size) => (
+                <option key={size} value={size}>
+                  {size.toLocaleString()} tokens{size === HARDWARE_DEFAULTS.contextSize ? ' (default)' : ''}
+                </option>
+              ))}
             </select>
           </div>
 
           <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-3.5 space-y-1.5">
-            <label className="block text-xs font-medium text-zinc-300">GPU Layers (n_gpu_layers)</label>
+            <label htmlFor="settings-gpu-layers" className="block text-xs font-medium text-zinc-300">GPU Layers (n_gpu_layers)</label>
             <input
+              id="settings-gpu-layers"
               type="number"
               min={HARDWARE_DEFAULTS.minGpuLayers}
               max={HARDWARE_DEFAULTS.maxGpuLayers}
               value={settings.llamaGpuLayers ?? HARDWARE_DEFAULTS.gpuLayers}
-              onChange={(e) => setSettings((prev) => ({ ...prev, llamaGpuLayers: parseInt(e.target.value, 10) || 0 }))}
+              onChange={(e) => setSettings((prev) => ({ ...prev, llamaGpuLayers: Number.isFinite(parseInt(e.target.value, 10)) ? parseInt(e.target.value, 10) : HARDWARE_DEFAULTS.gpuLayers }))}
               className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 focus-accent"
             />
-            <span className="text-[11px] text-zinc-500 block">-1 = Full VRAM offload · 0 = CPU only</span>
+            <span className="text-[11px] text-zinc-500 block">{HARDWARE_DEFAULTS.minGpuLayers} = Full VRAM offload · 0 = CPU only</span>
           </div>
 
           <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-3.5 space-y-1.5">
-            <label className="block text-xs font-medium text-zinc-300">CPU Threads (--threads)</label>
+            <label htmlFor="settings-cpu-threads" className="block text-xs font-medium text-zinc-300">CPU Threads (--threads)</label>
             <input
+              id="settings-cpu-threads"
               type="number"
               min={HARDWARE_DEFAULTS.minThreads}
               max={HARDWARE_DEFAULTS.maxThreads}
               value={settings.llamaThreads || HARDWARE_DEFAULTS.threads}
-              onChange={(e) => setSettings((prev) => ({ ...prev, llamaThreads: Math.max(1, parseInt(e.target.value, 10) || 4) }))}
+              onChange={(e) => setSettings((prev) => ({ ...prev, llamaThreads: Math.max(HARDWARE_DEFAULTS.minThreads, parseInt(e.target.value, 10) || HARDWARE_DEFAULTS.threads) }))}
               className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 focus-accent"
             />
             <span className="text-[11px] text-zinc-500 block">Physical core threads</span>
@@ -203,9 +217,11 @@ export function GgufAndHardwareSection({
 
           <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-3.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-medium text-zinc-300">Flash Attention</label>
+              <span id="settings-flash-attention-label" className="text-xs font-medium text-zinc-300">Flash Attention</span>
               <button
                 type="button"
+                aria-labelledby="settings-flash-attention-label"
+                aria-pressed={settings.flashAttention ?? HARDWARE_DEFAULTS.flashAttention}
                 onClick={() => setSettings((prev) => ({ ...prev, flashAttention: !(prev.flashAttention ?? HARDWARE_DEFAULTS.flashAttention) }))}
                 className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                   (settings.flashAttention ?? HARDWARE_DEFAULTS.flashAttention)

@@ -1,5 +1,6 @@
 import { WorkspaceSession, WorkspaceMessage, INITIAL_SESSIONS } from '../data/seedData';
-import { estimateTokenCount, ReasoningEffortLevel } from '../utils/rag';
+import { estimateTokenCount } from '../utils/tokens';
+import { ReasoningEffortLevel } from '../utils/workspaceTypes';
 import {
   ProgrammaticPromptEnvelope,
   ProgrammaticResponseEnvelope,
@@ -14,7 +15,6 @@ export interface CreateSessionOptions {
   modelId: string;
   temperature: number;
   title?: string;
-  systemPrompt?: string;
   thinkingEnabled?: boolean;
   reasoningEffort?: ReasoningEffortLevel;
   enabledPluginIds?: string[];
@@ -30,9 +30,8 @@ export interface CreateMessageOptions {
   latencyMs?: number;
   generationMs?: number;
   tokenCount?: number;
-  ragCitations?: WorkspaceMessage['ragCitations'];
-  vaultCitations?: WorkspaceMessage['vaultCitations'];
   toolInvocations?: WorkspaceMessage['toolInvocations'];
+  truncated?: boolean;
 }
 
 /**
@@ -56,11 +55,9 @@ export class ChatOrchestrator {
       providerId: 'llamacpp',
       modelId,
       temperature,
-      systemPrompt: '',
-      systemPromptId: 'persona_none',
       thinkingEnabled: true,
       reasoningEffort: 'medium',
-      webSearchEnabled: true,
+      webSearchEnabled: false,
       enabledPluginIds: [...this.defaultPluginIds],
       messageCount: 0,
       createdAt: now,
@@ -77,15 +74,10 @@ export class ChatOrchestrator {
       title: options.title || `Chat #${options.existingCount + 1}`,
       providerId: 'llamacpp',
       modelId: options.modelId,
-      systemPrompt: options.systemPrompt || '',
       temperature: options.temperature,
       thinkingEnabled: options.thinkingEnabled ?? true,
       reasoningEffort: options.reasoningEffort ?? 'medium',
-      ragEnabled: true,
-      vaultEnabled: true,
-      vaultScopeMode: 'all',
-      memoryEnabled: true,
-      webSearchEnabled: true,
+      webSearchEnabled: false,
       enabledPluginIds: options.enabledPluginIds ? [...options.enabledPluginIds] : [...this.defaultPluginIds],
       messageCount: 0,
       createdAt: now,
@@ -344,9 +336,8 @@ export class ChatOrchestrator {
       latencyMs: options.latencyMs ?? 0,
       generationMs: options.generationMs,
       tokenCount: options.tokenCount ?? estimateTokenCount(options.content),
-      ragCitations: options.ragCitations,
-      vaultCitations: options.vaultCitations,
       toolInvocations: options.toolInvocations,
+      ...(options.truncated ? { truncated: true } : {}),
       createdAt: new Date().toISOString()
     };
   }
@@ -377,8 +368,6 @@ export class ChatOrchestrator {
     existingReasoning?: string;
     isStreaming?: boolean;
     toolInvocations?: WorkspaceMessage['toolInvocations'];
-    vaultCitations?: WorkspaceMessage['vaultCitations'];
-    ragCitations?: WorkspaceMessage['ragCitations'];
     tokenCount?: number;
     latencyMs?: number;
     generationMs?: number;
@@ -395,8 +384,6 @@ export class ChatOrchestrator {
       reasoningContent: extracted.reasoningContent,
       isStreaming: params.isStreaming,
       toolInvocations: params.toolInvocations,
-      vaultCitations: params.vaultCitations,
-      ragCitations: params.ragCitations,
       tokenCount: params.tokenCount,
       latencyMs: params.latencyMs,
       generationMs: params.generationMs,

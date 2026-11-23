@@ -1,5 +1,5 @@
 import { GENERATION_DEFAULTS } from '../../data/runtimeDefaults';
-import { DEFAULT_LLAMA_CPP_BASE_URL } from '../../utils/rag';
+import { DEFAULT_LLAMA_CPP_BASE_URL } from '../../utils/endpointSecurity';
 import type { AppSettings, DiscoveredGguf } from './GgufAndHardwareSection';
 
 interface ModelStatus {
@@ -29,7 +29,6 @@ interface PersistGlobalModelSettingsOptions {
     llamaCppBaseUrl: string;
     activeModelId: string;
     defaultTemperature: number;
-    systemInstruction?: string;
     thinkingEnabled: boolean;
     reasoningEffort: 'low' | 'medium' | 'high';
     thinkingBudget?: number;
@@ -89,7 +88,6 @@ export async function persistGlobalModelSettings(
     llamaCppBaseUrl: settings.llamaCppEndpoint || DEFAULT_LLAMA_CPP_BASE_URL,
     activeModelId: targetModelId,
     defaultTemperature: settings.temperature,
-    systemInstruction: settings.systemInstruction,
     thinkingEnabled: settings.enableThinking,
     reasoningEffort: settings.reasoningEffort || reasoningEffortFallback || 'medium',
     thinkingBudget: settings.thinkingBudget || GENERATION_DEFAULTS.thinkingBudget,

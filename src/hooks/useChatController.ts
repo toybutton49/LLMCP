@@ -1,9 +1,7 @@
 import { useCallback, useRef } from 'react';
-import { GENERATION_DEFAULTS } from '../data/runtimeDefaults';
-import {
-  RagDocumentInput, VaultFileEntry, VaultExcerptHit, RetrievalHit, ToolInvocationResult,
-  MemoryFactInput, PluginDefinition, estimateTokenCount, ACTIVE_CONTEXT_MESSAGES, selectActiveWindowMessageIds
-} from '../utils/rag';
+import { CHAT_NOTICES, GENERATION_DEFAULTS } from '../data/runtimeDefaults';
+import { ToolInvocationResult, MemoryFactInput } from '../utils/workspaceTypes';
+import { estimateTokenCount } from '../utils/tokens';
 import { orchestrator, type OrchestrateTurnResult } from '../orchestrators';
 import {
   buildChatContextPayload,
@@ -12,25 +10,26 @@ import {
   normalizeModelTtlSeconds,
   type UseChatControllerParams
 } from './modelLoadCommand';
-import { prepareRuntimeContextBudget, retrieveChatContext, type ChatRetrievalResult } from './chatRetrieval';
+import { prepareRuntimeContextBudget } from './chatRetrieval';
 import { useChatSessionActions } from './chatSessionActions';
 import { useChatStreamingState } from './useChatStreamingState';
-import { normalizeRagChunks, parseChatStreamEvent, recordToolDispatchStages, recordTokenStreamingStage } from './chatStreamEvents';
+import { parseChatStreamEvent, recordToolDispatchStages, recordTokenStreamingStage } from './chatStreamEvents';
 import { formatAppError } from '../utils/appErrors';
 export { buildModelLifecyclePreview, normalizeModelTtlSeconds } from './modelLoadCommand';
 
 export function useChatController({
   activeSession, activeMessages, setMessagesBySession, setSessions,
-  setActiveSessionId, setStatusNotice, activeModelId, defaultTemperature, topP, maxTokens, repeatPenalty,
+  setActiveSessionId, setStatusNotice, activeModelId, defaultTemperature, topP, maxTokens = GENERATION_DEFAULTS.maxTokens, repeatPenalty,
   thinkingEnabled, reasoningEffort, thinkingBudget,
   modelTtlSeconds = GENERATION_DEFAULTS.modelTtlSeconds,
-  ragDocuments, ragConfig, vaultFiles, memories, customPlugins = []
+  memories
 }: UseChatControllerParams) {
   const {
     isStreaming, setIsStreaming, streamingSessionId, setStreamingSessionId,
     streamingText, setStreamingText, streamingStatus, setStreamingStatus,
-    liveRagHits, setLiveRagHits, liveVaultHits, setLiveVaultHits,
     liveToolResults, setLiveToolResults, liveMemoryCandidate, setLiveMemoryCandidate,
+    liveMemoryHits, setLiveMemoryHits, liveMemoryProbeSummary, setLiveMemoryProbeSummary,
+    liveMemorySessionId, setLiveMemorySessionId,
     streamAbortRef, streamCancelledByClearRef, handleStopStreaming, dismissMemoryCandidate
   } = useChatStreamingState();
   const turnOwnerSessionIdRef = useRef<string | null>(null);
@@ -40,12 +39,15 @@ export function useChatController({
       abortController: AbortController,
       promptText: string,
       truncateBeforeMsgId?: string,
-      options?: { forceVaultEnabled?: boolean; forceEnabledPluginIds?: string[]; forceWebGrounding?: boolean; onPrepared?: () => void }
+      options?: { forceEnabledPluginIds?: string[]; forceWebGrounding?: boolean; onPrepared?: () => void }
     ) => {
       const trimmedPrompt = promptText.trim();
       const targetSessionId = activeSession.id;
-      const effectiveVaultEnabled = options?.forceVaultEnabled ?? activeSession.vaultEnabled;
-      const effectivePluginIds = options?.forceEnabledPluginIds ?? activeSession.enabledPluginIds;
+      setLiveMemoryHits([]);
+      setLiveMemoryProbeSummary(null);
+      setLiveMemorySessionId(targetSessionId);
+      const selectedPluginIds = options?.forceEnabledPluginIds ?? activeSession.enabledPluginIds ?? [];
+      const effectivePluginIds = selectedPluginIds;
       let baseHistory = activeMessages;
       if (truncateBeforeMsgId) {
         const idx = activeMessages.findIndex((m) => m.id === truncateBeforeMsgId);
@@ -55,18 +57,15 @@ export function useChatController({
       const sessionModelId = activeModelId || activeSession.modelId;
       const effectiveTemp = defaultTemperature ?? activeSession.temperature;
       const effectiveTtl = normalizeModelTtlSeconds(modelTtlSeconds);
-      const lifecyclePreview = buildModelLifecyclePreview(sessionModelId || 'local-model', effectiveTtl);
+      const lifecyclePreview = buildModelLifecyclePreview(sessionModelId, effectiveTtl);
       let turnPrep: OrchestrateTurnResult;
-      let chatRetrieval: ChatRetrievalResult;
       let runtimeContext: Awaited<ReturnType<typeof prepareRuntimeContextBudget>>;
       try {
         runtimeContext = await prepareRuntimeContextBudget(
           sessionModelId,
           activeSession.id,
           abortController.signal,
-          activeSession.memoryEnabled ||
-            (activeSession.ragEnabled && ragDocuments.length > 0) ||
-            (effectiveVaultEnabled && vaultFiles.length > 0)
+          true
         );
       } catch (error) {
         if (streamAbortRef.current === abortController) streamAbortRef.current = null;
@@ -74,50 +73,13 @@ export function useChatController({
         setStatusNotice(formatAppError(error), 'error');
         return;
       }
-      try {
-        chatRetrieval = await retrieveChatContext({
-          query: trimmedPrompt, sessionId: activeSession.id,
-          activeMessageIds: selectActiveWindowMessageIds(
-            baseHistory,
-            Math.max(
-              GENERATION_DEFAULTS.minHistoryWindowTokens,
-              runtimeContext.effectiveContextTokens - GENERATION_DEFAULTS.safetyReserveTokens - GENERATION_DEFAULTS.minGenerationTokens - GENERATION_DEFAULTS.minHistoryWindowTokens
-            ),
-            ACTIVE_CONTEXT_MESSAGES
-          ),
-          ragEnabled: activeSession.ragEnabled, memoryEnabled: activeSession.memoryEnabled,
-          vaultEnabled: effectiveVaultEnabled,
-          vaultFiles: effectiveVaultEnabled ? vaultFiles : [],
-          vaultScopeMode: activeSession.vaultScopeMode || 'all',
-          documents: ragDocuments,
-          ragConfig,
-          signal: abortController.signal
-        });
-      } catch (error) {
-        if (abortController.signal.aborted) {
-          if (streamAbortRef.current === abortController) streamAbortRef.current = null;
-          return;
-        }
-        setStatusNotice(formatAppError(error), 'error');
-        if (streamAbortRef.current === abortController) streamAbortRef.current = null;
-        return;
-      }
-      if (runtimeContext.notice || chatRetrieval.notice) setStatusNotice(runtimeContext.notice || chatRetrieval.notice || '', runtimeContext.noticeKind || 'warning');
+      if (runtimeContext.notice) setStatusNotice(runtimeContext.notice, runtimeContext.noticeKind || 'warning');
       try {
         turnPrep = await orchestrator.orchestrateTurn({
           rawPrompt: trimmedPrompt,
-          session: { ...activeSession, vaultEnabled: effectiveVaultEnabled, enabledPluginIds: effectivePluginIds },
+          session: { ...activeSession, enabledPluginIds: effectivePluginIds },
           messages: baseHistory,
-          memories: activeSession.memoryEnabled ? memories : [],
-          ragDocuments: activeSession.ragEnabled ? ragDocuments : [],
-          vaultFiles: effectiveVaultEnabled ? vaultFiles : [],
-          customPlugins,
-          chunkSize: ragConfig.chunkSize, chunkOverlap: ragConfig.chunkOverlap, topK: ragConfig.topK,
-          similarityMetric: ragConfig.similarityMetric, minSimilarityScore: ragConfig.minScore, hybridDenseWeight: ragConfig.hybridDenseWeight,
-          precomputedRagHits: chatRetrieval.precomputedRagHits,
-          precomputedVaultHits: chatRetrieval.precomputedVaultHits,
-          probedMemoryContext: chatRetrieval.probedMemoryContext,
-          relevantMemoryIds: chatRetrieval.relevantMemoryIds, skipLocalMemoryProbe: chatRetrieval.skipLocalMemoryProbe,
+          memories: [],
           maxContextTokens: runtimeContext.effectiveContextTokens,
           temperature: effectiveTemp, topP, maxTokens, repeatPenalty,
           activeProviderId: 'llamacpp',
@@ -143,7 +105,7 @@ export function useChatController({
       const nextTitle = orchestrator.chatOrchestrator.deriveSessionTitle(activeSession.title, baseHistory.length, trimmedPrompt);
       setSessions((prev) =>
         orchestrator.chatOrchestrator.updateSessionInList(prev, targetSessionId, {
-          title: nextTitle, vaultEnabled: effectiveVaultEnabled, messageCount: updatedHistory.length
+          title: nextTitle, messageCount: updatedHistory.length
         })
       );
 
@@ -151,12 +113,10 @@ export function useChatController({
       setStreamingSessionId(targetSessionId);
       setStreamingText('');
       setStreamingStatus(`Warming up built-in server (${sessionModelId || 'local model'})...`);
-      setLiveRagHits(turnPrep.assembledContext.ragMatches || []);
-      setLiveVaultHits(turnPrep.assembledContext.vaultMatches || []);
       setLiveToolResults([]);
-      const candidate = activeSession.memoryEnabled
-        ? orchestrator.memoryOrchestrator.extractCandidate(trimmedPrompt, memories)?.candidate
-        : null;
+      setLiveMemoryHits(turnPrep.assembledContext.probedMemoryHits || []);
+      setLiveMemoryProbeSummary(turnPrep.assembledContext.memoryProbeSummary || null);
+      const candidate = orchestrator.memoryOrchestrator.extractCandidate(trimmedPrompt, memories)?.candidate;
       setLiveMemoryCandidate(candidate ? { sessionId: targetSessionId, candidate } : null);
 
       let partialStreamedText = '';
@@ -175,9 +135,6 @@ export function useChatController({
           prompt: effectivePrompt,
           modelId: sessionModelId,
           timestamp: userMessage.timestamp,
-          ragEnabled: activeSession.ragEnabled,
-          vaultEnabled: effectiveVaultEnabled,
-          memoryEnabled: activeSession.memoryEnabled,
           thinkingEnabled: activeSession.thinkingEnabled ?? thinkingEnabled ?? GENERATION_DEFAULTS.thinkingEnabled,
           temperature: effectiveTemp,
           reasoningEffort: activeSession.reasoningEffort ?? reasoningEffort ?? GENERATION_DEFAULTS.reasoningEffort,
@@ -185,12 +142,11 @@ export function useChatController({
         });
         const requestBody = buildChatStreamRequestBody({
           sessionId: targetSessionId, structuredEnvelope, contextPayload, prompt: effectivePrompt,
-          session: { ...activeSession, vaultEnabled: effectiveVaultEnabled }, modelId: sessionModelId,
+          session: activeSession, modelId: sessionModelId,
           temperature: effectiveTemp, topP, repeatPenalty, thinkingBudget,
           thinkingEnabled, reasoningEffort,
-          maxTokens: turnPrep.inferencePayload.body.max_tokens, ttlSeconds: effectiveTtl,
-          enabledPluginIds: effectivePluginIds, forceWebGrounding: Boolean(options?.forceWebGrounding),
-          ragDocuments, vaultFiles, memories, customPlugins
+          maxTokens, ttlSeconds: effectiveTtl,
+          enabledPluginIds: effectivePluginIds, forceWebGrounding: Boolean(options?.forceWebGrounding)
         });
 
         const response = await fetch('/api/chat/stream', {
@@ -215,8 +171,8 @@ export function useChatController({
         let firstTokenAt: number | null = null;
         let generationMs: number | undefined;
         let collectedTools: ToolInvocationResult[] = [];
-        let collectedRagHits: RetrievalHit[] = turnPrep.assembledContext.ragMatches || [];
-        let collectedVaultHits: VaultExcerptHit[] = turnPrep.assembledContext.vaultMatches || [];
+        let memoryProbeCount = 0;
+        let responseTruncated = false;
         const composeLiveDisplay = (thinking: string, content: string) =>
           thinking.trim() ? `<think>\n${thinking.trim()}\n</think>\n\n${content}` : content;
 
@@ -224,21 +180,14 @@ export function useChatController({
           const parsed = parseChatStreamEvent(evt);
           if (!parsed) return;
           if (parsed.type === 'status') {
+            if (parsed.phase === 'memory_retrieval') {
+              memoryProbeCount += 1;
+              orchestrator.loggingOrchestrator.info('context', 'memory.probe.executed', String(parsed.message || ''));
+            }
             if (typeof parsed.message === 'string' && parsed.message.trim()) {
               setStreamingStatus(parsed.message.trim());
             }
           } else if (parsed.type === 'metadata') {
-            if (Array.isArray(parsed.ragChunks) && parsed.ragChunks.length > 0) {
-              collectedRagHits = normalizeRagChunks(parsed.ragChunks);
-              setLiveRagHits(collectedRagHits);
-            } else if (Array.isArray(parsed.ragHits)) {
-              collectedRagHits = parsed.ragHits;
-              setLiveRagHits(parsed.ragHits);
-            }
-            if (Array.isArray(parsed.vaultHits)) {
-              collectedVaultHits = parsed.vaultHits;
-              setLiveVaultHits(parsed.vaultHits);
-            }
             const incomingTools: ToolInvocationResult[] =
               parsed.toolInvocations || parsed.toolResults || [];
             if (Array.isArray(incomingTools) && incomingTools.length > 0) {
@@ -291,8 +240,12 @@ export function useChatController({
           } else if (parsed.type === 'done') {
             finalLatency = parsed.durationMs || parsed.latencyMs || finalLatency;
             generationMs = firstTokenAt === null ? undefined : Math.max(1, Date.now() - firstTokenAt);
-            finalTokens = parsed.tokenCount || estimateTokenCount(`${finalThinking} ${finalContent}`);
+            finalTokens = parsed.completionTokens || parsed.tokenCount || estimateTokenCount(`${finalThinking} ${finalContent}`);
             if (parsed.citationsSummary) finalCitations = parsed.citationsSummary;
+            if (parsed.truncated === true) {
+              responseTruncated = true;
+              setStatusNotice(CHAT_NOTICES.responseTokenLimitReached, 'warning');
+            }
           } else if (parsed.type === 'error') {
             throw new Error(parsed.error || 'Server streaming error');
           }
@@ -330,10 +283,6 @@ export function useChatController({
         turnPrep.trace.finishedAt = new Date().toISOString();
         turnPrep.trace.totalLatencyMs = finalLatency;
         turnPrep.trace.toolsExecuted = Math.max(turnPrep.trace.toolsExecuted, collectedTools.length);
-        turnPrep.trace.citationsCount = Math.max(
-          turnPrep.trace.citationsCount,
-          collectedRagHits.length + collectedVaultHits.length
-        );
         turnPrep.trace.tokenBreakdown.completionTokens = finalTokens;
         turnPrep.trace.tokenBreakdown.totalTokens += finalTokens;
         recordTokenStreamingStage(turnPrep.trace, sessionModelId, finalTokens, finalLatency);
@@ -343,19 +292,14 @@ export function useChatController({
           sessionId: targetSessionId, role: 'assistant', content: cleanContent,
           reasoningContent, modelId: sessionModelId, citationsSummary: finalCitations || 'Built-in server',
           latencyMs: finalLatency, generationMs, tokenCount: finalTokens,
-          ragCitations: collectedRagHits.length > 0
-            ? collectedRagHits.map((r) => ({ docTitle: r.docTitle, category: r.category, score: r.similarityScore, excerpt: r.text }))
-            : undefined,
-          vaultCitations: collectedVaultHits.length > 0
-            ? collectedVaultHits.map((v) => ({ fileName: v.fileName, collection: v.collection, lineRange: v.lineRange, score: v.similarityScore, excerpt: v.excerpt, sha256Preview: v.sha256Preview }))
-            : undefined,
-          toolInvocations: collectedTools.length > 0 ? collectedTools : undefined
+          toolInvocations: collectedTools.length > 0 ? collectedTools : undefined,
+          truncated: responseTruncated
         });
 
         orchestrator.loggingOrchestrator.info(
           'inference',
           'stream.done',
-          `Completed streaming response (${finalTokens} tokens in ${finalLatency}ms, ${collectedTools.length} tool call(s)).`,
+          `Completed streaming response (${finalTokens} tokens in ${finalLatency}ms, ${collectedTools.length} tool call(s), ${memoryProbeCount} memory probe(s)).`,
           { durationMs: finalLatency, metadata: { modelId: sessionModelId, tokenCount: finalTokens } }
         );
 
@@ -364,7 +308,7 @@ export function useChatController({
         );
         setSessions((prev) =>
           orchestrator.chatOrchestrator.updateSessionInList(prev, targetSessionId, {
-            title: nextTitle, vaultEnabled: effectiveVaultEnabled, messageCount: updatedHistory.length + 1
+            title: nextTitle, messageCount: updatedHistory.length + 1
           })
         );
       } catch (err) {
@@ -404,7 +348,7 @@ export function useChatController({
           );
           setSessions((prev) =>
             orchestrator.chatOrchestrator.updateSessionInList(prev, targetSessionId, {
-              title: nextTitle, vaultEnabled: effectiveVaultEnabled, messageCount: updatedHistory.length + 1
+              title: nextTitle, messageCount: updatedHistory.length + 1
             })
           );
         } else { setStatusNotice(formatAppError(err), 'error'); }
@@ -418,14 +362,14 @@ export function useChatController({
         }
       }
     },
-    [activeMessages, activeSession, activeModelId, modelTtlSeconds, memories, ragDocuments, ragConfig, vaultFiles, customPlugins, setMessagesBySession, setSessions, setStatusNotice]
+    [activeMessages, activeSession, activeModelId, modelTtlSeconds, memories, setMessagesBySession, setSessions, setStatusNotice]
   );
 
   const handleSendMessage = useCallback(
     async (
       promptText: string,
       truncateBeforeMsgId?: string,
-      options?: { forceVaultEnabled?: boolean; forceEnabledPluginIds?: string[]; forceWebGrounding?: boolean; onPrepared?: () => void }
+      options?: { forceEnabledPluginIds?: string[]; forceWebGrounding?: boolean; onPrepared?: () => void }
     ) => {
       if (!promptText.trim()) return;
       const targetSessionId = activeSession.id;
@@ -486,9 +430,9 @@ export function useChatController({
     busyInOtherChat,
     streamingText: isCurrentSessionStreaming ? streamingText : '',
     streamingStatus: isCurrentSessionStreaming ? streamingStatus : '',
-    liveRagHits: isCurrentSessionStreaming ? liveRagHits : [],
-    liveVaultHits: isCurrentSessionStreaming ? liveVaultHits : [],
     liveToolResults: isCurrentSessionStreaming ? liveToolResults : [],
+    liveMemoryHits: liveMemorySessionId === activeSession.id ? liveMemoryHits : [],
+    liveMemoryProbeSummary: liveMemorySessionId === activeSession.id ? liveMemoryProbeSummary : null,
     liveMemoryCandidate: liveMemoryCandidate?.sessionId === activeSession.id ? liveMemoryCandidate.candidate : null,
     dismissMemoryCandidate,
     handleSendMessage,

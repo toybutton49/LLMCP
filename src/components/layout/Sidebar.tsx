@@ -1,14 +1,14 @@
 import React from 'react';
 import {
-  MessageSquare, HardDrive, Brain, Wrench, BarChart2, Settings,
+  MessageSquare, Brain, Wrench, BarChart2, Settings,
   Plus, Pencil, Check, Trash2, Search, X, PanelLeftClose, PanelLeftOpen, HelpCircle
 } from 'lucide-react';
 import { WorkspaceSession } from '../../data/seedData';
-import { LocalProviderId, WorkbenchAccentId, WorkspaceBranding } from '../../utils/rag';
+import { LocalProviderId, WorkbenchAccentId, WorkspaceBranding } from '../../utils/workspaceTypes';
 import { LlmcpLogo } from './LlmcpLogo';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 
-export type WorkspaceTab = 'chat' | 'rag' | 'memory' | 'tools' | 'plugins' | 'analytics' | 'gateway';
+export type WorkspaceTab = 'chat' | 'memory' | 'tools' | 'plugins' | 'analytics' | 'gateway';
 
 export interface SidebarProps {
   branding: WorkspaceBranding;
@@ -28,8 +28,6 @@ export interface SidebarProps {
   onSelectAccentTheme: (accent: WorkbenchAccentId) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
-  vaultFileCount: number;
-  ragDocCount: number;
   activeMemoryCount: number;
   activeProviderId: LocalProviderId;
   activeModelId: string;
@@ -52,8 +50,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSearchChange,
   mobileOpen,
   onCloseMobile,
-  vaultFileCount,
-  ragDocCount,
   activeMemoryCount,
   activeModelId,
   collapsed = false,
@@ -78,15 +74,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       description: 'Chat with your local AI model'
     },
     {
-      id: 'rag',
-      label: branding.ragLabel || 'File Repo',
-      icon: HardDrive,
-      badgeCount: vaultFileCount + ragDocCount,
-      description: 'Unified document & file context'
-    },
-    {
       id: 'memory',
-      label: 'Memory & Personas',
+      label: 'Memory',
       icon: Brain,
       badgeCount: activeMemoryCount,
       description: 'Global directives & AI roles'
@@ -473,7 +462,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }
         }}
         title="Delete Conversation?"
-        description="Are you sure you want to delete this conversation? All messages in this session will be permanently removed."
+        description="Are you sure you want to delete this conversation? It is removed from your chat list. Memory archived from it stays in the append-only memory store and can still be recalled."
         itemName={sessionToDelete?.title}
         confirmLabel="Delete"
       />

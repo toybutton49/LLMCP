@@ -93,6 +93,28 @@ if (parentPort) {
       return;
     }
 
+    if (msg.type === 'warm') {
+      const { id, modelsRoot, modelId, dtype, maxThreads } = msg;
+      taskChain = taskChain
+        .then(async () => {
+          const startedAt = Date.now();
+          await ensureKokoroInstance(modelsRoot, modelId, dtype, maxThreads);
+          parentPort.postMessage({
+            id,
+            ok: true,
+            synthMs: Math.max(1, Date.now() - startedAt)
+          });
+        })
+        .catch((err) => {
+          parentPort.postMessage({
+            id,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          });
+        });
+      return;
+    }
+
     if (msg.type === 'synthesize') {
       const { id, modelsRoot, modelId, dtype, text, voice, speed, maxThreads } = msg;
       taskChain = taskChain

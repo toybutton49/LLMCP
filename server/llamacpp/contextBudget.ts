@@ -1,7 +1,9 @@
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
-import { estimateTokenCount } from '../../src/utils/rag';
+import { estimateTokenCount } from '../../src/utils/tokens';
+import { removeOldestConversationTurn } from '../../src/utils/promptAndMutations';
 
 export interface BudgetedChatMessage {
+  role?: string;
   content?: unknown;
   [key: string]: unknown;
 }
@@ -12,6 +14,8 @@ export interface FittedContext {
   usedTokens: number;
   prunedCount: number;
   maxGenerationTokens: number;
+  /** Room left for model output before the configured response limit is applied. */
+  availableGenerationTokens: number;
 }
 
 export function fitConversationToContext(
@@ -34,28 +38,20 @@ export function fitConversationToContext(
   const historyTokenCount = () => activeMessages.reduce((sum, message) =>
     sum + scaledTokens(estimateTokenCount(JSON.stringify(message))), 0);
   let prunedCount = 0;
-  const pruneOldestMessage = () => {
-    const latestUserIndex = activeMessages.reduce(
-      (latest, message, index) => message.role === 'user' ? index : latest,
-      -1
-    );
-    const removalIndex = latestUserIndex === 0 && activeMessages.length > 1 ? 1 : 0;
-    const [removed] = activeMessages.splice(removalIndex, 1);
-    if (!removed) return;
-    evictedMessages.push(removed);
-    prunedCount++;
-    if (removed.role === 'tool' ||
-        (removed.role === 'assistant' && Array.isArray(removed.tool_calls))) {
-      while (activeMessages[removalIndex]?.role === 'tool') {
-        const [removedTool] = activeMessages.splice(removalIndex, 1);
-        if (removedTool) evictedMessages.push(removedTool);
-        prunedCount++;
-      }
-    }
+  const pruneOldestTurn = () => {
+    const retainedMessages = removeOldestConversationTurn(activeMessages, true);
+    if (retainedMessages.length === activeMessages.length) return false;
+    const retained = new Set(retainedMessages);
+    const removed = activeMessages.filter((message) => !retained.has(message));
+    evictedMessages.push(...removed);
+    prunedCount += removed.length;
+    activeMessages.splice(0, activeMessages.length, ...retainedMessages);
+    return removed.length > 0;
   };
+  // Archive oldest turns until the configured response length fits; only the newest turn may force a shorter reply.
   while (activeMessages.length > 1 &&
-      fixedTokens + safetyReserve + minimumGenerationTokens + historyTokenCount() > budgetTokens) {
-    pruneOldestMessage();
+      fixedTokens + safetyReserve + generationTokens + historyTokenCount() > budgetTokens) {
+    if (!pruneOldestTurn()) break;
   }
   const historyTokens = historyTokenCount();
   const availableGenerationTokens = Math.max(0, budgetTokens - fixedTokens - safetyReserve - historyTokens);
@@ -68,6 +64,52 @@ export function fitConversationToContext(
     evictedMessages,
     usedTokens: fixedTokens + historyTokens,
     prunedCount,
-    maxGenerationTokens
+    maxGenerationTokens,
+    availableGenerationTokens
   };
+}
+
+/**
+ * Token allowance for one memory_probe result. The probe may use whatever the follow-up answer does not need;
+ * when the context cannot hold both at full size, they split the remaining room evenly.
+ */
+export function memoryProbeTokenBudget(params: {
+  availableGenerationTokens: number;
+  answerTokens: number;
+  configuredMaxTokens: number;
+}): number {
+  const available = Math.max(0, params.availableGenerationTokens);
+  const afterAnswer = available - Math.max(0, params.answerTokens);
+  const evenShare = Math.floor(available / 2);
+  return Math.max(1, Math.min(params.configuredMaxTokens, Math.max(afterAnswer, evenShare)));
+}
+
+/** Probe limit for the current tool round, in uncalibrated estimate tokens as used by the retrieval formatter. */
+export function memoryProbeLimitForRound(params: {
+  fitted: FittedContext;
+  roundMessages: BudgetedChatMessage[];
+  answerTokens: number;
+  configuredMaxTokens: number;
+  calibrationScale: number;
+}): number {
+  const scale = Number.isFinite(params.calibrationScale) && params.calibrationScale > 0 ? params.calibrationScale : 1;
+  const roundTokens = Math.round(params.roundMessages.reduce(
+    (sum, message) => sum + estimateTokenCount(JSON.stringify(message)), 0) * scale);
+  const calibratedLimit = memoryProbeTokenBudget({
+    availableGenerationTokens: params.fitted.availableGenerationTokens - roundTokens,
+    answerTokens: params.answerTokens,
+    configuredMaxTokens: Math.round(params.configuredMaxTokens * scale)
+  });
+  return Math.max(1, Math.floor(calibratedLimit / scale));
+}
+
+/** Archived turns stay reachable through memory_probe, so their summary only uses room the answer does not need. */
+export function canAffordContextSummary(params: {
+  fitted: FittedContext;
+  summaryTokens: number;
+  answerTokens: number;
+}): boolean {
+  const summaryOverheadTokens = 40;
+  return params.summaryTokens > 0 &&
+    params.summaryTokens + summaryOverheadTokens <= params.fitted.availableGenerationTokens - params.answerTokens;
 }

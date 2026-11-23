@@ -1,34 +1,22 @@
 import fs from 'fs';
 import path from 'path';
 import {
-  DEFAULT_BRANDING, INITIAL_MEMORIES, INITIAL_MESSAGES_BY_SESSION, INITIAL_PROMPT_TEMPLATES,
-  INITIAL_RAG_DOCUMENTS, INITIAL_SESSIONS, INITIAL_VAULT_FILES, INITIAL_VAULT_MATRIX_COLUMNS,
-  SystemPromptTemplate, WorkspaceMessage, WorkspaceSession
+  DEFAULT_BRANDING, INITIAL_MEMORIES, INITIAL_MESSAGES_BY_SESSION, INITIAL_SESSIONS,
+  stripLegacySessionFeatureFlags, WorkspaceMessage, WorkspaceSession
 } from '../../src/data/seedData';
 import {
-  LocalProviderId, MemoryFactInput, MIN_EMBEDDING_BATCH_SIZE, PluginDefinition, RagDocumentInput,
-  ReasoningEffortLevel, SimilarityMetricId, UiDensityId, VaultFileEntry, VaultMatrixColumn,
-  WorkbenchAccentId, WorkspaceBranding, deduplicateModelIds, resolveCanonicalModelId,
-  sanitizeJsonObject, sanitizeLoopbackEndpoint, createVaultFileEntry, DEFAULT_LLAMA_CPP_BASE_URL
-} from '../../src/utils/rag';
+  LocalProviderId, MemoryEmbeddingConfig, MemoryFactInput, ReasoningEffortLevel, UiDensityId,
+  WorkbenchAccentId, WorkspaceBranding
+} from '../../src/utils/workspaceTypes';
+import { deduplicateModelIds, resolveCanonicalModelId } from '../../src/utils/modelIdResolver';
+import { sanitizeJsonObject, sanitizeLoopbackEndpoint, DEFAULT_LLAMA_CPP_BASE_URL } from '../../src/utils/endpointSecurity';
 import { APP_ENV, WORKSPACE_ROOT } from '../config/env';
 import { normalizeModelConfigs, type LlamaCppModelConfig } from './modelConfigs';
-import { GENERATION_DEFAULTS, RAG_DEFAULTS, RUNTIME_DEFAULTS, TTS_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { GENERATION_DEFAULTS, MEMORY_EMBEDDING_DEFAULTS, RUNTIME_DEFAULTS, TTS_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { clampTtsSpeed, isKnownKokoroVoice } from '../../src/utils/ttsText';
+import { readMemoryEmbeddingConfigSource, stripLegacyWorkspaceFields } from '../../src/utils/legacyWorkspaceFields';
 
-export interface RagConfig {
-  embeddingModel?: string;
-  ocrModel?: string;
-  embeddingDimensions?: number;
-  embeddingBatchSize?: number;
-  normalizeEmbeddings?: boolean;
-  hybridDenseWeight?: number;
-  chunkSize: number;
-  chunkOverlap: number;
-  topK: number;
-  similarityMetric?: SimilarityMetricId;
-  minScore?: number;
-}
+export { readMemoryEmbeddingConfigSource, stripLegacyWorkspaceFields };
 
 export interface LocalEngineSettings {
   activeProviderId: LocalProviderId;
@@ -46,7 +34,6 @@ export interface LocalEngineSettings {
   customGgufModels: string[];
   preferredLocalPort: number;
   databaseFilePath?: string;
-  ragStorageDirectory?: string;
   ttsModelId?: string;
   ttsVoice?: string;
   ttsSpeed?: number;
@@ -57,7 +44,7 @@ export interface LocalEngineSettings {
 
 export * from './workspaceRevision';
 
-export const WORKSPACE_TABS = ['chat', 'rag', 'memory', 'tools', 'plugins', 'analytics', 'gateway'] as const;
+export const WORKSPACE_TABS = ['chat', 'memory', 'tools', 'plugins', 'analytics', 'gateway'] as const;
 
 export interface UiState {
   darkMode: boolean;
@@ -72,16 +59,10 @@ export interface LocalDatabaseSchema {
   vaultLocked: boolean;
   uiState: UiState;
   engineSettings: LocalEngineSettings;
-  ragConfig: RagConfig;
+  memoryEmbeddingConfig: MemoryEmbeddingConfig;
   sessions: WorkspaceSession[];
   messagesBySession: Record<string, WorkspaceMessage[]>;
-  ragDocuments: RagDocumentInput[];
-  vaultFiles: VaultFileEntry[];
-  fileRepoMigrationCompleted?: boolean;
-  vaultMatrixColumns: VaultMatrixColumn[];
   memories: MemoryFactInput[];
-  promptTemplates: SystemPromptTemplate[];
-  customPlugins: PluginDefinition[];
 }
 
 const DEFAULT_DB_REL = path.join(...RUNTIME_DEFAULTS.localDbPath.split('/'));
@@ -96,6 +77,19 @@ function resolveSafeLocalDbPath(
   if (rawEnv && !rawEnv.includes('..') && rawEnv.endsWith('.json')) {
     const candidate = path.resolve(root, rawEnv);
     if (candidate.startsWith(root + path.sep)) {
+      const locationFile = `${candidate}.location.json`;
+      if (!targetWorkspaceRoot && fs.existsSync(locationFile)) {
+        const location: unknown = JSON.parse(fs.readFileSync(locationFile, 'utf-8'));
+        const selected = location && typeof location === 'object' && 'databaseFilePath' in location
+          ? location.databaseFilePath : undefined;
+        if (typeof selected !== 'string' || selected.includes('..') || !selected.endsWith('.json') ||
+            !path.resolve(root, selected).startsWith(root + path.sep)) {
+          throw new Error(`Invalid database location file: ${locationFile}`);
+        }
+        const dbFile = path.resolve(root, selected);
+        if (!fs.existsSync(dbFile)) throw new Error(`Selected database does not exist: ${dbFile}`);
+        return { dataDir: path.dirname(dbFile), dbFile, relativePath: path.relative(root, dbFile).split('\\').join('/') };
+      }
       return {
         dataDir: path.dirname(candidate),
         dbFile: candidate,
@@ -146,7 +140,6 @@ const DEFAULT_DB: LocalDatabaseSchema = {
     customGgufModels: [],
     preferredLocalPort: APP_ENV.port,
     databaseFilePath: APP_ENV.localDbPath,
-    ragStorageDirectory: APP_ENV.fileRepoDir,
     ttsModelId: TTS_DEFAULTS.modelId,
     ttsVoice: APP_ENV.ttsVoice,
     ttsSpeed: APP_ENV.ttsSpeed,
@@ -154,28 +147,17 @@ const DEFAULT_DB: LocalDatabaseSchema = {
     uiDensity: 'comfortable',
     branding: DEFAULT_BRANDING
   },
-  ragConfig: {
-    embeddingModel: RAG_DEFAULTS.embeddingModel,
-    ocrModel: RAG_DEFAULTS.ocrModel,
-    embeddingDimensions: RAG_DEFAULTS.embeddingDimensions,
-    embeddingBatchSize: RAG_DEFAULTS.embeddingBatchSize,
-    normalizeEmbeddings: RAG_DEFAULTS.normalizeEmbeddings,
-    hybridDenseWeight: RAG_DEFAULTS.hybridDenseWeight,
-    chunkSize: RAG_DEFAULTS.chunkSize,
-    chunkOverlap: RAG_DEFAULTS.chunkOverlap,
-    topK: RAG_DEFAULTS.topK,
-    similarityMetric: RAG_DEFAULTS.similarityMetric,
-    minScore: RAG_DEFAULTS.minScore
+  memoryEmbeddingConfig: {
+    embeddingModel: MEMORY_EMBEDDING_DEFAULTS.embeddingModel,
+    embeddingDimensions: MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions,
+    embeddingBatchSize: MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize,
+    normalizeEmbeddings: MEMORY_EMBEDDING_DEFAULTS.normalizeEmbeddings,
+    hybridDenseWeight: MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight,
+    minScore: MEMORY_EMBEDDING_DEFAULTS.minScore
   },
   sessions: INITIAL_SESSIONS,
   messagesBySession: INITIAL_MESSAGES_BY_SESSION,
-  ragDocuments: INITIAL_RAG_DOCUMENTS,
-  vaultFiles: INITIAL_VAULT_FILES,
-  fileRepoMigrationCompleted: false,
-  vaultMatrixColumns: INITIAL_VAULT_MATRIX_COLUMNS,
-  memories: INITIAL_MEMORIES,
-  promptTemplates: INITIAL_PROMPT_TEMPLATES,
-  customPlugins: []
+  memories: INITIAL_MEMORIES
 };
 
 export function normalizeProviderId(_raw?: string): LocalProviderId {
@@ -193,57 +175,45 @@ export function normalizeUiDensity(raw?: string): UiDensityId {
   return 'comfortable';
 }
 
-export function normalizeSimilarityMetric(raw?: string): SimilarityMetricId {
-  if (raw === 'dotproduct' || raw === 'euclidean') return raw;
-  return 'cosine';
-}
-
-export function normalizeRagConfig(rawRag?: Partial<RagConfig>, fallback?: RagConfig): RagConfig {
-  const base = fallback || DEFAULT_DB.ragConfig;
-  const embeddingModel = typeof rawRag?.embeddingModel === 'string'
-    ? rawRag.embeddingModel.trim().slice(0, 120)
-    : (base.embeddingModel || '');
-  const ocrModel = typeof rawRag?.ocrModel === 'string'
-    ? rawRag.ocrModel.trim().slice(0, 120)
-    : (base.ocrModel || '');
+export function normalizeMemoryEmbeddingConfig(
+  raw?: Partial<MemoryEmbeddingConfig> | null,
+  fallback?: MemoryEmbeddingConfig
+): MemoryEmbeddingConfig {
+  const base = fallback || DEFAULT_DB.memoryEmbeddingConfig;
+  const defaults = MEMORY_EMBEDDING_DEFAULTS;
   return {
-    embeddingModel,
-    ocrModel,
-    embeddingDimensions: typeof rawRag?.embeddingDimensions === 'number'
-      ? Math.max(RAG_DEFAULTS.minEmbeddingDimensions, Math.min(RAG_DEFAULTS.maxEmbeddingDimensions, Math.round(rawRag.embeddingDimensions)))
-      : base.embeddingDimensions || RAG_DEFAULTS.embeddingDimensions,
-    embeddingBatchSize: typeof rawRag?.embeddingBatchSize === 'number'
-      ? Math.max(MIN_EMBEDDING_BATCH_SIZE, Math.min(RAG_DEFAULTS.maxEmbeddingBatchSize, Math.round(rawRag.embeddingBatchSize)))
-      : base.embeddingBatchSize || RAG_DEFAULTS.embeddingBatchSize,
-    normalizeEmbeddings:
-      typeof rawRag?.normalizeEmbeddings === 'boolean'
-        ? rawRag.normalizeEmbeddings
-        : (base.normalizeEmbeddings ?? RAG_DEFAULTS.normalizeEmbeddings),
-    hybridDenseWeight:
-      typeof rawRag?.hybridDenseWeight === 'number'
-        ? Math.max(0, Math.min(1, Number(rawRag.hybridDenseWeight.toFixed(2))))
-        : (base.hybridDenseWeight ?? RAG_DEFAULTS.hybridDenseWeight),
-    chunkSize: Math.max(RAG_DEFAULTS.minChunkSize, Math.min(RAG_DEFAULTS.maxChunkSize, Number(rawRag?.chunkSize) || base.chunkSize || RAG_DEFAULTS.chunkSize)),
-    chunkOverlap: Math.max(0, Math.min(RAG_DEFAULTS.maxChunkOverlap,
-      typeof rawRag?.chunkOverlap === 'number' && Number.isFinite(rawRag.chunkOverlap)
-        ? rawRag.chunkOverlap : base.chunkOverlap ?? RAG_DEFAULTS.chunkOverlap)),
-    topK: Math.max(RAG_DEFAULTS.minTopK, Math.min(RAG_DEFAULTS.maxTopK, Number(rawRag?.topK) || base.topK || RAG_DEFAULTS.topK)),
-    similarityMetric: normalizeSimilarityMetric(rawRag?.similarityMetric || base.similarityMetric),
-    // 0.08 was the pre-nomic default that passed nearly every chunk; upgrade stored copies of it.
-    minScore: typeof rawRag?.minScore === 'number' && rawRag.minScore !== RAG_DEFAULTS.legacyPreNomicMinScore
-      ? Math.max(RAG_DEFAULTS.minAllowedScore, Math.min(RAG_DEFAULTS.maxAllowedScore, rawRag.minScore))
-      : base.minScore || RAG_DEFAULTS.minScore
+    embeddingModel: typeof raw?.embeddingModel === 'string'
+      ? raw.embeddingModel.trim().slice(0, 120)
+      : base.embeddingModel,
+    embeddingDimensions: typeof raw?.embeddingDimensions === 'number' && Number.isFinite(raw.embeddingDimensions)
+      ? Math.max(defaults.minEmbeddingDimensions, Math.min(defaults.maxEmbeddingDimensions, Math.round(raw.embeddingDimensions)))
+      : base.embeddingDimensions,
+    embeddingBatchSize: typeof raw?.embeddingBatchSize === 'number' && Number.isFinite(raw.embeddingBatchSize)
+      ? Math.max(defaults.minEmbeddingBatchSize, Math.min(defaults.maxEmbeddingBatchSize, Math.round(raw.embeddingBatchSize)))
+      : base.embeddingBatchSize,
+    normalizeEmbeddings: typeof raw?.normalizeEmbeddings === 'boolean'
+      ? raw.normalizeEmbeddings
+      : base.normalizeEmbeddings,
+    hybridDenseWeight: typeof raw?.hybridDenseWeight === 'number' && Number.isFinite(raw.hybridDenseWeight)
+      ? Math.max(0, Math.min(1, Number(raw.hybridDenseWeight.toFixed(2))))
+      : base.hybridDenseWeight,
+    // 0.08 was the pre-Nomic default that passed nearly every record; upgrade stored copies of it.
+    minScore: typeof raw?.minScore === 'number' && Number.isFinite(raw.minScore) && raw.minScore !== defaults.legacyPreNomicMinScore
+      ? Math.max(defaults.minAllowedScore, Math.min(defaults.maxAllowedScore, raw.minScore))
+      : base.minScore
   };
 }
 
-export function normalizeBranding(raw?: Partial<WorkspaceBranding>): WorkspaceBranding {
-  const rawVault = typeof raw?.vaultLabel === 'string' ? raw.vaultLabel.trim() : '';
-  const lowerVault = rawVault.toLowerCase();
-  const hasLegacyWord =
-    lowerVault.includes('codex') || lowerVault.includes('vektor') || lowerVault.includes('forge');
-  const cleanVaultLabel =
-    rawVault && !hasLegacyWord ? rawVault.slice(0, 36) : DEFAULT_BRANDING.vaultLabel;
+export function migrateMemoryEmbeddingConfig(raw: Record<string, unknown>): MemoryEmbeddingConfig {
+  const candidate = readMemoryEmbeddingConfigSource(raw);
+  return normalizeMemoryEmbeddingConfig(
+    candidate && typeof candidate === 'object' && !Array.isArray(candidate)
+      ? candidate as Partial<MemoryEmbeddingConfig>
+      : null
+  );
+}
 
+export function normalizeBranding(raw?: Partial<WorkspaceBranding>): WorkspaceBranding {
   const rawAppName = typeof raw?.appName === 'string' ? raw.appName.trim() : '';
   const lowerApp = rawAppName.toLowerCase();
   const cleanAppName =
@@ -260,14 +230,7 @@ export function normalizeBranding(raw?: Partial<WorkspaceBranding>): WorkspaceBr
     appSubtitle:
       typeof raw?.appSubtitle === 'string' && raw.appSubtitle.trim()
         ? raw.appSubtitle.trim().slice(0, 90)
-        : DEFAULT_BRANDING.appSubtitle,
-    vaultLabel: cleanVaultLabel,
-    ragLabel:
-      typeof raw?.ragLabel === 'string' &&
-      raw.ragLabel.trim() &&
-      !raw.ragLabel.toLowerCase().includes('knowledge')
-        ? raw.ragLabel.trim().slice(0, 36)
-        : DEFAULT_BRANDING.ragLabel
+        : DEFAULT_BRANDING.appSubtitle
   };
 }
 
@@ -352,14 +315,7 @@ export function ensureLocalDb(): LocalDatabaseSchema {
         ? rawEngine.databaseFilePath.trim()
         : APP_ENV.localDbPath;
 
-    const ragStorageDirectory =
-      typeof rawEngine.ragStorageDirectory === 'string' &&
-      rawEngine.ragStorageDirectory.trim() &&
-      !rawEngine.ragStorageDirectory.includes('..')
-        ? rawEngine.ragStorageDirectory.trim()
-        : APP_ENV.fileRepoDir;
-
-    const ragConfig = normalizeRagConfig(parsed.ragConfig);
+    const memoryEmbeddingConfig = migrateMemoryEmbeddingConfig(parsed as Record<string, unknown>);
 
     const loadedMessagesBySession = parsed.messagesBySession || DEFAULT_DB.messagesBySession;
     const sessions = (
@@ -374,9 +330,10 @@ export function ensureLocalDb(): LocalDatabaseSchema {
           // Web search is built-in to the engine runtime; excluded from optional plugin IDs
           continue;
         } else if (
-          ['agent_file_ops', 'file_ops', 'knowledge_file_inspector', 'codex_vault_inspector', 'agent_symbol_navigator', 'code_complexity_analyzer'].includes(id)
+          ['agent_file_ops', 'file_ops', 'knowledge_file_inspector', 'codex_vault_inspector',
+            'agent_symbol_navigator', 'code_complexity_analyzer', 'vector_rag_search'].includes(id)
         ) {
-          canonicalSet.add('agent_file_ops');
+          continue;
         } else if (['system_context', 'sys_context', 'system_time'].includes(id)) {
           canonicalSet.add('system_context');
         } else if (['precision_calculator', 'calculator'].includes(id)) {
@@ -389,16 +346,14 @@ export function ensureLocalDb(): LocalDatabaseSchema {
       }
       const sessionMsgs = loadedMessagesBySession[s.id];
       return {
-        ...s,
+        ...stripLegacySessionFeatureFlags(s),
         providerId: 'llamacpp' as LocalProviderId,
         messageCount: Array.isArray(sessionMsgs) ? sessionMsgs.length : (s.messageCount ?? 0),
         thinkingEnabled: typeof s.thinkingEnabled === 'boolean' ? s.thinkingEnabled : true,
         reasoningEffort:
           s.reasoningEffort === 'low' || s.reasoningEffort === 'high' ? s.reasoningEffort : ('medium' as const),
         enabledPluginIds: Array.from(canonicalSet),
-        vaultEnabled: typeof s.vaultEnabled === 'boolean' ? s.vaultEnabled : true,
-        webSearchEnabled: typeof s.webSearchEnabled === 'boolean' ? s.webSearchEnabled : true,
-        vaultScopeMode: s.vaultScopeMode === 'pinned' ? ('pinned' as const) : ('all' as const)
+        webSearchEnabled: typeof s.webSearchEnabled === 'boolean' ? s.webSearchEnabled : false
       };
     });
 
@@ -431,7 +386,6 @@ export function ensureLocalDb(): LocalDatabaseSchema {
             ? rawEngine.preferredLocalPort
             : APP_ENV.port,
         databaseFilePath,
-        ragStorageDirectory,
         ttsModelId:
           typeof rawEngine.ttsModelId === 'string' && rawEngine.ttsModelId.trim()
             ? rawEngine.ttsModelId.trim().slice(0, 120)
@@ -448,23 +402,10 @@ export function ensureLocalDb(): LocalDatabaseSchema {
         uiDensity: normalizeUiDensity(rawEngine.uiDensity),
         branding: normalizeBranding(rawEngine.branding)
       },
-      ragConfig,
+      memoryEmbeddingConfig,
       sessions,
       messagesBySession: parsed.messagesBySession || DEFAULT_DB.messagesBySession,
-      ragDocuments: Array.isArray(parsed.ragDocuments) ? parsed.ragDocuments : DEFAULT_DB.ragDocuments,
-      vaultFiles: Array.isArray(parsed.vaultFiles)
-        ? parsed.vaultFiles.map(createVaultFileEntry)
-        : DEFAULT_DB.vaultFiles,
-      fileRepoMigrationCompleted: parsed.fileRepoMigrationCompleted === true,
-      vaultMatrixColumns:
-        Array.isArray(parsed.vaultMatrixColumns) && parsed.vaultMatrixColumns.length > 0
-          ? parsed.vaultMatrixColumns
-          : DEFAULT_DB.vaultMatrixColumns,
-      memories: Array.isArray(parsed.memories) ? parsed.memories : DEFAULT_DB.memories,
-      promptTemplates: Array.isArray(parsed.promptTemplates)
-        ? parsed.promptTemplates
-        : DEFAULT_DB.promptTemplates,
-      customPlugins: Array.isArray(parsed.customPlugins) ? parsed.customPlugins : []
+      memories: Array.isArray(parsed.memories) ? parsed.memories : DEFAULT_DB.memories
     };
   } catch (error) {
     throw new Error('Failed to load local database; existing data was not reset', { cause: error });
@@ -479,7 +420,6 @@ function createDefaultDb(): LocalDatabaseSchema {
     preferredLocalPort: APP_ENV.port,
     thinkingEnabled: APP_ENV.enableThinking, reasoningEffort: APP_ENV.reasoningEffort,
     modelTtlSeconds: APP_ENV.modelTtlSeconds, databaseFilePath: getLocalDbRelativePath(),
-    ragStorageDirectory: APP_ENV.fileRepoDir,
     ttsModelId: TTS_DEFAULTS.modelId,
     ttsVoice: APP_ENV.ttsVoice,
     ttsSpeed: APP_ENV.ttsSpeed
@@ -498,20 +438,23 @@ export function resetLocalDbToFreshInstall(targetWorkspaceRoot?: string): LocalD
 
 export function saveLocalDb(nextState: LocalDatabaseSchema): void {
   try {
+    const current = resolveSafeLocalDbPath();
     const customDbRel = nextState.engineSettings?.databaseFilePath?.trim();
-    if (customDbRel && !customDbRel.includes('..') && customDbRel.endsWith('.json')) {
-      process.env.LOCAL_DB_PATH = customDbRel;
+    const target = customDbRel ? path.resolve(WORKSPACE_ROOT, customDbRel) : current.dbFile;
+    if (!target.startsWith(WORKSPACE_ROOT + path.sep) || !target.endsWith('.json') || customDbRel?.includes('..')) {
+      throw new Error('Database file path must be a JSON file inside the workspace.');
     }
-    const { dataDir, dbFile } = resolveSafeLocalDbPath();
-    atomicWriteDbFile(dbFile, dataDir, nextState);
+    nextState.engineSettings.databaseFilePath = path.relative(WORKSPACE_ROOT, target).split('\\').join('/');
+    atomicWriteDbFile(target, path.dirname(target), nextState);
+    if (target !== current.dbFile) {
+      const bootstrap = path.resolve(WORKSPACE_ROOT, process.env.LOCAL_DB_PATH?.trim() || RUNTIME_DEFAULTS.localDbPath);
+      const locationFile = `${bootstrap}.location.json`;
+      fs.mkdirSync(path.dirname(locationFile), { recursive: true, mode: 0o700 });
+      const tmp = `${locationFile}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ databaseFilePath: nextState.engineSettings.databaseFilePath }), { mode: 0o600 });
+      try { fs.renameSync(tmp, locationFile); } finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
+    }
 
-    const customRagDir = nextState.engineSettings?.ragStorageDirectory?.trim();
-    if (customRagDir && !customRagDir.includes('..')) {
-      const targetRagDir = path.resolve(WORKSPACE_ROOT, customRagDir);
-      if (targetRagDir.startsWith(WORKSPACE_ROOT) && !fs.existsSync(targetRagDir)) {
-        fs.mkdirSync(targetRagDir, { recursive: true, mode: 0o700 });
-      }
-    }
   } catch (err) {
     throw new Error('Failed to persist local database to disk', { cause: err });
   }

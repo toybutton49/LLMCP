@@ -6,7 +6,7 @@ import { APP_ENV, WORKSPACE_ROOT } from '../config/env';
 import { ensureLocalDb, scanLocalFilesystemModels } from '../../server-db';
 import { HARDWARE_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { resolveLlamaServerBinary } from './llamaCppTtl';
-import { getModelComparisonStem } from '../../src/utils/rag';
+import { getModelComparisonStem } from '../../src/utils/modelIdResolver';
 import type { DiscoveredGgufFile } from '../db/cryptoAndModels';
 import {
   resolveModelConfig,
@@ -134,7 +134,7 @@ export function buildRouterPreset(options?: {
     lines.push('', `[${model.id}]`, `model = ${modelPath}`,
       `ctx-size = ${config.contextSize}`, `threads = ${config.threads}`,
       `n-gpu-layers = ${config.gpuLayers === 'auto' ? -1 : config.gpuLayers}`,
-      `flash-attn = ${config.flashAttention ? 'auto' : 'off'}`, 'parallel = 1');
+      `flash-attn = ${config.flashAttention ? 'on' : 'off'}`, 'parallel = 1');
   }
   return `${lines.join('\n')}\n`;
 }

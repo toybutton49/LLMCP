@@ -1,12 +1,4 @@
 // SSE Streaming Engine for Built-In llama.cpp Runtime & Diagnostic Reporting
-import { buildLocalOfflineResponse } from '../llamacpp/llamaCppEngine';
-import type {
-  MemoryFactInput,
-  ToolInvocationResult,
-  VaultExcerptHit,
-  CallableToolSchema
-} from '../../src/utils/rag';
-
 export interface OpenAiStreamOptions {
   endpointUrl: string;
   modelName: string;
@@ -16,7 +8,7 @@ export interface OpenAiStreamOptions {
   temperature: number;
   topP: number;
   maxTokens: number;
-  repeatPenalty?: number;
+  repeatPenalty: number;
   thinkingEnabled: boolean;
   reasoningEffort: 'low' | 'medium' | 'high';
   thinkingBudget?: number;
@@ -29,6 +21,8 @@ export interface StreamTurnResult {
   accumulatedText: string;
   contentText: string;
   toolCalls: Array<{ id: string; name: string; arguments: string }>;
+  /** True when the answer was cut off by the response-token limit (finish_reason "length"). */
+  truncated: boolean;
   usage?: {
     promptTokens?: number;
     completionTokens?: number;
@@ -50,17 +44,24 @@ import {
   stripRawJsonToolCalls,
   isTopLevelJsonComplete
 } from './chatToolDetector';
+import { resolveReasoningBudget } from '../../src/utils/reasoningBudget';
 
-function requireSuccessfulFinish(reason: string | null | undefined): void {
-  if (!reason || reason === 'stop' || reason === 'tool_calls' || reason === 'function_call') return;
-  if (reason === 'length') throw new Error('Inference stopped at the token limit before completing its answer.');
+const TOKEN_LIMIT_WITHOUT_ANSWER =
+  'Inference reached the Maximum Response Tokens limit before producing an answer. Raise Maximum Response Tokens or lower the reasoning budget in Settings.';
+const TOKEN_LIMIT_DURING_TOOL_CALL =
+  'Inference reached the Maximum Response Tokens limit while writing a tool call. Raise Maximum Response Tokens in Settings.';
+
+/** Returns true when the model stopped at the token limit; throws for any other abnormal finish. */
+function checkFinishReason(reason: string | null | undefined): boolean {
+  if (!reason || reason === 'stop' || reason === 'tool_calls' || reason === 'function_call') return false;
+  if (reason === 'length') return true;
   throw new Error(`Inference stopped without completing its answer: ${reason}.`);
 }
 
 export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Promise<StreamTurnResult> {
   const {
     endpointUrl, modelName, messages, allowTools, openAiTools, temperature, topP,
-    maxTokens, repeatPenalty = 1.1, thinkingEnabled, reasoningEffort, thinkingBudget,
+    maxTokens, repeatPenalty, thinkingEnabled, reasoningEffort, thinkingBudget,
     abortSignal, onChunk
   } = options;
 
@@ -73,38 +74,15 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
     if (fnName) allowedToolNames.add(fnName.toLowerCase());
   }
 
-  const effectiveThinkingBudget = (() => {
-    if (!thinkingEnabled) return undefined;
-    if (maxTokens <= 192) {
-      const tinyCap = Math.max(32, Math.floor(maxTokens * 0.5));
-      return thinkingBudget ? Math.min(thinkingBudget, tinyCap) : tinyCap;
-    }
-    const answerReserveCap = Math.max(64, maxTokens - 128);
-    const maxAllowedForTurn = reasoningEffort === 'high'
-      ? answerReserveCap
-      : Math.max(64, Math.min(Math.floor(maxTokens * (reasoningEffort === 'low' ? 0.35 : 0.65)), answerReserveCap));
-    return thinkingBudget ? Math.min(thinkingBudget, maxAllowedForTurn) : undefined;
-  })();
-
-  const budgetFields = effectiveThinkingBudget
-    ? {
-        reasoning_budget_tokens: effectiveThinkingBudget,
-        thinking_budget_tokens: effectiveThinkingBudget,
-        thinking_budget: effectiveThinkingBudget,
-        max_thinking_tokens: effectiveThinkingBudget
-      }
-    : {};
+  // llama.cpp enforces reasoning_budget_tokens per request (0 ends thinking immediately).
+  const reasoningBudget = resolveReasoningBudget({ thinkingEnabled, reasoningEffort, thinkingBudget, maxTokens });
   const requestBody = JSON.stringify({
     model: modelName, messages, temperature, top_p: topP, max_tokens: maxTokens,
     repeat_penalty: repeatPenalty, stream: true,
     stream_options: { include_usage: true },
-    chat_template_kwargs: {
-      enable_thinking: Boolean(thinkingEnabled),
-      ...(effectiveThinkingBudget ? { thinking_budget: effectiveThinkingBudget } : {})
-    },
-    ...(thinkingEnabled
-      ? { reasoning_effort: reasoningEffort, ...budgetFields }
-      : { reasoning_budget_tokens: 0, thinking_budget_tokens: 0 }),
+    chat_template_kwargs: { enable_thinking: Boolean(thinkingEnabled) },
+    reasoning_budget_tokens: reasoningBudget,
+    ...(thinkingEnabled ? { reasoning_effort: reasoningEffort } : {}),
     ...(allowTools && openAiTools.length > 0 ? { tools: openAiTools, tool_choice: 'auto' } : {})
   });
 
@@ -161,7 +139,7 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
           completionTokens: typeof jsonBody.usage.completion_tokens === 'number' ? jsonBody.usage.completion_tokens : undefined
         }
       : undefined;
-    requireSuccessfulFinish(jsonBody.choices?.[0]?.finish_reason);
+    const jsonTruncated = checkFinishReason(jsonBody.choices?.[0]?.finish_reason);
     const firstMsg = jsonBody.choices?.[0]?.message;
     const tcs = (firstMsg?.tool_calls || []).map((tc, idx) => ({
       id: tc.id || `call_${idx}`,
@@ -169,14 +147,17 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
       arguments: tc.function?.arguments || '{}'
     }));
     if (tcs.length > 0) {
+      if (jsonTruncated) throw new Error(TOKEN_LIMIT_DURING_TOOL_CALL);
       return {
         streamedAny: false,
         accumulatedText: '',
         contentText: firstMsg?.content || '',
         toolCalls: tcs,
+        truncated: false,
         usage: jsonUsage
       };
     }
+    if (jsonTruncated && !firstMsg?.content?.trim()) throw new Error(TOKEN_LIMIT_WITHOUT_ANSWER);
     let fullOut = '';
     if (firstMsg?.reasoning_content) {
       fullOut += `<think>\n${firstMsg.reasoning_content}\n</think>\n\n`;
@@ -192,14 +173,15 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
         : [];
     const resolvedCalls = inlineCalls.length > 0 ? inlineCalls : rawJsonCalls;
     if (resolvedCalls.length > 0) {
-      return { streamedAny: false, accumulatedText: '', contentText: '', toolCalls: resolvedCalls, usage: jsonUsage };
+      if (jsonTruncated) throw new Error(TOKEN_LIMIT_DURING_TOOL_CALL);
+      return { streamedAny: false, accumulatedText: '', contentText: '', toolCalls: resolvedCalls, truncated: false, usage: jsonUsage };
     }
     if (fullOut) {
       accumulatedText += fullOut;
       onChunk(fullOut);
-      return { streamedAny: true, accumulatedText, contentText, toolCalls: [], usage: jsonUsage };
+      return { streamedAny: true, accumulatedText, contentText, toolCalls: [], truncated: jsonTruncated, usage: jsonUsage };
     }
-    return { streamedAny: false, accumulatedText: '', contentText: '', toolCalls: [], usage: jsonUsage };
+    return { streamedAny: false, accumulatedText: '', contentText: '', toolCalls: [], truncated: false, usage: jsonUsage };
   }
 
   const reader = streamRes.body.getReader();
@@ -210,6 +192,7 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
   let pendingContentBuffer = '';
   let streamedAny = false;
   let receivedDone = false;
+  let truncated = false;
   let streamUsage: { promptTokens?: number; completionTokens?: number } | undefined;
   const toolCallMap = new Map<number, { id: string; name: string; arguments: string }>();
 
@@ -297,7 +280,7 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
               completionTokens: typeof parsed.usage.completion_tokens === 'number' ? parsed.usage.completion_tokens : streamUsage?.completionTokens
             };
           }
-          requireSuccessfulFinish(parsed.choices?.[0]?.finish_reason);
+          if (checkFinishReason(parsed.choices?.[0]?.finish_reason)) truncated = true;
           const delta = parsed.choices?.[0]?.delta;
           if (!delta) continue;
 
@@ -456,57 +439,15 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
       cleanedContent.slice(0, thinkOpen) + cleanedContent.slice(thinkClose + '</think>'.length);
   }
   const cleanContentText = cleanedContent.trim();
+  if (truncated && (finalToolCalls.length > 0 || inInlineToolBlock)) throw new Error(TOKEN_LIMIT_DURING_TOOL_CALL);
+  if (truncated && !cleanContentText) throw new Error(TOKEN_LIMIT_WITHOUT_ANSWER);
 
   return {
     streamedAny,
     accumulatedText,
     contentText: cleanContentText,
     toolCalls: finalToolCalls,
+    truncated,
     usage: streamUsage
   };
-}
-
-export async function streamSynthesizedOfflineFallback(options: {
-  prompt: string;
-  targetEndpoint: string;
-  modelId: string;
-  vaultLabel: string;
-  ragLabel: string;
-  vaultHits: VaultExcerptHit[];
-  ragHits: any[];
-  toolResults: ToolInvocationResult[];
-  callableSchemas: CallableToolSchema[];
-  memories: MemoryFactInput[];
-  thinkingEnabled: boolean;
-  reasoningEffort: 'low' | 'medium' | 'high';
-  abortSignal: AbortSignal;
-  onChunk: (text: string) => void;
-}): Promise<string> {
-  const synthesized = buildLocalOfflineResponse({
-    prompt: options.prompt,
-    providerId: 'llamacpp',
-    endpointUrl: options.targetEndpoint,
-    modelId: options.modelId,
-    vaultLabel: options.vaultLabel,
-    ragLabel: options.ragLabel,
-    vaultHits: options.vaultHits,
-    ragHits: options.ragHits,
-    toolResults: options.toolResults,
-    callableSchemas: options.callableSchemas,
-    memories: options.memories,
-    thinkingEnabled: options.thinkingEnabled,
-    reasoningEffort: options.reasoningEffort
-  });
-
-  let accumulated = '';
-  const step = 32;
-  for (let offset = 0; offset < synthesized.length; offset += step) {
-    if (options.abortSignal.aborted) break;
-    const chunk = synthesized.slice(offset, offset + step);
-    accumulated += chunk;
-    options.onChunk(chunk);
-    await new Promise((r) => setTimeout(r, 8));
-  }
-
-  return accumulated;
 }

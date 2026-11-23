@@ -1,8 +1,6 @@
 import type { Express } from 'express';
-import {
-  deduplicateModelIds, getModelComparisonStem, isNomicEmbeddingModel,
-  sanitizeJsonObject, sanitizeLoopbackEndpoint
-} from '../../src/utils/rag';
+import { deduplicateModelIds, getModelComparisonStem, isNomicEmbeddingModel } from '../../src/utils/modelIdResolver';
+import { sanitizeJsonObject, sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { getLocalDbRelativePath, LocalDatabaseSchema, saveLocalDb, scanLocalFilesystemModels } from '../../server-db';
 import { APP_ENV } from '../config/env';
@@ -11,9 +9,9 @@ import { isInferenceLocked, tryAcquireInferenceLock } from '../llamacpp/inferenc
 import { discoverInstalledModels } from '../llamacpp/llamaCppEngine';
 import {
   executeLlamaCppLoadWithTtl, getActiveLoadedContextSize, getActiveLoadedLlamaModel,
-  hasManagedLlamaServer, isInferenceStreamActive, schedulePostResponseTtl, unloadActiveLlamaServer
+  hasManagedLlamaServer, isInferenceStreamActive, updateActiveModelTtl, unloadActiveLlamaServer
 } from '../llamacpp/llamaCppTtl';
-import { ensureLlamaRouter } from '../llamacpp/llamaRouter';
+import { ensureLlamaRouter, unloadRouterModel } from '../llamacpp/llamaRouter';
 
 function isModelLoaded(modelId: string, activeLoaded: string | null): boolean {
   if (!activeLoaded || !modelId) return false;
@@ -71,9 +69,7 @@ export function registerNativeAndQueryRoutes(
     saveLocalDb(localDb);
 
     const activeModel = getActiveLoadedLlamaModel();
-    if (activeModel) {
-      schedulePostResponseTtl(activeModel, ttlSeconds);
-    }
+    updateActiveModelTtl(ttlSeconds);
     const shouldLoad = Boolean(body.load === true || body.spawn === true);
     if (shouldLoad && targetModel) {
       if (ttlSeconds === 0) {
@@ -138,26 +134,17 @@ export function registerNativeAndQueryRoutes(
       const msgs = Object.entries(localDb.messagesBySession || {}).flatMap(
         ([sessionId, list]) => describeMessages(sessionId, list)
       );
-      const files = (localDb.vaultFiles || []).map((f) => ({ ...f, _collection: 'vaultFiles' }));
-      const docs = (localDb.ragDocuments || []).map((d) => ({ ...d, _collection: 'ragDocuments' }));
       const mems = (localDb.memories || []).map((m) => ({ ...m, _collection: 'memories' }));
-      const plugins = (localDb.customPlugins || []).map((p) => ({ ...p, _collection: 'customPlugins' }));
       const engine = localDb.engineSettings ? [{ ...localDb.engineSettings, _collection: 'engineSettings' }] : [];
-      sourceRecords = [...sess, ...msgs, ...files, ...docs, ...mems, ...plugins, ...engine];
+      sourceRecords = [...sess, ...msgs, ...mems, ...engine];
     } else if (collection === 'sessions') {
       sourceRecords = (localDb.sessions || []).map((s) => ({ ...s, _collection: 'sessions' }));
     } else if (collection === 'messages' || collection === 'conversations') {
       sourceRecords = Object.entries(localDb.messagesBySession || {}).flatMap(
         ([sessionId, list]) => describeMessages(sessionId, list)
       );
-    } else if (collection === 'vaultFiles' || collection === 'fileRepo') {
-      sourceRecords = (localDb.vaultFiles || []).map((f) => ({ ...f, _collection: 'vaultFiles' }));
-    } else if (collection === 'ragDocuments') {
-      sourceRecords = (localDb.ragDocuments || []).map((d) => ({ ...d, _collection: 'ragDocuments' }));
     } else if (collection === 'memories' || collection === 'directives') {
       sourceRecords = (localDb.memories || []).map((m) => ({ ...m, _collection: 'memories' }));
-    } else if (collection === 'customPlugins') {
-      sourceRecords = (localDb.customPlugins || []).map((p) => ({ ...p, _collection: 'customPlugins' }));
     } else if (collection === 'engineSettings') {
       sourceRecords = localDb.engineSettings ? [{ ...localDb.engineSettings, _collection: 'engineSettings' }] : [];
     } else {
@@ -208,11 +195,11 @@ export function registerNativeAndQueryRoutes(
   app.get('/api/native/models', asyncRoute(async (_req, res) => {
     const localDb = getLocalDb();
     const discovered = await discoverInstalledModels(localDb);
-    const { ggufFiles, ocrFiles, embeddingModels, embeddingFiles, octoHeartModel, modelsDirectory } = scanLocalFilesystemModels();
+    const { ggufFiles, embeddingModels, embeddingFiles, octoHeartModel, modelsDirectory } = scanLocalFilesystemModels();
     const activeLoaded = getActiveLoadedLlamaModel();
     res.json({
       engine: 'llama.cpp-gguf-core', modelsDirectory, octoHeartModel,
-      embeddingModels: discovered.embeddingModels || embeddingModels, embeddingFiles, ocrFiles,
+      embeddingModels: discovered.embeddingModels || embeddingModels, embeddingFiles,
       models: discovered.ggufModels.map((id) => {
         const matchedFile = ggufFiles.find((f) => f.id === id || f.fileName.startsWith(id));
         return {
@@ -232,11 +219,11 @@ export function registerNativeAndQueryRoutes(
       ? deduplicateModelIds(scanResult.ggufModels)
       : deduplicateModelIds(localDb.engineSettings.customGgufModels || []);
     localDb.engineSettings.customGgufModels = merged;
-    if (localDb.ragConfig) {
-      const currentEmbeddingModel = (localDb.ragConfig.embeddingModel || '').trim();
+    if (localDb.memoryEmbeddingConfig) {
+      const currentEmbeddingModel = (localDb.memoryEmbeddingConfig.embeddingModel || '').trim();
       const nomicModels = scanResult.embeddingModels.filter((id) => isNomicEmbeddingModel(id));
       if (!currentEmbeddingModel && nomicModels.length === 1) {
-        localDb.ragConfig.embeddingModel = nomicModels[0];
+        localDb.memoryEmbeddingConfig.embeddingModel = nomicModels[0];
       }
     }
     saveLocalDb(localDb);
@@ -245,7 +232,6 @@ export function registerNativeAndQueryRoutes(
       modelsDirectory: modelsDir,
       models: merged, ggufFiles: scanResult.ggufFiles,
       embeddingModels: scanResult.embeddingModels, embeddingFiles: scanResult.embeddingFiles,
-      ocrFiles: scanResult.ocrFiles,
       octoHeartModel: scanResult.octoHeartModel,
       message: merged.length > 0 || scanResult.embeddingModels.length > 0
         ? `Discovered ${merged.length} reasoning .gguf model(s) and ${scanResult.embeddingModels.length} embedding .gguf model(s) in ${modelsDir}.`
@@ -265,6 +251,8 @@ export function registerNativeAndQueryRoutes(
     const isOnline = Boolean(discovered.llamaCppReachable);
     const loadedModels = isOnline ? discovered.liveChatModels : [];
     const activeLoaded = getActiveLoadedLlamaModel();
+    const unloadModelId = loadedModels.find((id) => isModelLoaded(id, activeLoaded)) ||
+      loadedModels.find((id) => isModelLoaded(id, localDb.engineSettings.activeModelId)) || null;
     const targetModelId = loadedModels[0] || activeLoaded || localDb.engineSettings.activeModelId || '';
     const modelConfig = resolveModelConfig(
       localDb.engineSettings.modelConfigs,
@@ -274,7 +262,7 @@ export function registerNativeAndQueryRoutes(
     const offloadLayers = modelConfig.gpuLayers === 'auto' ? -1 : modelConfig.gpuLayers;
     res.json({
       engine: 'llama.cpp-gguf-core', modelsDirectory: APP_ENV.modelsDir, running: isOnline,
-      loadedModels, availableModels: discovered.ggufModels, loadedModelId: loadedModels[0] || null,
+      loadedModels, availableModels: discovered.ggufModels, loadedModelId: loadedModels[0] || null, unloadModelId,
       contextSize: activeLoaded ? getActiveLoadedContextSize() : modelConfig.contextSize,
       configuredGpuLayers: offloadLayers, offloadLayers,
       busy: isInferenceLocked() || isInferenceStreamActive(),
@@ -359,19 +347,43 @@ export function registerNativeAndQueryRoutes(
     });
   }));
 
-  const handleUnloadRequest = async (_req: any, res: any) => {
+  const handleUnloadRequest = async (req: any, res: any) => {
+    if (!isObjectBody(req.body)) { res.status(400).json({ error: 'Request body must be a JSON object.' }); return; }
+    const requested = req.body?.modelId;
+    if (requested !== undefined && (typeof requested !== 'string' || !requested.trim())) {
+      res.status(400).json({ error: 'modelId must be a nonempty string.' });
+      return;
+    }
     const release = tryAcquireInferenceLock();
     if (!release) {
       res.status(409).json({ error: 'The model runtime is busy with another request.' });
       return;
     }
     const prev = getActiveLoadedLlamaModel();
+    let unloadedModelId = prev;
     try {
-      if (!prev) {
+      const db = getLocalDb();
+      const target = typeof requested === 'string' ? requested.trim() : prev;
+      if (target && !isModelLoaded(target, prev) && !isModelLoaded(target, db.engineSettings.activeModelId)) {
+        res.status(400).json({ error: 'Only the active or explicitly selected chat model can be unloaded.' });
+        return;
+      }
+      if (!target) {
         res.status(409).json({ error: 'No model is currently managed by LLMCP. Models used only by other clients are not unloaded.' });
         return;
       }
-      await unloadActiveLlamaServer();
+      if (isModelLoaded(target, prev)) {
+        await unloadActiveLlamaServer();
+      } else {
+        const discovered = await discoverInstalledModels(db);
+        const liveTarget = discovered.liveChatModels.find((id) => isModelLoaded(id, target));
+        if (!liveTarget) {
+          res.status(409).json({ error: 'The selected model is not currently loaded.' });
+          return;
+        }
+        await unloadRouterModel(sanitizeLoopbackEndpoint(db.engineSettings.llamaCppBaseUrl, APP_ENV.llamaCppBaseUrl), liveTarget);
+        unloadedModelId = liveTarget;
+      }
     } catch (error) {
       res.status(502).json({ error: error instanceof Error ? error.message : 'Model unload failed.' });
       return;
@@ -381,7 +393,7 @@ export function registerNativeAndQueryRoutes(
     res.json({
       ok: true,
       success: true,
-      unloadedModelId: prev,
+      unloadedModelId,
       message: 'Active llama.cpp model unloaded from memory.'
     });
   };

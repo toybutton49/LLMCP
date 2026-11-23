@@ -334,6 +334,13 @@ function isCalloutQuote(firstLine: string): boolean {
   return prefixes.some((prefix) => lower.startsWith(prefix));
 }
 
+function isBottomLineSummary(line: string): boolean {
+  const lower = line.trim().toLowerCase();
+  return lower.startsWith('bottom line:') ||
+    lower.startsWith('**bottom line:**') ||
+    lower.startsWith('**bottom line**:');
+}
+
 export function parseMarkdownBlocks(body: string): ParsedMarkdownBlock[] {
   const lines = splitLines(body);
   const blocks: ParsedMarkdownBlock[] = [];
@@ -389,11 +396,17 @@ export function parseMarkdownBlocks(body: string): ParsedMarkdownBlock[] {
         quoteLines.push(qTrim.startsWith('> ') ? qTrim.slice(2) : qTrim.slice(1).trim());
         i++;
       }
+      if (quoteLines.length > 0 && isBottomLineSummary(quoteLines[0])) continue;
       blocks.push({
         kind: 'blockquote',
         lines: quoteLines,
         isCallout: quoteLines.length > 0 && isCalloutQuote(quoteLines[0])
       });
+      continue;
+    }
+
+    if (isBottomLineSummary(trimmed)) {
+      i++;
       continue;
     }
 

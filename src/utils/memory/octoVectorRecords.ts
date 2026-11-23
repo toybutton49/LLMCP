@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { VectorDbRecord, VectorRecordOriginRole } from './octoVectorTypes';
+import type { VectorDbRecord, VectorRecordOriginRole, VectorRecordType } from './octoVectorTypes';
 
 export const ORIGIN_SCORE_MULTIPLIERS: Record<VectorRecordOriginRole, number> = {
   persistent_rule: 1.25,
@@ -18,8 +18,21 @@ export function isPrunedOrAbortedTurnText(rawText: string): boolean {
   return false;
 }
 
+export function isConversationSourceActive(sourceKey: string, activeKeys: ReadonlySet<string>): boolean {
+  const chunkMarker = sourceKey.lastIndexOf(':chunk:');
+  return activeKeys.has(chunkMarker < 0 ? sourceKey : sourceKey.slice(0, chunkMarker));
+}
+
+export function filterSupersededConversationChunks(records: VectorDbRecord[]): VectorDbRecord[] {
+  const currentSources = new Set(records
+    .filter((record) => record.recordType === 'conversation_turn' && record.sourceActive)
+    .map((record) => record.sourceKey));
+  return records.filter((record) => record.recordType !== 'conversation_turn' ||
+    record.sourceActive !== false || !isConversationSourceActive(record.sourceKey, currentSources));
+}
+
 export function resolveOriginRole(
-  recordType: 'conversation_turn' | 'memory_directive' | 'file_chunk',
+  recordType: VectorRecordType,
   role?: 'user' | 'assistant' | 'tool',
   explicitOrigin?: VectorRecordOriginRole
 ): VectorRecordOriginRole {
@@ -27,7 +40,6 @@ export function resolveOriginRole(
     return explicitOrigin;
   }
   if (recordType === 'memory_directive') return 'persistent_rule';
-  if (recordType === 'file_chunk') return 'tool_verified';
   if (role === 'tool') return 'tool_verified';
   if (role === 'assistant') return 'assistant_synthesis';
   return 'user';

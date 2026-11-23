@@ -1,5 +1,6 @@
 // Dynamic per-model prompt token calibration grounded in llama.cpp /tokenize and usage feedback.
-import { estimateTokenCount, getModelComparisonStem } from '../../src/utils/rag';
+import { estimateTokenCount } from '../../src/utils/tokens';
+import { getModelComparisonStem } from '../../src/utils/modelIdResolver';
 
 export interface TokenCalibrationState {
   ratio: number;

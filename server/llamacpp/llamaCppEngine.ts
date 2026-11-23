@@ -1,17 +1,8 @@
 // Built-In llama.cpp Core Discovery, Tool Schema Formatter & Honest Engineering Diagnostics
-import {
-  CallableToolSchema,
-  LocalProviderId,
-  MemoryFactInput,
-  VaultExcerptHit,
-  deduplicateModelIds,
-  getModelComparisonStem,
-  isAuxiliaryOrEmbeddingModel,
-  isNomicEmbeddingModel,
-  isOcrModelId,
-  resolveCanonicalModelId,
-  sanitizeLoopbackEndpoint
-} from '../../src/utils/rag';
+import type { CallableToolSchema } from '../../src/tools';
+import { LocalProviderId } from '../../src/utils/workspaceTypes';
+import { deduplicateModelIds, getModelComparisonStem, isAuxiliaryOrEmbeddingModel, isNomicEmbeddingModel, resolveCanonicalModelId } from '../../src/utils/modelIdResolver';
+import { sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
 import {
   LocalDatabaseSchema,
   getLocalDbRelativePath,
@@ -106,7 +97,7 @@ export async function discoverInstalledModels(localDb: LocalDatabaseSchema): Pro
             rawId.includes('\\') || rawId.toLowerCase().endsWith('.gguf')
               ? (lastSep >= 0 ? rawId.slice(lastSep + 1) : rawId)
               : rawId;
-          if (m.type === 'embeddings' || (isNonChatLive(normalizedLive) && !isOcrModelId(normalizedLive) && !normalizedLive.toLowerCase().includes('mmproj'))) {
+          if (m.type === 'embeddings' || (isNonChatLive(normalizedLive) && !normalizedLive.toLowerCase().includes('mmproj'))) {
             liveEmbeddingModels.push(normalizedLive);
           } else if (!isNonChatLive(normalizedLive)) {
             liveModels.push(normalizedLive);
@@ -136,11 +127,11 @@ export async function discoverInstalledModels(localDb: LocalDatabaseSchema): Pro
     localDb.engineSettings.activeModelId = '';
   }
 
-  if (localDb.ragConfig) {
-    const currentEmbed = (localDb.ragConfig.embeddingModel || '').trim();
+  if (localDb.memoryEmbeddingConfig) {
+    const currentEmbed = (localDb.memoryEmbeddingConfig.embeddingModel || '').trim();
     const nomicModels = embeddingModels.filter((id) => isNomicEmbeddingModel(id));
     if (!currentEmbed && nomicModels.length === 1) {
-      localDb.ragConfig.embeddingModel = nomicModels[0];
+      localDb.memoryEmbeddingConfig.embeddingModel = nomicModels[0];
     }
   }
 
@@ -273,83 +264,14 @@ export function buildSettingsPayload(
     customGgufModels: ggufModels,
     embeddingModels: discovered?.embeddingModels || [],
     octoHeartModel: discovered?.octoHeartModel || '',
-    ragConfig: localDb.ragConfig,
+    memoryEmbeddingConfig: localDb.memoryEmbeddingConfig,
     hasMasterPassphrase: Boolean(localDb.vaultMasterHash),
     vaultLocked: Boolean(localDb.vaultLocked),
     storagePath: getLocalDbRelativePath(),
     databaseFilePath: localDb.engineSettings.databaseFilePath || getLocalDbRelativePath(),
-    ragStorageDirectory: localDb.engineSettings.ragStorageDirectory || APP_ENV.fileRepoDir,
     ttsModelId: localDb.engineSettings.ttsModelId || TTS_DEFAULTS.modelId,
     ttsVoice: localDb.engineSettings.ttsVoice || APP_ENV.ttsVoice,
     ttsSpeed: localDb.engineSettings.ttsSpeed ?? APP_ENV.ttsSpeed,
     envSource: 'defaults, environment, and saved settings'
   };
-}
-
-export function buildLocalOfflineResponse(params: {
-  prompt: string;
-  providerId: LocalProviderId;
-  endpointUrl: string;
-  modelId: string;
-  vaultLabel: string;
-  ragLabel: string;
-  vaultHits: VaultExcerptHit[];
-  ragHits: Array<{ docTitle: string; category: string; text: string; similarityScore: number }>;
-  toolResults: Array<{
-    pluginId: string;
-    pluginName: string;
-    inputSummary: string;
-    outputSummary: string;
-  }>;
-  callableSchemas: CallableToolSchema[];
-  memories: MemoryFactInput[];
-  thinkingEnabled?: boolean;
-  reasoningEffort?: 'low' | 'medium' | 'high';
-}): string {
-  const parts: string[] = [];
-  const enabledToolNames =
-    params.callableSchemas.map((s) => s.name).join(', ') || 'none enabled';
-
-  if (params.thinkingEnabled !== false) {
-    const effort = params.reasoningEffort || 'medium';
-    parts.push(
-      `<think>\nRuntime status: LLMCP's built-in llama.cpp server at ${params.endpointUrl} is offline or waiting for a configured GGUF model.\nOctopus context prepared (reasoning effort: ${effort.toUpperCase()}):\n1. Enabled tools sent with prompt (${params.callableSchemas.length}): [${enabledToolNames}].\n2. File Repo passages matched: ${params.ragHits.length + params.vaultHits.length}.\n3. Active memories: ${params.memories.length}.\n</think>`
-    );
-  }
-
-  const cleanModelBase = params.modelId && params.modelId.toLowerCase().endsWith('.gguf')
-    ? params.modelId.slice(0, -5)
-    : params.modelId;
-  const modelStatus = cleanModelBase
-    ? `Selected model \`./models/${cleanModelBase}.gguf\` is registered, but LLMCP's built-in server at \`${params.endpointUrl}\` did not respond.`
-    : `No \`.gguf\` model is currently loaded in \`./models\`. Place a quantized \`.gguf\` file in \`./models\` and select it in the Top Chat Bar or Settings.`;
-
-  parts.push(
-    `### Built-in llama.cpp Server Diagnostic (Standby)\n\n${modelStatus}\n\n- **Model Scan Path**: \`./models\`\n- **Built-in Server**: \`${params.endpointUrl}\`\n- **Tools Sent with Prompt**: \`${params.callableSchemas.length}\` (${enabledToolNames})`
-  );
-
-  if (params.vaultHits.length > 0 || params.ragHits.length > 0) {
-    const lines: string[] = [];
-    for (const v of params.vaultHits) {
-      lines.push(
-        `- **\`${v.fileName}\`** (\`${v.lineRange}\` · score \`${v.similarityScore.toFixed(2)}\`): ${v.excerpt.split('\n').join(' ')}`
-      );
-    }
-    for (const r of params.ragHits) {
-      lines.push(
-        `- **\`${r.docTitle}\`** (score \`${r.similarityScore.toFixed(2)}\`): ${r.text.split('\n').join(' ')}`
-      );
-    }
-    parts.push(`#### ${params.ragLabel} Signals Ready for Brain\n\n${lines.join('\n')}`);
-  }
-
-  if (params.memories.length > 0) {
-    const memSummary = params.memories
-      .slice(0, 5)
-      .map((m) => `- **${m.key}**: ${m.fact}`)
-      .join('\n');
-    parts.push(`#### Active Memory Signals\n\n${memSummary}`);
-  }
-
-  return parts.join('\n\n');
 }

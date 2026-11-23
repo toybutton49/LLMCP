@@ -3,24 +3,13 @@ import { ArrowDown, BookmarkPlus, Cpu, X } from 'lucide-react';
 import { HARDWARE_DEFAULTS } from '../data/runtimeDefaults';
 import {
   WorkspaceSession,
-  WorkspaceMessage,
-  SystemPromptTemplate
+  WorkspaceMessage
 } from '../data/seedData';
-import {
-  AVAILABLE_PLUGINS,
-  buildCallableToolSchemas,
-  estimateActiveWindowUsage,
-  PluginDefinition,
-  RetrievalHit,
-  VaultFileEntry,
-  VaultExcerptHit,
-  WorkspaceBranding,
-  ToolInvocationResult,
-  LocalProviderId,
-  RagDocumentInput,
-  MemoryFactInput,
-  estimateTokenCount
-} from '../utils/rag';
+import { AVAILABLE_PLUGINS, buildCallableToolSchemas } from '../tools';
+import { estimateActiveWindowUsage } from '../utils/contextWindow';
+import { WorkspaceBranding, ToolInvocationResult, LocalProviderId, MemoryFactInput } from '../utils/workspaceTypes';
+import { estimateTokenCount } from '../utils/tokens';
+import { MEMORY_PROBE_TOOL_SCHEMA } from '../tools/memoryProbeSystemTool';
 import { ChatHeader } from './chat/ChatHeader';
 import { ChatMessageList } from './chat/ChatMessageList';
 import { ChatComposer } from './chat/ChatComposer';
@@ -53,17 +42,11 @@ interface ChatViewProps {
   providersLoaded?: boolean;
   activeProviderId: LocalProviderId;
   activeModelId: string;
-  promptTemplates: SystemPromptTemplate[];
-  customPlugins: PluginDefinition[];
-  ragDocuments: RagDocumentInput[];
-  vaultFiles: VaultFileEntry[];
   memories: MemoryFactInput[];
   isStreaming: boolean;
   busyInOtherChat?: boolean;
   streamingText: string;
   streamingStatus?: string;
-  liveRagHits: RetrievalHit[];
-  liveVaultHits: VaultExcerptHit[];
   liveToolResults: ToolInvocationResult[];
   liveMemoryCandidate?: Omit<MemoryFactInput, 'id'> | null;
   onDismissMemoryCandidate?: () => void;
@@ -74,7 +57,6 @@ interface ChatViewProps {
   onForkSession: (upToMsgId?: string) => void;
   onRegenerateLastResponse: () => void;
   onSaveMemoryCandidate: (candidate: Omit<MemoryFactInput, 'id'>) => void;
-  onAddVaultFiles: (files: VaultFileEntry[]) => void;
   onUpdateSession: (updates: Partial<WorkspaceSession>) => void;
   onClearSessionMessages: () => void;
   maxContextTokens?: number;
@@ -93,17 +75,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
   providers = [],
   providersLoaded = true,
   activeModelId,
-  promptTemplates,
-  customPlugins,
-  ragDocuments,
-  vaultFiles,
   memories,
   isStreaming,
   busyInOtherChat = false,
   streamingText,
   streamingStatus,
-  liveRagHits,
-  liveVaultHits,
   liveToolResults,
   liveMemoryCandidate,
   onDismissMemoryCandidate,
@@ -114,7 +90,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onForkSession,
   onRegenerateLastResponse,
   onSaveMemoryCandidate,
-  onAddVaultFiles,
   onUpdateSession,
   onClearSessionMessages,
   maxContextTokens = HARDWARE_DEFAULTS.contextSize,
@@ -143,44 +118,31 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const stopTts = tts.stop;
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const allPlugins = [...AVAILABLE_PLUGINS, ...customPlugins];
+  const allPlugins = AVAILABLE_PLUGINS;
   const nonSystemMessageCount = messages.filter((m) => m.role !== 'system').length;
   const effectiveModelId = session.modelId || activeModelId;
 
   const contextWindowUsage = useMemo(() => {
-    const sysTokens = session.systemPrompt ? estimateTokenCount(session.systemPrompt) : 0;
-    const pinnedMemTokens = session.memoryEnabled
-      ? memories
-          .filter((m) => m.isActive && m.pinned)
-          .reduce((sum, m) => sum + estimateTokenCount(`${m.key}: ${m.fact}`), 0)
-      : 0;
-    const pinnedFileTokens = session.vaultEnabled
-      ? vaultFiles
-          .filter((f) => f.pinnedInChat && !f.isBinary)
-          .reduce((sum, f) => sum + (f.tokenEstimate || estimateTokenCount(f.content)), 0)
-      : 0;
-    const webToolIds = session.webSearchEnabled !== false ? ['web_search'] : [];
-    const schemas = buildCallableToolSchemas([...webToolIds, ...(session.enabledPluginIds || [])], customPlugins);
-    const schemaTokens = estimateTokenCount(JSON.stringify(schemas));
-    // Mirrors inference-side compaction: oldest turns are trimmed first (and vector-indexed),
+    const pinnedMemTokens = memories
+      .filter((m) => m.isActive && m.pinned)
+      .reduce((sum, m) => sum + estimateTokenCount(`${m.key}: ${m.fact}`), 0);
+    const webToolIds = session.webSearchEnabled === true ? ['web_search'] : [];
+    const enabledToolIds = new Set([...webToolIds, ...(session.enabledPluginIds || [])]);
+    const schemas = buildCallableToolSchemas([...enabledToolIds]);
+    const schemaTokens = estimateTokenCount(JSON.stringify([...schemas, MEMORY_PROBE_TOOL_SCHEMA]));
+    // Mirrors inference-side compaction: oldest turns are trimmed first and archived,
     // so the meter reflects the active window instead of staying pegged after offload.
     const usage = estimateActiveWindowUsage(
       messages,
-      sysTokens + pinnedMemTokens + pinnedFileTokens + schemaTokens,
+      pinnedMemTokens + schemaTokens,
       maxContextTokens
     );
     const streamTokens = isStreaming && streamingText ? estimateTokenCount(streamingText) : 0;
     return { usedTokens: usage.trimmedTokens + streamTokens, trimmed: usage.trimmed };
   }, [
-    session.systemPrompt,
-    session.memoryEnabled,
-    session.vaultEnabled,
     session.webSearchEnabled,
     session.enabledPluginIds,
     memories,
-    vaultFiles,
-    customPlugins,
     messages,
     maxContextTokens,
     isStreaming,
@@ -194,7 +156,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   useEffect(() => {
     if (!autoScrollEnabled) return;
-    messagesEndRef.current?.scrollIntoView({ behavior: isStreaming ? 'auto' : 'smooth', block: 'end' });
+    const container = scrollContainerRef.current;
+    if (container) {
+      container.scrollTo({
+        top: container.scrollHeight,
+        behavior: isStreaming ? 'auto' : 'smooth'
+      });
+    }
   }, [messages.length, isStreaming, streamingText, autoScrollEnabled]);
 
   const handleStartEditingMsg = (msg: WorkspaceMessage, editedContent?: string) => {
@@ -260,12 +228,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         temperature: session.temperature,
         thinkingEnabled: session.thinkingEnabled ?? true,
         reasoningEffort: session.reasoningEffort ?? 'medium',
-        ragEnabled: session.ragEnabled,
-        vaultEnabled: session.vaultEnabled,
-        vaultScopeMode: session.vaultScopeMode || 'all',
-        memoryEnabled: session.memoryEnabled,
         enabledPluginIds: session.enabledPluginIds,
-        systemPrompt: session.systemPrompt,
         createdAt: session.createdAt,
         updatedAt: session.updatedAt
       },
@@ -298,14 +261,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
   };
 
   return (
-    <div className="flex flex-col flex-1 h-full min-w-0 bg-zinc-950 overflow-hidden">
+    <div className="flex flex-col flex-1 h-full min-h-0 min-w-0 bg-zinc-950 overflow-hidden">
       <ChatHeader
         session={session}
         providers={providers}
         providersLoaded={providersLoaded}
         activeProviderId="llamacpp"
         activeModelId={activeModelId}
-        promptTemplates={promptTemplates}
         messageCount={nonSystemMessageCount || (isStreaming ? 1 : 0)}
         onUpdateSession={onUpdateSession}
         onClearSessionMessages={onClearSessionMessages}
@@ -354,7 +316,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
           setAutoScrollEnabled(distFromBottom <= 96);
         }}
-        className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 relative"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 sm:p-6 space-y-4 relative"
       >
         {messages.length === 0 && !isStreaming ? (
           <div className="h-full flex flex-col items-center justify-center text-center p-6 max-w-xl mx-auto space-y-4">
@@ -367,7 +329,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               <h2 className="text-lg font-heading font-semibold tracking-tight text-zinc-100">{session.title}</h2>
               <p className="kicker-label text-accent">Your local AI assistant</p>
               <p className="text-[14.5px] text-zinc-400 leading-relaxed">
-                Ask Octopus a question, draft something, or drop files directly into the prompt box to read and cite them.
+                Ask Octopus a question, draft something, or explore an idea.
               </p>
             </div>
 
@@ -390,7 +352,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
               {[
-                { label: 'Summarize File Repo', prompt: 'Summarize the key facts from my active File Repo documents with exact line citations.' },
                 { label: 'Verify a topic online', prompt: 'Search live web sources and summarize the latest verified developments on local GGUF inference.' },
                 { label: 'Outline an architecture', prompt: 'Design a clean, modular TypeScript service architecture with explicit failure boundaries.' }
               ].map((starter) => (
@@ -415,8 +376,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
             thinkingEnabled={session.thinkingEnabled}
             streamingText={streamingText}
             streamingStatus={streamingStatus}
-            liveRagHits={liveRagHits}
-            liveVaultHits={liveVaultHits}
             liveToolResults={liveToolResults}
             onDeleteMessage={onDeleteMessage}
             onEditMessage={onEditMessage}
@@ -424,7 +383,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             onRegenerateLastResponse={onRegenerateLastResponse}
             onSaveMemoryCandidate={onSaveMemoryCandidate}
             onStartEditingMsg={handleStartEditingMsg}
-            onVerifyWithWeb={session.webSearchEnabled !== false ? onVerifyWithWeb : undefined}
+            onVerifyWithWeb={session.webSearchEnabled === true ? onVerifyWithWeb : undefined}
             ttsActiveMessageId={tts.activeMessageId}
             ttsStatus={tts.status}
             ttsErrorMessage={tts.errorMessage}
@@ -433,14 +392,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
             onDismissTtsError={tts.dismissError}
           />
         )}
-        <div ref={messagesEndRef} />
         {!autoScrollEnabled && (messages.length > 0 || isStreaming) && (
           <div className="sticky bottom-2 flex justify-end pointer-events-none">
             <button
               type="button"
               onClick={() => {
                 setAutoScrollEnabled(true);
-                messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+                const container = scrollContainerRef.current;
+                container?.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
               }}
               className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-900/95 border border-zinc-700 text-xs font-medium text-zinc-100 shadow-lg hover:border-accent cursor-pointer"
             >
@@ -477,7 +436,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           void submitChatDraft(inputPrompt, onSendMessage, () => {
             if (draftRevision.current === revision && activeSessionRef.current === sessionId) setInputPrompt('');
             release();
-          }).catch((error: unknown) => {
+          }, { sessionId, messages, save: onSaveMemoryCandidate }).catch((error: unknown) => {
             setSubmitError(error instanceof Error ? error.message : 'Failed to send message.');
           }).finally(release);
         }}
@@ -485,9 +444,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         isStreaming={isStreaming}
         busyInOtherChat={busyInOtherChat}
         isPreparing={preparingSessionId === session.id && !isStreaming}
-        onAddVaultFiles={onAddVaultFiles}
         onUpdateSession={onUpdateSession}
-        ragLabel={branding.ragLabel}
         sessionUsedTokens={contextWindowUsage.usedTokens}
         contextTrimmed={contextWindowUsage.trimmed}
         maxContextTokens={maxContextTokens}

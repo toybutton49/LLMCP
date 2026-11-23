@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
 import {
   Globe,
-  FolderArchive,
-  BookOpen,
   Cpu,
   ChevronDown,
   ChevronUp,
@@ -42,10 +40,6 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
     switch (analysis.badgeVariant) {
       case 'emerald':
         return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30';
-      case 'sky':
-        return 'bg-sky-500/10 text-sky-400 border-sky-500/30';
-      case 'indigo':
-        return 'bg-indigo-500/10 text-indigo-400 border-indigo-500/30';
       case 'purple':
         return 'bg-purple-500/10 text-purple-400 border-purple-500/30';
       default:
@@ -58,10 +52,6 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
       case 'web':
       case 'reference':
         return <Globe className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
-      case 'vault':
-        return <FolderArchive className="w-3.5 h-3.5 text-sky-400 shrink-0" />;
-      case 'rag':
-        return <BookOpen className="w-3.5 h-3.5 text-indigo-400 shrink-0" />;
       case 'system':
         return <Cpu className="w-3.5 h-3.5 text-purple-400 shrink-0" />;
     }
@@ -134,19 +124,6 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
                     {item.domain && (
                       <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400">
                         {item.domain}
-                      </span>
-                    )}
-                    {item.lineRange && (
-                      <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-sky-500/10 text-sky-400 border border-sky-500/20">
-                        {item.lineRange}
-                      </span>
-                    )}
-                    {item.sha256Preview && (
-                      <span
-                        className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-zinc-800 text-zinc-400"
-                        title="SHA-256 Document Fingerprint"
-                      >
-                        sha256:{item.sha256Preview.slice(0, 8)}
                       </span>
                     )}
                   </div>

@@ -1,112 +1,150 @@
 <p align="center">
-  <img src="public/assets/logos/llmcp-octopus.jpg" alt="LLMCP octopus logo" width="180">
+  <img src="public/assets/logos/llmcp-octopus.jpg" alt="LLMCP octopus logo" width="160">
 </p>
 
 <h1 align="center">LLMCP</h1>
 
 <p align="center">
-  <strong>Large Language Model Control Portal</strong><br>
-  A private chat workbench for local GGUF models.<br>
-  Load a model, add your documents, and get answers that cite the exact passage they came from. Your workspace stays local; web services are contacted only when you use web tools.
+  A private chat workbench for local language models, with always-on memory.
 </p>
 
-## Why LLMCP
-
-LLMCP (Large Language Model Control Portal) is a self-contained browser app with a built-in llama.cpp server for chatting with models on your own GPU, with offline inference and zero cloud telemetry. The assistant is called **Octopus**. Here is what that gets you.
-
-- **Private by default.** No account or cloud sync. Chats, memories and settings are stored locally; original File Repo files are stored separately on your machine.
-- **Answers you can check.** When Octopus uses your documents, it names the file and line range it drew from, so you can verify the claim yourself.
-- **Memory that sticks.** Save a directive, preference or fact once. Octopus brings it up when it is relevant, not on every message. Edits and deletes apply everywhere, including the search index.
-- **Scanned documents, searchable.** PDFs and images are read by a local GLM-OCR model on your CPU, so a photographed invoice becomes text you can ask questions about.
-- **Only relevant context gets in.** A local Nomic embedding model vectorizes memories (past chat context), uploaded files, prompts and responses. A stored item enters the prompt only when its similarity score clears the relevance bar. Ask about the weather and your invoices stay out of the way.
-- **Honest failures.** If a required model is missing, LLMCP says so. It never quietly answers with a weaker fallback and pretends nothing happened.
-- **No stale state.** The server holds the truth. Reloading the page shows what is actually saved, and two open tabs cannot silently overwrite each other's work.
+LLMCP (also called **Octopus**) runs a browser chat interface backed by a local
+GGUF model. Your conversations stay on your machine, and a CPU-based Nomic
+embedding model helps the assistant recall useful memories and older chat turns.
 
 ## What you can do
 
-- **Chat with local models.** In **Settings > Model**, select an auto-discovered chat model, context ceiling (`n_ctx`), idle unload timeout (`TTL`), active persona, sampling, and exact integer or slider token limits (**Reasoning token budget** and **Maximum response tokens**). Per chat, toggle **File Repo**, **Memory**, **Web Search** (enabled by default, disableable per session), **Reasoning** effort (`Low` / `Med` / `High` / `Off`), and optional **Tools**, while monitoring live context usage (`X / maxContext`) in the composer.
-- **Attach complex multi-format files.** Upload, drag-and-drop, or paste (`Ctrl+V`) multi-page PDFs, images, CSV/TSV datasets, YAML/JSON configs, and code or Markdown specs directly into Chat or **File Repo**. Inline message editing (`Save Only` or `Save & Resend`), response regeneration, conversation branching, inline rename, chat filtering (`Ctrl+K`), and keyboard shortcuts (`Ctrl+B`, `Ctrl+K`, `Ctrl+,`, `Alt+N`) streamline multi-turn workflows.
-- **Manage documents.** In **File Repo**, upload files or sync a server-accessible folder, inspect and pin items, and preview retrieval. Relevant passages can become chat context with citations, and `agent_file_ops` can read full files or match exact CSV/log rows on demand. Use **Settings > Knowledge** to adjust retrieval.
-- **Manage memory and personas.** In **Memory & Personas**, create personas with their own instructions and temperature, save sentence-scoped directives from chat candidates, and semantically probe local records.
-- **Use tools and plugins.** In **Tools & Plugins** (or the composer **Tools** popover), manage optional tools (`agent_file_ops`, `system_context`, `precision_calculator`), custom plugins, and **Web Search**. Built-in web search starts **On** by default and can be toggled **Off** per chat from the composer pill, Tools popover, or Tools & Plugins tab to omit `web_search` schemas and disable external web grounding.
-- **Read documents with OCR.** Multi-page PDFs and images (PNG, JPEG, WebP, BMP, TIFF) are rendered onto white-composited pages and transcribed by a local GLM-OCR model running on CPU threads, then saved to your File Repo alongside `.ocr.txt` transcripts. Uploads can be up to 40 MB and up to 20 pages.
-- **Monitor usage.** **Usage & Logs** shows token and latency analytics, active context window compaction, archived-turn indexing status, GPU memory telemetry, and searchable runtime logs.
-- **Configure and back up.** **Settings** contains Model, Knowledge, Data & Security, and Diagnostics sections. Export or restore the workspace as plain JSON or as a passphrase-encrypted snapshot (AES-256-GCM with PBKDF2-SHA256), preserving model and context settings.
+- **Chat privately** with a local model and keep your full conversation visible.
+- **Keep context across long chats.** Recent turns stay active; older turns are
+  archived to local memory and can be retrieved by the assistant when relevant.
+- **Use optional tools.** Built-in tools and web search can be enabled in Chat.
+  Web search contacts external services only when enabled and used. It reads
+  the top result pages, not just their snippets, so live readings such as the
+  current temperature for a city reach the model. Follow-ups like "what about
+  there?" reuse the subject of your previous question.
+- **Search your memory yourself.** **Memory > Probe** runs the same Nomic
+  search the assistant uses and shows each hit's type, CUID, and scores.
+  Conversation hits can be saved as directives.
+- **Save directives from Chat.** Type `/directive <text>` to save a rule, or
+  `/directive` alone to save the latest completed turn. Directives are stored
+  in memory and are never sent to the model as a prompt.
+- **Listen to replies.** Local Kokoro text-to-speech is available in Chat; use
+  **Preload Voice** in Settings to reduce the first-play wait.
+- **Manage your workspace** in Settings, including model behavior, memory,
+  appearance, diagnostics, and encrypted or plain JSON backups.
 
-## Quick start
+LLMCP does not include a document library, document retrieval, or text
+extraction from scanned files. Those features have been removed from the
+codebase; long-term recall comes only from
+the always-on local Nomic memory of your own conversations.
 
-### What you need
+## Get started
 
-- [Node.js](https://nodejs.org/) 22.13 or newer.
-- [Git LFS](https://git-lfs.com/) to fetch the bundled OCR and embedding weights (about 1.58 GB total).
-- A compatible chat GGUF model of your choice. Nomic embedding and GLM-OCR weights are included with the repository; you do not need to find them separately. See [Models](#models).
+### You need
 
-LLMCP serves its interface on `0.0.0.0:3000` by default (accessible on `http://localhost:3000` or your host machine's private LAN address, configurable via `--port`, `PORT`, `--host`, `HOST`, or Settings) while keeping the built-in llama.cpp router strictly on loopback (`http://127.0.0.1:8080` by default, configurable via `LLAMA_CPP_BASE_URL` or Settings) for on-demand local model loading and inference.
-No `.env` file is needed or loaded; app settings are stored in the local workspace database. If an old `.env` selected a custom database or File Repo location, migrate that data before switching to the default locations.
+- Node.js 22.13 or newer.
+- A compatible `llama-server` runtime.
+- A chat GGUF model and a Nomic embedding GGUF model. Model weights are not
+  included; check each model's license and hardware requirements.
 
-### Start it
+### Run LLMCP
 
-1. Clone the repository with Git LFS, then install dependencies:
+1. Clone the repository and install dependencies:
 
    ```sh
-   git lfs install
    git clone https://github.com/toybutton49/LLMCP.git
    cd LLMCP
-   git lfs pull
    npm ci
    ```
 
-   For an existing checkout, run `git lfs install` and `git lfs pull` from the repository directory. Use a Git LFS checkout rather than relying on GitHub's source ZIP, which may contain pointers instead of weights.
-
-2. Copy your **chat model** into the `models` folder (see below). Keep the included OCR and embedding files in place.
-3. Start LLMCP:
+2. Put your chat and Nomic embedding models in `./models`.
+3. Start the app:
 
    ```sh
    npm run dev
    ```
 
-   On Windows you can also run `.\scripts\start-llmcp.ps1`.
+   On Windows, `.\scripts\start-llmcp.ps1` is also available.
 
-4. Open [http://localhost:3000](http://localhost:3000) (or your configured port). In **Settings > Model**, pick your auto-discovered chat model and configure persona or generation settings if desired. **Settings > Knowledge** discovers Nomic embedding and GLM-OCR models in `./models` dynamically (selecting a unique discovered model automatically, or letting you choose when multiple are present) without hardcoding model filenames.
+4. Open [http://localhost:3000](http://localhost:3000). In **Settings**, select
+   your chat model and Nomic memory model. Nomic runs on CPU.
 
-## Models
+The database and schema are created automatically on first boot. A new
+workspace starts empty; no sample chats or test data are loaded.
 
-### Bring your own chat model
+## How chat and memory work
 
-Download a compatible chat `.gguf` model and check its license and hardware requirements. Place it under `./models`; it will appear automatically in **Settings > Model**. Chat models and any extra model weights remain gitignored.
+```text
+Your prompt + recent turns → local chat model → reply
+                                  ↕
+                      local memory when needed
+```
 
-### Included OCR and embedding models
+Memory is always on. When a conversation approaches its context limit, older
+complete turns are archived with Nomic embeddings while the newest turns remain
+in the active prompt. The assistant can use its internal **Memory Probe** to
+retrieve relevant saved facts or archived turns. You can run the same search
+from **Memory > Probe**.
+A short summary of archived turns is added only when there is spare room, so it
+never shrinks the space reserved for the reply. The full transcript remains
+visible in Chat.
 
-These exact files are versioned with the code using Git LFS:
+How memory is stored:
 
-| Purpose | Bundled file | Size | Upstream source |
-| --- | --- | --- | --- |
-| File and memory retrieval | `models/nomic-embed-text-v1.5.Q8_0.gguf` | 146 MB | [nomic-ai/nomic-embed-text-v1.5-GGUF](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF) |
-| Document OCR | `models/GLM-OCR-GGUF/GLM-OCR-Q8_0.gguf` | 950 MB | [ggml-org/GLM-OCR-GGUF](https://huggingface.co/ggml-org/GLM-OCR-GGUF) |
-| OCR vision projector | `models/GLM-OCR-GGUF/mmproj-GLM-OCR-Q8_0.gguf` | 484 MB | [ggml-org/GLM-OCR-GGUF](https://huggingface.co/ggml-org/GLM-OCR-GGUF) |
+- **768-dimension vectors by default**, kept in a structured JSON store whose
+  record shape is fixed; only the values change.
+- **Stable CUID identities.** Memories and their vector records retain their
+  identities across saves and restarts. Long turns are split into overlapping
+  bounded records rather than silently losing the end of a message.
+- **Weighted relevance.** Nomic supplies semantic similarity; saved importance
+  ratings and source roles influence retrieval. Importance comes from memory
+  metadata and preference extraction, not a generative rating model.
+- **Append-only.** Deleting a chat removes it from Chat but keeps its memory
+  records, marked as inactive; nothing is erased from the memory store.
+- **Bounded retrieval.** Each Memory Probe result is limited by
+  `MEMORY_PROBE_MAX_TOKENS` and by the room left for the reply.
 
-GLM-OCR is a 0.9B-parameter model that runs on the CPU, so OCR does not compete with your chat model for VRAM. OCR accepts PDF and image attachments up to 40 MB. Upstream model licenses remain in effect ([zai-org/GLM-OCR](https://github.com/zai-org/GLM-OCR) MIT; [nomic-embed-text-v1.5](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5/blob/main/LICENSE) Apache-2.0) and are separate from LLMCP's MIT license.
+If the chat or embedding model is missing or fails, LLMCP reports the problem
+instead of silently substituting a weaker retrieval path.
 
-If a model file is only a small text file beginning with `version https://git-lfs.github.com/spec/v1`, it is a pointer, not usable weights. Run `git lfs pull` in the repository directory to fetch the pinned files. Once fetched, OCR and embedding inference work offline; there is no startup model download. GitHub LFS storage and download quotas apply when publishing or fetching these assets.
+If a reply reaches **Maximum Response Tokens**, Chat keeps the partial answer
+and marks it with a note that stays after reload. Temperature, Top P, Repeat
+Penalty, reasoning budget, and response length are sent with every request.
+Increase the limit in Settings for longer replies. If the
+limit is reached before an answer or during a tool call, Chat reports an error
+instead of presenting an incomplete tool call as a successful response.
 
-Fresh workspaces start with empty model selections and dynamically select a unique discovered Nomic embedding model or GLM-OCR model/projector pair in `./models`. Existing nonempty model selections are preserved, including missing selections that need your attention. When memory is enabled, chat and File Repo search require the selected Nomic embedding model and report an error if it is missing or fails. OCR reports an error if GLM-OCR or its projector is missing or fails. LLMCP does not silently replace a failed model-backed request with a fallback.
+## Privacy and local data
 
-## How LLMCP behaves
+Chats, settings, and memory are stored in the local workspace database. The
+application listens on port `3000` by default and allows loopback and private
+network access; use `--host 127.0.0.1` to restrict it to this computer. The
+llama.cpp inference endpoint remains on loopback.
 
-- **Clear model status.** Memory search and File Repo search require the selected Nomic embedding model. OCR requires GLM-OCR plus its projector. Missing or failing models produce an error rather than a fallback.
-- **Readiness before work.** A banner reports built-in server startup failures and offers an explicit retry. Chat checks the server and chat model before sending; it checks Nomic only when memory or document retrieval is enabled. PDF and image uploads check OCR readiness before reading or sending the file.
-- **Web failures are visible.** Web search logs individual provider failures and reports an error if every provider fails instead of substituting local files. When web context includes explicit URLs, a failed page fetch stops the request; an explicitly requested chat verification also stops if grounding fails.
-- **Hardware and reasoning settings you control.** Saving global settings in **Settings > Model** rebuilds the router that LLMCP manages and applies model-specific context ceilings, GPU layers, CPU threads, Flash Attention, idle unload `TTL`, and native `llama.cpp` thinking budgets (`reasoning_budget_tokens` / `thinking_budget_tokens`, sending `0` when reasoning is turned `Off`). The defaults (centralized in `src/data/runtimeDefaults.ts`) are full GPU offload and an 8,192-token context. If an external router already owns the configured loopback endpoint, LLMCP tells you it cannot apply hardware settings to that external process.
-- **Context-length pressure and token-window offload.** Context pressure measures active context token length (using BPE-aware prose, numeric, and punctuation estimation) against the configured maximum context window (for example, 8,192 tokens) rather than GPU VRAM percentage, because loading a model into VRAM bumps VRAM usage automatically. At 90% or higher of max context, LLMCP compacts the active prompt budget to 75% of max context and uses the selected Nomic model to embed older conversation turns in batches into `.local-data/octo-vector-db.json` -- covering both turns beyond the 39-message window and turns evicted earlier by token overflow -- so evicted turns remain semantically retrievable in later turns. Meanwhile, `nvidia-smi` samples GPU VRAM once per second for informational telemetry when available.
-- **Bounded auxiliary work.** OCR and embedding use bounded CPU inference threads (up to 8 threads by default, configurable via `AUXILIARY_MAX_THREADS`). Temporary CPU-only embedding and GLM-OCR servers start on demand when retrieval, context offload, or attachment OCR runs and stop immediately after each request finishes; neither auxiliary process is kept warm between calls. PDF pages and transparent images are composited onto opaque white backgrounds before GLM-OCR transcription so dark text never renders black-on-black, and OCR runs once on upload rather than on every prompt.
-- **Your files stay intact.** The File Repo keeps original files separately from its searchable index. For OCR uploads, LLMCP stores the original file and adds the extracted text to the File Repo as a separate `.ocr.txt` entry.
-- **Honest status.** The self-test exercises local application logic, but does not load a model or run inference. Confirm model behavior with a real chat before relying on it.
+Web search uses general-purpose DuckDuckGo and Bing search results, not a
+fixed list of news sites. It attempts to read the top pages and falls back to
+search snippets when a page cannot be fetched. Search queries are sent to
+those external providers when web search is used. Workspace
+backups do not include model weights.
 
-## Data and network
+### Reset vector memory only
 
-The app server accepts requests from loopback (`localhost` / `127.0.0.1`) and private LAN / overlay network addresses, blocking public internet IPs and untrusted `Host` / `Origin` headers. Pass `--host 127.0.0.1` (or `HOST=127.0.0.1`) to restrict binding strictly to loopback. A clean default workspace database ships at `.local-data/llmcp-db.json`, and original File Repo files are stored under `.local-data/file-repo/` (`.gitkeep` placeholders preserve the directory structure while uploaded files, backups, and vector indexes remain gitignored). All model weights under `models/` remain gitignored and are not uploaded to GitHub.
+`npm run clean:vectors` previews the record count without changing anything.
+For an explicit maintenance reset, stop LLMCP and run
+`npm run clean:vectors -- --apply`. The script backs up the vector file before
+replacing it with an empty 768-dimension store. Chats, settings, and saved
+memory directives are not deleted; retained workspace content can be indexed
+again after restart. Normal application storage remains append-only.
 
-Web search and page fetching contact external services only when you use those tools. Workspace snapshots do not include model weights or original files in the File Repo, so back those up separately.
+Changing the workspace database path saves a startup location file beside the
+original database, so the selected path also works after a restart.
+Settings writes detect stale workspaces rather than overwriting newer changes.
+
+## Build
+
+Use `npm run lint` to type-check and `npm run build` to create a production build.
+The test suite is kept locally and is not included in production checkouts;
+`npm test` requires that local suite.
 
 ## License
 

@@ -1,16 +1,8 @@
-import {
-  LocalProviderId,
-  RagDocumentInput,
-  VaultFileEntry,
-  MemoryFactInput,
-  PluginDefinition,
-  SimilarityMetricId,
-  ToolInvocationResult,
-  RetrievalHit,
-  VaultExcerptHit,
-  estimateTokenCount
-} from '../utils/rag';
+import { LocalProviderId, MemoryFactInput, ToolInvocationResult } from '../utils/workspaceTypes';
+import { estimateTokenCount } from '../utils/tokens';
+import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS } from '../data/runtimeDefaults';
 import { WorkspaceSession, WorkspaceMessage } from '../data/seedData';
+import type { VectorProbeHit, VectorProbeSummary } from '../utils/memory/octoVectorTypes';
 import {
   PipelineTrace,
   StageTelemetry,
@@ -20,7 +12,6 @@ import {
 } from './types';
 import { ChatOrchestrator } from './chatOrchestrator';
 import { PromptIntakeOrchestrator } from './intakeOrchestrator';
-import { KnowledgeOrchestrator } from './knowledgeOrchestrator';
 import { MemoryOrchestrator } from './memoryOrchestrator';
 import { ContextOrchestrator } from './contextOrchestrator';
 import { ToolOrchestrator } from './toolOrchestrator';
@@ -34,7 +25,6 @@ import { runOrchestratorDiagnostics } from './diagnostics';
 export * from './types';
 export * from './chatOrchestrator';
 export * from './intakeOrchestrator';
-export * from './knowledgeOrchestrator';
 export * from './memoryOrchestrator';
 export * from './contextOrchestrator';
 export * from './toolOrchestrator';
@@ -48,25 +38,16 @@ export interface OrchestrateTurnOptions {
   session: WorkspaceSession;
   messages: WorkspaceMessage[];
   memories: MemoryFactInput[];
-  ragDocuments: RagDocumentInput[];
-  vaultFiles: VaultFileEntry[];
-  customPlugins: PluginDefinition[];
   activeProviderId: LocalProviderId;
   activeModelId: string;
   maxContextTokens?: number;
-  similarityMetric?: SimilarityMetricId;
-  minSimilarityScore?: number;
-  topK?: number;
-  hybridDenseWeight?: number;
-  chunkSize?: number;
-  chunkOverlap?: number;
   temperature?: number;
   topP?: number;
   maxTokens?: number;
   repeatPenalty?: number;
-  precomputedRagHits?: RetrievalHit[];
-  precomputedVaultHits?: VaultExcerptHit[];
   probedMemoryContext?: string;
+  probedMemoryHits?: VectorProbeHit[];
+  memoryProbeSummary?: VectorProbeSummary;
   relevantMemoryIds?: string[];
   skipLocalMemoryProbe?: boolean;
 }
@@ -85,14 +66,13 @@ export interface OrchestrateTurnResult {
 
 /**
  * Central Octopus Brain (LLMCPOrchestrator):
- * Coordinates 10 specialized Arm Orchestrators where each Arm is the Single Source of Truth
- * for its domain (Chat, Intake, File Repo/RAG, Memory, Context Window, Tools,
+ * Coordinates 9 specialized Arm Orchestrators where each Arm is the Single Source of Truth
+ * for its domain (Chat, Intake, Memory, Context Window, Tools,
  * Built-In llama.cpp Inference, Usage Analytics, Storage/Fresh-Install, and Structured Logging).
  */
 export class LLMCPOrchestrator {
   public chatOrchestrator: ChatOrchestrator;
   public intakeOrchestrator: PromptIntakeOrchestrator;
-  public knowledgeOrchestrator: KnowledgeOrchestrator;
   public memoryOrchestrator: MemoryOrchestrator;
   public contextOrchestrator: ContextOrchestrator;
   public toolOrchestrator: ToolOrchestrator;
@@ -107,13 +87,9 @@ export class LLMCPOrchestrator {
     this.loggingOrchestrator = new LoggingOrchestrator();
     this.chatOrchestrator = new ChatOrchestrator();
     this.intakeOrchestrator = new PromptIntakeOrchestrator();
-    this.knowledgeOrchestrator = new KnowledgeOrchestrator();
     this.memoryOrchestrator = new MemoryOrchestrator();
     this.toolOrchestrator = new ToolOrchestrator();
-    this.contextOrchestrator = new ContextOrchestrator(
-      this.knowledgeOrchestrator,
-      this.toolOrchestrator
-    );
+    this.contextOrchestrator = new ContextOrchestrator(this.toolOrchestrator);
     this.inferenceOrchestrator = new InferenceOrchestrator();
     this.analyticsOrchestrator = new AnalyticsOrchestrator();
     this.storageOrchestrator = new StorageOrchestrator();
@@ -157,7 +133,7 @@ export class LLMCPOrchestrator {
    * Returns the Octopus Architecture Topology:
    * - Octopus Brain (Main Application Orchestrator + Built-In llama.cpp Reasoning Core)
    * - Embedding & Context Retrieval (required local model; missing model is an error)
-   * - 10 Tentacle Brains (Feature Orchestrators) + Endpoint Suction Cups that execute the work.
+   * - 9 Tentacle Brains (Feature Orchestrators) + Endpoint Suction Cups that execute the work.
    */
   public getOctopusTopology(): OctopusTopologyReport {
     return {
@@ -169,12 +145,12 @@ export class LLMCPOrchestrator {
         status: 'healthy'
       },
       mainHeart: {
-        name: 'Embedding & Context Retrieval',
+        name: 'Nomic Memory & Context Retrieval',
         model: null,
         dimensions: null,
         fallbackDimensions: null,
-        role: 'Pre-filters RAG passages, File Repo excerpts, memories, and tool routing via vector embeddings so the Main LLM Brain controls everything without confusing itself.',
-        suctionCups: ['POST /api/rag/query', 'POST /api/vault/query', 'GET /api/native/models'],
+        role: 'CPU-only Nomic embeddings index and retrieve persistent memories and archived chat turns for the internal Memory Probe.',
+        suctionCups: ['POST /api/chat/stream (memory_probe)', 'GET /api/native/models'],
         status: 'healthy'
       },
       arms: [
@@ -195,18 +171,10 @@ export class LLMCPOrchestrator {
           status: 'success'
         },
         {
-          id: 'arm_knowledge',
-          name: 'KnowledgeOrchestrator',
-          domain: this.knowledgeOrchestrator.domain,
-          role: 'Vector RAG indexing, File Repo mutations, and synthesis matrix columns.',
-          suctionCups: this.knowledgeOrchestrator.suctionCups,
-          status: 'success'
-        },
-        {
           id: 'arm_memory',
           name: 'MemoryOrchestrator',
           domain: this.memoryOrchestrator.domain,
-          role: 'Persistent memory rules, candidate fact extraction, and persona prompt templates.',
+          role: 'Persistent memory rules and candidate fact extraction.',
           suctionCups: this.memoryOrchestrator.suctionCups,
           status: 'success'
         },
@@ -214,7 +182,7 @@ export class LLMCPOrchestrator {
           id: 'arm_context',
           name: 'ContextOrchestrator',
           domain: this.contextOrchestrator.domain,
-          role: 'Composes system prompts, active files, RAG chunks, and token headroom budgets.',
+          role: 'Composes system prompts, persistent memory context, and token headroom budgets.',
           suctionCups: this.contextOrchestrator.suctionCups,
           status: 'success'
         },
@@ -222,7 +190,7 @@ export class LLMCPOrchestrator {
           id: 'arm_tool',
           name: 'ToolOrchestrator',
           domain: this.toolOrchestrator.domain,
-          role: 'Built-in web search, local File Repo, and system context tools.',
+          role: 'Built-in web search, calculator, and system context tools.',
           suctionCups: this.toolOrchestrator.suctionCups,
           status: 'success'
         },
@@ -238,7 +206,7 @@ export class LLMCPOrchestrator {
           id: 'arm_analytics',
           name: 'AnalyticsOrchestrator',
           domain: this.analyticsOrchestrator.domain,
-          role: 'Aggregates token throughput, latency distributions, and corpus telemetry.',
+          role: 'Aggregates token throughput, latency distributions, and memory counts.',
           suctionCups: this.analyticsOrchestrator.suctionCups,
           status: 'success'
         },
@@ -269,8 +237,7 @@ export class LLMCPOrchestrator {
     const stages: StageTelemetry[] = [];
 
     const intakeRes = this.intakeOrchestrator.normalize({
-      rawText: options.rawPrompt,
-      activeFileNames: options.vaultFiles.map((f) => f.fileName)
+      rawText: options.rawPrompt
     });
     stages.push(intakeRes.telemetry);
     const promptToUse = intakeRes.result.normalizedText || options.rawPrompt;
@@ -280,14 +247,10 @@ export class LLMCPOrchestrator {
       metadata: { estimatedTokens: intakeRes.result.estimatedTokens, wasNormalized: intakeRes.result.wasNormalized }
     });
 
-    this.toolOrchestrator.setCustomPlugins(options.customPlugins);
     const toolRes = await this.toolOrchestrator.dispatchForPrompt({
       prompt: promptToUse,
       enabledPluginIds: options.session.enabledPluginIds,
       webSearchEnabled: options.session.webSearchEnabled !== false,
-      customPlugins: options.customPlugins,
-      ragDocuments: options.ragDocuments,
-      vaultFiles: options.vaultFiles,
       activeProviderId: 'llamacpp'
     });
 
@@ -307,23 +270,14 @@ export class LLMCPOrchestrator {
       session: options.session,
       historyMessages: options.messages,
       memories: options.memories,
-      ragDocuments: options.ragDocuments,
-      vaultFiles: options.vaultFiles,
-      customPlugins: options.customPlugins,
       toolResults: toolRes.output.results,
-      precomputedRagHits: options.precomputedRagHits,
-      precomputedVaultHits: options.precomputedVaultHits,
       probedMemoryContext: options.probedMemoryContext,
+      probedMemoryHits: options.probedMemoryHits,
+      memoryProbeSummary: options.memoryProbeSummary,
       relevantMemoryIds: options.relevantMemoryIds,
       skipLocalMemoryProbe: options.skipLocalMemoryProbe,
-      maxContextTokens: options.maxContextTokens ?? 8192,
-      maxGenerationTokens: options.maxTokens ?? 4096,
-      chunkSize: options.chunkSize ?? 420,
-      chunkOverlap: options.chunkOverlap ?? 60,
-      similarityMetric: options.similarityMetric || 'cosine',
-      minSimilarityScore: options.minSimilarityScore ?? 0.45,
-      topK: options.topK,
-      hybridDenseWeight: options.hybridDenseWeight
+      maxContextTokens: options.maxContextTokens ?? HARDWARE_DEFAULTS.contextSize,
+      maxGenerationTokens: options.maxTokens ?? GENERATION_DEFAULTS.maxTokens
     });
     stages.push(contextRes.telemetry, toolRes.telemetry);
     if (contextRes.output.tokenBudget.isBudgetExceeded) {
@@ -342,10 +296,10 @@ export class LLMCPOrchestrator {
       prompt: promptToUse,
       assembledContext: contextRes.output,
       toolResults: toolRes.output.results,
-      temperature: options.temperature ?? options.session.temperature ?? 0.7,
-      topP: options.topP ?? 0.9,
+      temperature: options.temperature ?? options.session.temperature ?? GENERATION_DEFAULTS.temperature,
+      topP: options.topP ?? GENERATION_DEFAULTS.topP,
       maxTokens: contextRes.output.tokenBudget.maxGenerationTokens,
-      repeatPenalty: options.repeatPenalty ?? 1.1
+      repeatPenalty: options.repeatPenalty ?? GENERATION_DEFAULTS.repeatPenalty
     });
 
     stages.push({
@@ -379,14 +333,11 @@ export class LLMCPOrchestrator {
       tokenBreakdown: {
         systemTokens: estimateTokenCount(contextRes.output.composedSystemPrompt),
         userTokens: estimateTokenCount(promptToUse),
-        ragTokens: contextRes.output.tokenBudget.ragTokens,
-        fileTokens: contextRes.output.tokenBudget.fileTokens,
         completionTokens: 0,
         totalTokens: contextRes.output.tokenBudget.totalAssembledTokens,
         headroomPct: contextRes.output.tokenBudget.headroomPct
       },
-      toolsExecuted: toolRes.output.executedCount,
-      citationsCount: contextRes.output.ragMatches.length + contextRes.output.vaultMatches.length
+      toolsExecuted: toolRes.output.executedCount
     };
 
     this.recordTrace(trace);
@@ -404,19 +355,13 @@ export class LLMCPOrchestrator {
     prompt: string;
     session: WorkspaceSession;
     history?: WorkspaceMessage[];
-    ragDocuments?: RagDocumentInput[];
-    vaultFiles?: VaultFileEntry[];
     memories?: MemoryFactInput[];
-    customPlugins?: PluginDefinition[];
   }) {
     const res = await this.orchestrateTurn({
       rawPrompt: options.prompt,
       session: options.session,
       messages: options.history || [],
       memories: options.memories || [],
-      ragDocuments: options.ragDocuments || [],
-      vaultFiles: options.vaultFiles || [],
-      customPlugins: options.customPlugins || [],
       activeProviderId: 'llamacpp',
       activeModelId: options.session.modelId || ''
     });
@@ -432,16 +377,12 @@ export class LLMCPOrchestrator {
   }
 
   public runDiagnostics(context: {
-    ragDocuments: RagDocumentInput[];
-    vaultFiles: VaultFileEntry[];
-    customPlugins: PluginDefinition[];
     activeProviderId: LocalProviderId;
     activeModelId: string;
   }): OrchestratorDiagnosticReport {
     return runOrchestratorDiagnostics({
       chat: this.chatOrchestrator,
       intake: this.intakeOrchestrator,
-      knowledge: this.knowledgeOrchestrator,
       memory: this.memoryOrchestrator,
       context: this.contextOrchestrator,
       tools: this.toolOrchestrator,

@@ -7,20 +7,15 @@ import {
   isAsciiAlphanumeric
 } from '../structuredParsers';
 import { createCuid, createCuidTag } from './cuid';
-import type {
-  MemoryFactInput,
-  MemoryCategory,
-  MemoryCandidateExtraction
-} from '../rag/ragTypes';
+import type { MemoryFactInput, MemoryCategory, MemoryCandidateExtraction } from '../workspaceTypes';
 
-function resolveProgrammaticCategory(tokens: string[], lowerPrompt = ''): {
+function resolveProgrammaticCategory(tokens: string[]): {
   category: MemoryCategory;
   promptType: 'system' | 'user';
   importance: number;
   confidence: number;
 } {
   const tokenSet = new Set(tokens);
-  const withoutFileRepo = tokenizeWords(lowerPrompt.split('file repo').join(' '), 2);
 
   // 1. Negative Constraints & Boundary Guardrails
   if (
@@ -57,10 +52,10 @@ function resolveProgrammaticCategory(tokens: string[], lowerPrompt = ''): {
     return { category: 'preference', promptType: 'user', importance: 3, confidence: 0.90 };
   }
 
-  // 4. Project & Repository Directives (ignoreLLMCP's own "File Repo" UI label unless 'repo' appears independently)
+  // 4. Project & Repository Directives
   if (
     tokenSet.has('project') ||
-    withoutFileRepo.includes('repo') ||
+    tokenSet.has('repo') ||
     tokenSet.has('repository')
   ) {
     return { category: 'project', promptType: 'user', importance: 3, confidence: 0.88 };
@@ -79,6 +74,11 @@ function resolveProgrammaticCategory(tokens: string[], lowerPrompt = ''): {
   }
 
   return { category: 'preference', promptType: 'user', importance: 2, confidence: 0.5 };
+}
+
+/** Rates stored text on the 1-5 memory importance scale used to boost retrieval ranking. */
+export function rateMemoryImportance(text: string): number {
+  return resolveProgrammaticCategory(tokenizeWords(collapseWhitespace(text || '').toLowerCase(), 2)).importance;
 }
 
 function extractCoreSubjectTokens(tokens: string[]): string[] {
@@ -159,7 +159,7 @@ function findDirectiveCoreClause(prompt: string): string {
     for (const sentence of sentences) {
       const sClean = collapseWhitespace(sentence).trim();
       const sTokens = tokenizeWords(sClean.toLowerCase(), 2);
-      if (sTokens.length >= 3 && resolveProgrammaticCategory(sTokens, sClean.toLowerCase()).confidence >= 0.8) {
+      if (sTokens.length >= 3 && resolveProgrammaticCategory(sTokens).confidence >= 0.8) {
         target = sClean;
         break;
       }
@@ -239,7 +239,7 @@ export function extractDiamondMemoryCandidate(
     return null;
   }
 
-  const { category, promptType, importance, confidence } = resolveProgrammaticCategory(tokens, lowerPrompt);
+  const { category, promptType, importance, confidence } = resolveProgrammaticCategory(tokens);
   // If no directive intent tokens are present, ignore
   if (confidence < 0.8) {
     return null;

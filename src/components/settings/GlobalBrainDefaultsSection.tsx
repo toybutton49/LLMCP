@@ -1,14 +1,13 @@
 import React, { useState } from 'react';
-import { Brain, Info, SlidersHorizontal, UserCheck } from 'lucide-react';
+import { Brain, Info, SlidersHorizontal } from 'lucide-react';
 import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS } from '../../data/runtimeDefaults';
+import { resolveReasoningBudget } from '../../utils/reasoningBudget';
+import { TOKENS_PER_WORD_ESTIMATE } from '../../utils/tokens';
 import type { AppSettings } from './GgufAndHardwareSection';
-import type { SystemPromptTemplate } from '../../data/seedData';
 
 export interface GlobalGenerationDefaultsSectionProps {
   settings: AppSettings;
   setSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
-  promptTemplates?: SystemPromptTemplate[];
-  onSelectPersona?: (template: SystemPromptTemplate) => void;
 }
 
 const SettingTooltip: React.FC<{
@@ -52,18 +51,9 @@ const SettingTooltip: React.FC<{
 
 export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsSectionProps> = ({
   settings,
-  setSettings,
-  promptTemplates = [],
-  onSelectPersona
+  setSettings
 }) => {
   const [activeTooltipId, setActiveTooltipId] = useState<string | null>(null);
-  const currentPrompt = (settings.systemInstruction || '').trim();
-  const matchedPersona = currentPrompt
-    ? promptTemplates.find((tpl) => tpl.systemPrompt.trim() === currentPrompt)
-    : undefined;
-  const activePersonaValue = !currentPrompt
-    ? '__none__'
-    : matchedPersona?.id || '__custom__';
 
   const clampedThinkingBudget = Math.min(
     GENERATION_DEFAULTS.maxThinkingBudget,
@@ -73,6 +63,16 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
     GENERATION_DEFAULTS.maxMaxTokens,
     Math.max(GENERATION_DEFAULTS.minMaxTokens, settings.maxOutputTokens ?? GENERATION_DEFAULTS.maxTokens)
   );
+  const repeatPenalty = settings.repeatPenalty ?? GENERATION_DEFAULTS.repeatPenalty;
+  const reasoningEffort = settings.reasoningEffort ?? GENERATION_DEFAULTS.reasoningEffort;
+  const effectiveReasoningBudget = resolveReasoningBudget({
+    thinkingEnabled: Boolean(settings.enableThinking),
+    reasoningEffort,
+    thinkingBudget: clampedThinkingBudget,
+    maxTokens: clampedMaxOutput
+  });
+  const fmt = (value: number) => value.toFixed(2);
+  const approxWordsPerThousandTokens = Math.round(1000 / TOKENS_PER_WORD_ESTIMATE);
 
   return (
     <section className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-5 space-y-5">
@@ -82,69 +82,9 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
           Global Generation Defaults
         </h4>
         <p className="text-xs text-zinc-400 mt-1">
-          Starts with an 8 GB baseline of {HARDWARE_DEFAULTS.contextSize.toLocaleString()} context tokens, {GENERATION_DEFAULTS.thinkingBudget.toLocaleString()} reasoning tokens, and {GENERATION_DEFAULTS.maxTokens.toLocaleString()} response tokens. Adjust for your model and available memory.
+          Defaults: {HARDWARE_DEFAULTS.contextSize.toLocaleString()} context tokens, {GENERATION_DEFAULTS.thinkingBudget.toLocaleString()} reasoning tokens, and {GENERATION_DEFAULTS.maxTokens.toLocaleString()} response tokens. These values are sent with every chat request.
         </p>
       </div>
-
-      {promptTemplates.length > 0 && (
-        <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-4 space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <label htmlFor="settings-active-persona" className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
-              <UserCheck className="w-3.5 h-3.5 text-accent" /> Active Persona
-            </label>
-            <select
-              id="settings-active-persona"
-              aria-label="Active persona"
-              value={activePersonaValue}
-              onChange={(event) => {
-                const val = event.target.value;
-                if (val === '__none__') {
-                  const noneTpl: SystemPromptTemplate = promptTemplates.find((t) => t.id === 'persona_none') || {
-                    id: 'persona_none',
-                    name: 'Default - No Persona',
-                    systemPrompt: '',
-                    defaultTemperature: settings.temperature
-                  };
-                  setSettings((prev) => ({
-                    ...prev,
-                    systemInstruction: '',
-                    temperature: noneTpl.defaultTemperature
-                  }));
-                  onSelectPersona?.({ ...noneTpl, systemPrompt: '' });
-                  return;
-                }
-                const tpl = promptTemplates.find((t) => t.id === val);
-                if (tpl) {
-                  setSettings((prev) => ({
-                    ...prev,
-                    systemInstruction: tpl.systemPrompt,
-                    temperature: tpl.defaultTemperature
-                  }));
-                  onSelectPersona?.(tpl);
-                }
-              }}
-              className="w-full sm:max-w-sm rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-100 focus-accent cursor-pointer"
-            >
-              <option value="__none__">Default - No Persona (Raw Model)</option>
-              {activePersonaValue === '__custom__' && (
-                <option value="__custom__">Custom Persona Instructions</option>
-              )}
-              {promptTemplates
-                .filter((tpl) => tpl.id !== 'persona_none')
-                .map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>
-                    {tpl.name}
-                  </option>
-                ))}
-            </select>
-          </div>
-          {currentPrompt && (
-            <p className="text-xs text-zinc-400 bg-zinc-900/70 border border-zinc-800 rounded-lg px-3.5 py-2.5 leading-relaxed">
-              {currentPrompt}
-            </p>
-          )}
-        </div>
-      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-4 space-y-4">
@@ -155,32 +95,32 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
             {
               key: 'temperature',
               label: 'Temperature',
-              tooltip: 'Controls how creative or predictable replies are. Lower values (0.1 - 0.4) keep answers factual and steady; higher values (0.7 - 1.2) encourage more variety and brainstorming.',
-              min: 0,
-              max: 1.5,
-              step: 0.05,
+              tooltip: `Controls how creative or predictable replies are. Range ${fmt(GENERATION_DEFAULTS.minTemperature)} - ${fmt(GENERATION_DEFAULTS.maxTemperature)}; lower values keep answers factual and steady, higher values encourage variety. Default ${fmt(GENERATION_DEFAULTS.temperature)}.`,
+              min: GENERATION_DEFAULTS.minTemperature,
+              max: GENERATION_DEFAULTS.maxTemperature,
+              step: GENERATION_DEFAULTS.temperatureStep,
               value: settings.temperature,
-              display: settings.temperature.toFixed(2)
+              display: fmt(settings.temperature)
             },
             {
               key: 'topP',
               label: 'Top P',
-              tooltip: 'Filters out unlikely word choices. At 0.90, Octopus only picks from the top 90% most probable next words, avoiding strange tangents while keeping phrasing natural.',
-              min: 0.1,
-              max: 1,
-              step: 0.05,
+              tooltip: `Filters out unlikely word choices. At ${fmt(settings.topP)}, Octopus only samples from the most probable words whose combined probability reaches ${Math.round(settings.topP * 100)}%. Default ${fmt(GENERATION_DEFAULTS.topP)}.`,
+              min: GENERATION_DEFAULTS.minTopP,
+              max: GENERATION_DEFAULTS.maxTopP,
+              step: GENERATION_DEFAULTS.topPStep,
               value: settings.topP,
-              display: settings.topP.toFixed(2)
+              display: fmt(settings.topP)
             },
             {
               key: 'repeatPenalty',
               label: 'Repeat Penalty',
-              tooltip: 'Discourages Octopus from repeating the same words or phrases in a loop. 1.00 applies no penalty; 1.10 - 1.20 keeps writing fresh without sounding unnatural.',
-              min: 1,
-              max: 2,
-              step: 0.05,
-              value: settings.repeatPenalty ?? 1.1,
-              display: (settings.repeatPenalty ?? 1.1).toFixed(2)
+              tooltip: `Discourages Octopus from repeating the same words or phrases. ${fmt(GENERATION_DEFAULTS.minRepeatPenalty)} applies no penalty; higher values push wording to stay fresh. Default ${fmt(GENERATION_DEFAULTS.repeatPenalty)}.`,
+              min: GENERATION_DEFAULTS.minRepeatPenalty,
+              max: GENERATION_DEFAULTS.maxRepeatPenalty,
+              step: GENERATION_DEFAULTS.repeatPenaltyStep,
+              value: repeatPenalty,
+              display: fmt(repeatPenalty)
             }
           ] as const).map((control) => (
             <div key={control.key} className="space-y-1.5">
@@ -216,19 +156,23 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
             <h5 className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
               <Brain className="w-3.5 h-3.5 text-accent" /> Reasoning &amp; Output
             </h5>
-            <span className="text-[11px] text-zinc-400">8 GB baseline: {GENERATION_DEFAULTS.thinkingBudget.toLocaleString()} reasoning tokens</span>
+            <span className="text-[11px] text-zinc-400" data-testid="effective-reasoning-budget">
+              {settings.enableThinking
+                ? `Reasoning cap this turn: ${effectiveReasoningBudget.toLocaleString()} of ${clampedMaxOutput.toLocaleString()} tokens`
+                : 'Reasoning disabled'}
+            </span>
           </div>
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-zinc-200">Reasoning Mode</span>
             <select
               aria-label="Global reasoning mode"
-              value={settings.enableThinking ? settings.reasoningEffort ?? 'medium' : 'off'}
+              value={settings.enableThinking ? reasoningEffort : 'off'}
               onChange={(event) => {
                 const value = event.target.value;
                 setSettings((previous) => ({
                   ...previous,
                   enableThinking: value !== 'off',
-                  reasoningEffort: value === 'off' ? previous.reasoningEffort ?? 'medium' : value as 'low' | 'medium' | 'high'
+                  reasoningEffort: value === 'off' ? previous.reasoningEffort ?? GENERATION_DEFAULTS.reasoningEffort : value as 'low' | 'medium' | 'high'
                 }));
               }}
               className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-100 focus-accent"
@@ -245,7 +189,7 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
                 <SettingTooltip
                   id="reasoning-budget"
                   label="Reasoning Token Budget"
-                  tooltip={`How much of the response budget can be used for reasoning before the answer. The 8 GB baseline starts at ${GENERATION_DEFAULTS.thinkingBudget.toLocaleString()} tokens to leave room for both retrieved context and the final response.`}
+                  tooltip={`Upper limit for reasoning before the answer. Reasoning shares the response budget, so the effective cap is limited by the reasoning mode (${Object.entries(GENERATION_DEFAULTS.reasoningEffortRatios).map(([effort, ratio]) => `${effort} ${Math.round(ratio * 100)}%`).join(', ')}) and always reserves up to ${GENERATION_DEFAULTS.reasoningAnswerReserveTokens} tokens for the answer. Default ${GENERATION_DEFAULTS.thinkingBudget.toLocaleString()}.`}
                   activeId={activeTooltipId}
                   onToggle={setActiveTooltipId}
                 />
@@ -270,7 +214,7 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
                 aria-label="Global reasoning token budget"
                 min={GENERATION_DEFAULTS.minThinkingBudget}
                 max={GENERATION_DEFAULTS.maxThinkingBudget}
-                step={64}
+                step={GENERATION_DEFAULTS.tokenSliderStep}
                 value={clampedThinkingBudget}
                 onChange={(event) => setSettings((previous) => ({
                   ...previous,
@@ -285,7 +229,7 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
               <SettingTooltip
                 id="max-response-tokens"
                 label="Maximum Response Tokens"
-                tooltip="The longest answer Octopus can write in a single reply (about 750 words per 1,000 tokens). 2,048 - 4,096 tokens fits comfortably within an 8 GB VRAM context window."
+                tooltip={`The longest reply Octopus can write in a single turn, including any reasoning (about ${approxWordsPerThousandTokens} words per 1,000 tokens). Range ${GENERATION_DEFAULTS.minMaxTokens.toLocaleString()} - ${GENERATION_DEFAULTS.maxMaxTokens.toLocaleString()}; it is further limited by the model's context size.`}
                 activeId={activeTooltipId}
                 onToggle={setActiveTooltipId}
               />
@@ -310,7 +254,7 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
               aria-label="Global maximum response tokens"
               min={GENERATION_DEFAULTS.minMaxTokens}
               max={GENERATION_DEFAULTS.maxMaxTokens}
-              step={64}
+              step={GENERATION_DEFAULTS.tokenSliderStep}
               value={clampedMaxOutput}
               onChange={(event) => setSettings((previous) => ({
                 ...previous,

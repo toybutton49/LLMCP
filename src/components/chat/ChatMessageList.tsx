@@ -1,13 +1,8 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { WorkspaceMessage } from '../../data/seedData';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
-import {
-  RetrievalHit,
-  VaultExcerptHit,
-  ToolInvocationResult,
-  MemoryFactInput,
-  extractMemoryCandidate
-} from '../../utils/rag';
+import { ToolInvocationResult, MemoryFactInput } from '../../utils/workspaceTypes';
+import { extractMemoryCandidate } from '../../utils/promptAndMutations';
 import { tokenizeWords } from '../../utils/structuredParsers';
 import { orchestrator } from '../../orchestrators';
 import { StructuredJsonMessage } from './StructuredJsonMessage';
@@ -19,8 +14,6 @@ interface ChatMessageListProps {
   thinkingEnabled?: boolean;
   streamingText: string;
   streamingStatus?: string;
-  liveRagHits: RetrievalHit[];
-  liveVaultHits: VaultExcerptHit[];
   liveToolResults: ToolInvocationResult[];
   onDeleteMessage: (msgId: string) => void;
   onEditMessage: (msgId: string, content: string) => void;
@@ -68,6 +61,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   thinkingEnabled = true,
   streamingText,
   streamingStatus,
+  liveToolResults,
   onDeleteMessage,
   onEditMessage,
   onForkSession,
@@ -193,7 +187,24 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
         />
       )}
       {isStreaming && streamingStatus && <p role="status">{streamingStatus}</p>}
-
+      {isStreaming && liveToolResults.length > 0 && (
+        <section aria-label="Live tool results" className="space-y-2 rounded-lg border border-zinc-200 dark:border-zinc-800 p-3">
+          <h3 className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">Live context and tool results</h3>
+          {liveToolResults.map((result, index) => (
+            <details key={`${result.pluginId}-${index}`} className="rounded border border-zinc-200 dark:border-zinc-800">
+              <summary className="cursor-pointer px-2.5 py-2 text-xs">
+                {result.pluginName || result.pluginId} ({result.durationMs}ms)
+              </summary>
+              <div className="space-y-2 border-t border-zinc-200 dark:border-zinc-800 p-2.5 text-[11px]">
+                <p className="text-zinc-500">{result.inputSummary}</p>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-zinc-700 dark:text-zinc-300">
+                  {result.outputSummary}
+                </pre>
+              </div>
+            </details>
+          ))}
+        </section>
+      )}
       <ConfirmDeleteModal
         isOpen={!!messagePendingDeleteId}
         onClose={() => setMessagePendingDeleteId(null)}

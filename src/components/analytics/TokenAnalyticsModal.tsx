@@ -14,8 +14,10 @@ import {
 } from 'lucide-react';
 import { WorkspaceSession, WorkspaceMessage } from '../../data/seedData';
 import { HARDWARE_DEFAULTS, TELEMETRY_DEFAULTS } from '../../data/runtimeDefaults';
-import { estimateActiveWindowUsage, estimateTokenCount } from '../../utils/rag';
+import { estimateActiveWindowUsage } from '../../utils/contextWindow';
+import { estimateTokenCount } from '../../utils/tokens';
 import { useEscapeToClose } from '../../hooks/useEscapeToClose';
+import { TOKENS_PER_WORD_ESTIMATE } from '../../utils/tokens';
 
 interface TokenAnalyticsModalProps {
   session: WorkspaceSession;
@@ -72,11 +74,10 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
       });
     });
 
-    const systemPromptTokens = estimateTokenCount(session.systemPrompt);
-    const totalSessionTokens = runningTotal + systemPromptTokens;
+    const totalSessionTokens = runningTotal;
     // The active window mirrors inference-side trimming: oldest turns are evicted first
     // and vector-indexed, so usage percentages reflect what is actually in context.
-    const windowUsage = estimateActiveWindowUsage(messages, systemPromptTokens, maxContextTokens);
+    const windowUsage = estimateActiveWindowUsage(messages, 0, maxContextTokens);
     const activeWindowTokens = windowUsage.trimmedTokens;
     const contextTrimmed = windowUsage.trimmed;
     const avgLatencyMs =
@@ -86,7 +87,6 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
         ? ((totalCompletionTokens / (totalLatencyMs / 1000))).toFixed(1)
         : '0.0';
 
-    const systemPct = Math.min(100, Math.round((systemPromptTokens / maxContextTokens) * 100));
     const promptPct = Math.min(100, Math.round((totalPromptTokens / maxContextTokens) * 100));
     const completionPct = Math.min(100, Math.round((totalCompletionTokens / maxContextTokens) * 100));
     const totalUsedPct = Math.min(100, Math.round((activeWindowTokens / maxContextTokens) * 100));
@@ -98,17 +98,15 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
       totalSessionTokens,
       activeWindowTokens,
       contextTrimmed,
-      systemPromptTokens,
       avgLatencyMs,
       avgTokPerSec,
       totalUsedPct,
-      systemPct,
       promptPct,
       completionPct,
       remainingTokens,
       turnData
     };
-  }, [messages, session.systemPrompt, maxContextTokens]);
+  }, [messages, maxContextTokens]);
 
   const maxTurnTokens = Math.max(
     100,
@@ -165,9 +163,7 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
               <div className="text-lg font-bold font-mono text-zinc-900 dark:text-zinc-100 mt-1">
                 {analytics.totalPromptTokens.toLocaleString()}
               </div>
-              <div className="text-[10px] text-zinc-400 mt-0.5">
-                + {analytics.systemPromptTokens} system
-              </div>
+              <div className="text-[10px] text-zinc-400 mt-0.5">User messages</div>
             </div>
 
             <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50/70 dark:bg-zinc-900/60">
@@ -241,11 +237,6 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
             {/* Segmented Progress Bar */}
             <div className="h-4 w-full rounded-md bg-zinc-200 dark:bg-zinc-800 overflow-hidden flex shadow-inner">
               <div
-                style={{ width: `${Math.max(2, analytics.systemPct)}%` }}
-                className="bg-indigo-500 h-full"
-                title={`System & Persona: ${analytics.systemPromptTokens} tokens (${analytics.systemPct}%)`}
-              />
-              <div
                 style={{ width: `${Math.max(2, analytics.promptPct)}%` }}
                 className="bg-sky-500 h-full"
                 title={`User Queries: ${analytics.totalPromptTokens} tokens (${analytics.promptPct}%)`}
@@ -258,10 +249,6 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-4 text-[11px] text-zinc-600 dark:text-zinc-400 pt-1">
-              <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-indigo-500" />
-                <span>System / Persona: {analytics.systemPromptTokens} tokens</span>
-              </div>
               <div className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-sky-500" />
                 <span>User Input: {analytics.totalPromptTokens} tokens</span>
@@ -329,7 +316,7 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
         {/* Footer */}
         <div className="px-6 py-3 border-t border-zinc-200 dark:border-zinc-800 bg-stone-50/80 dark:bg-zinc-950 flex items-center justify-between">
           <span className="text-[11px] text-zinc-500 font-mono">
-            Deterministic token calculation (1 word ~ 1.33 tokens)
+            Estimated token calculation (1 word ~ {TOKENS_PER_WORD_ESTIMATE} tokens)
           </span>
           <button
             type="button"

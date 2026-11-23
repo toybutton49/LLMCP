@@ -18,46 +18,53 @@ import {
   publishContextPressure,
   recordActiveContext
 } from '../llamacpp/runtimeTelemetry';
-import { fitConversationToContext } from '../llamacpp/contextBudget';
+import { canAffordContextSummary, fitConversationToContext, memoryProbeLimitForRound } from '../llamacpp/contextBudget';
 import {
   applyTokenCalibration,
   calibratePromptTokensWithServer,
   getPromptTokenCalibration,
   recordPromptTokenCalibration
 } from '../llamacpp/tokenEstimator';
-import {
-  ACTIVE_CONTEXT_MESSAGES,
-  compactEvictedContext,
-  composeSystemInstruction,
-  estimateTokenCount,
-  normalizeConversationHistory,
-  ReasoningEffortLevel,
-  buildCallableToolSchemas,
-  sanitizeLoopbackEndpoint,
-  stripThinkingTags
-} from '../../src/utils/rag';
-import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS, RUNTIME_DEFAULTS } from '../../src/data/runtimeDefaults';
-import { prepareProbedMemoryContext } from '../llamacpp/chatMemoryContext';
+import { ACTIVE_CONTEXT_MESSAGES } from '../../src/utils/contextWindow';
+import { compactEvictedContext, composeSystemInstruction, normalizeConversationHistory, stripThinkingTags } from '../../src/utils/promptAndMutations';
+import { estimateTokenCount } from '../../src/utils/tokens';
+import { ReasoningEffortLevel } from '../../src/utils/workspaceTypes';
+import { buildCallableToolSchemas } from '../../src/tools';
+import { sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
+import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { probeWorkspaceMemory } from '../llamacpp/octoMemoryRetrieval';
+import { requireEmbeddingModel } from '../llamacpp/embeddingRetrieval';
+import { MEMORY_PROBE_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { MEMORY_PROBE_TOOL_NAME, MEMORY_PROBE_TOOL_SCHEMA } from '../../src/tools/memoryProbeSystemTool';
+import type { CallableToolSchema } from '../../src/tools/types';
 import {
   performBuiltInWebGrounding,
   prepareChatWebGroundingRequest,
   executeChatWebGrounding,
   parseToolArgsObject,
   extractInlineModelToolCalls,
-  executeModelToolCallOnServer
+  executeModelToolCallOnServer, describeMemoryProbeStatus
 } from './chatToolEnricher';
 import { streamOpenAiCompletion } from './chatStreamingEngine';
 import { AppError, toAppErrorPayload } from '../../src/utils/appErrors';
+import { parseChatPromptRequestForHttp } from './chatPromptRequest';
+import { pruneChatHistory } from './chatHistoryPruning';
+import type { ContextOffloadManager, ContextOffloadStatus } from '../llamacpp/contextOffloadManager';
 interface ChatStreamResponse {
   readonly writableEnded: boolean;
+  statusCode?: number;
   setHeader(name: string, value: string): unknown;
   flushHeaders?(): void;
   write(chunk: string): unknown;
-  end(): unknown;
+  end(chunk?: string): unknown;
   on(event: 'close', listener: () => void): unknown;
 }
-export function registerChatRoutes(app: Express, getLocalDb: () => LocalDatabaseSchema): void {
-  const handler = createChatHandler(getLocalDb);
+export function registerChatRoutes(
+  app: Express,
+  getLocalDb: () => LocalDatabaseSchema,
+  contextOffloadManager?: Pick<ContextOffloadManager, 'subscribeStatus'>
+): void {
+  const handler = createChatHandler(getLocalDb, undefined, undefined, contextOffloadManager);
   app.post('/api/chat/stream', (req, res, next) => {
     void handler(req, res).catch(next);
   });
@@ -65,45 +72,45 @@ export function registerChatRoutes(app: Express, getLocalDb: () => LocalDatabase
 export function createChatHandler(
   getLocalDb: () => LocalDatabaseSchema,
   loadModel: typeof executeLlamaCppLoadWithTtl = executeLlamaCppLoadWithTtl,
-  runWebGrounding: typeof performBuiltInWebGrounding = performBuiltInWebGrounding
+  runWebGrounding: typeof performBuiltInWebGrounding = performBuiltInWebGrounding,
+  contextOffloadManager?: Pick<ContextOffloadManager, 'subscribeStatus'>
 ) {
   return async (req: Pick<Request, 'body'>, res: ChatStreamResponse): Promise<void> => {
     const startMs = Date.now();
     const localDb = getLocalDb();
+    const parsedRequest = parseChatPromptRequestForHttp(req.body, res);
+    if (!parsedRequest) return;
+    const { sessionId, modelId, messages, enabledPluginIds } = parsedRequest;
     const {
-      messages = [], structuredEnvelope, modelId: requestedModelId, sessionId: requestedSessionId,
-      systemPrompt = '', preparedSystemPrompt = '', ragContext = '', vaultContext = '',
-      memoryContext = '', probedMemoryContext = '', skipMemoryProbe = false, memoryEnabled = true,
-      enabledPluginIds = [], customPlugins = [], temperature, topP, maxTokens, repeatPenalty,
+      preparedSystemPrompt = '',
+      temperature, topP, maxTokens, repeatPenalty,
       thinkingBudget, thinkingEnabled, reasoningEffort, ttlSeconds, forceWebGrounding = false, webSearchEnabled
-    } = req.body || {};
+    } = req.body;
 
-    const sessionId = String(
-      requestedSessionId || structuredEnvelope?.sessionId || localDb.uiState.activeSessionId ||
-      localDb.sessions[0]?.id || RUNTIME_DEFAULTS.defaultSessionId
-    );
     const savedWebSearch = localDb.sessions.find((s) => s.id === sessionId)?.webSearchEnabled;
-    const allowWebSearch = typeof webSearchEnabled === 'boolean' ? webSearchEnabled : savedWebSearch !== false;
+    const allowWebSearch = typeof webSearchEnabled === 'boolean' ? webSearchEnabled : savedWebSearch === true;
     const modelsDir = APP_ENV.modelsDir;
     const discoveredGgufs = scanLocalFilesystemModels().ggufFiles;
-    const modelId = requestedModelId || structuredEnvelope?.modelId || localDb.engineSettings.activeModelId || '';
-
     const effectiveTemp =
       typeof temperature === 'number' && Number.isFinite(temperature)
-        ? Math.max(0, Math.min(2, temperature))
+        ? Math.max(GENERATION_DEFAULTS.minTemperature, Math.min(GENERATION_DEFAULTS.maxTemperature, temperature))
         : localDb.engineSettings.defaultTemperature;
     const effectiveTopP =
       typeof topP === 'number' && Number.isFinite(topP)
-        ? Math.max(0.01, Math.min(1, topP))
+        ? Math.max(GENERATION_DEFAULTS.minTopP, Math.min(GENERATION_DEFAULTS.maxTopP, topP))
         : localDb.engineSettings.topP;
     const effectiveMaxTokens =
       typeof maxTokens === 'number' && Number.isFinite(maxTokens)
-        ? Math.max(GENERATION_DEFAULTS.minGenerationTokens, Math.min(HARDWARE_DEFAULTS.maxContextSize, Math.round(maxTokens)))
+        ? Math.max(GENERATION_DEFAULTS.minMaxTokens, Math.min(GENERATION_DEFAULTS.maxMaxTokens, Math.round(maxTokens)))
         : localDb.engineSettings.maxTokens;
     const effectiveRepeatPenalty =
       typeof repeatPenalty === 'number' && Number.isFinite(repeatPenalty)
         ? Math.max(GENERATION_DEFAULTS.minRepeatPenalty, Math.min(GENERATION_DEFAULTS.maxRepeatPenalty, repeatPenalty))
         : localDb.engineSettings.repeatPenalty;
+    const effectiveThinkingBudget =
+      typeof thinkingBudget === 'number' && Number.isFinite(thinkingBudget)
+        ? Math.max(GENERATION_DEFAULTS.minThinkingBudget, Math.min(GENERATION_DEFAULTS.maxThinkingBudget, Math.round(thinkingBudget)))
+        : localDb.engineSettings.thinkingBudget ?? GENERATION_DEFAULTS.thinkingBudget;
 
     const effectiveThinkingEnabled =
       typeof thinkingEnabled === 'boolean'
@@ -135,6 +142,7 @@ export function createChatHandler(
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
+    let unsubscribeOffload: (() => void) | undefined;
     const sendEvent = (event: string, data: unknown) => {
       if (!res.writableEnded) {
         const payload =
@@ -145,12 +153,34 @@ export function createChatHandler(
             : { type: event, data };
         res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
       }
+      if (event === 'error' || event === 'done') unsubscribeOffload?.();
     };
     const abortController = new AbortController();
+    let offloadWasIndexing = false;
+    unsubscribeOffload = contextOffloadManager?.subscribeStatus((status: ContextOffloadStatus) => {
+      if (status.state === 'indexing') {
+        offloadWasIndexing = true;
+        sendEvent('status', {
+          phase: 'context_offload',
+          message: `Nomic is indexing ${status.staleRecords} archived conversation record(s) for future context retrieval.`
+        });
+      } else if (status.state === 'blocked' || status.state === 'error') {
+        sendEvent('status', {
+          phase: 'context_offload',
+          message: `Archived context indexing ${status.state}: ${status.lastError || 'No error details were provided.'}`
+        });
+      } else if (offloadWasIndexing) {
+        offloadWasIndexing = false;
+        sendEvent('status', {
+          phase: 'context_offload',
+          message: `Archived context indexing completed; ${status.indexedRecords} records have been indexed.`
+        });
+      }
+    });
     res.on('close', () => {
+      unsubscribeOffload?.();
       if (!res.writableEnded) abortController.abort();
     });
-
     if (!modelId || discoveredGgufs.length === 0) {
       const error = !modelId
         ? 'No chat model is selected. Select a GGUF chat model in Settings > Model.'
@@ -170,6 +200,20 @@ export function createChatHandler(
       res.end();
       return;
     }
+    try {
+      requireEmbeddingModel(String(localDb.memoryEmbeddingConfig.embeddingModel || ''), 'Persistent memory retrieval');
+    } catch (error) {
+      serverLogger.error('context', 'Required memory embedding model is unavailable', error);
+      const payload = toAppErrorPayload(error, {
+        code: 'EMBEDDING_MODEL_REQUIRED',
+        feature: 'Persistent memory',
+        messagePrefix: 'Required Nomic memory model is unavailable: ',
+        action: 'Select or install an available Nomic embedding model in Settings > Memory.'
+      });
+      sendEvent('error', { ...payload, error: `${payload.error} Next step: ${payload.action}` });
+      res.end();
+      return;
+    }
 
     const modelConfig = resolveModelConfig(
       localDb.engineSettings.modelConfigs, modelId, localDb.engineSettings.activeModelId
@@ -180,60 +224,14 @@ export function createChatHandler(
     while (llamaCppBase.endsWith('/')) llamaCppBase = llamaCppBase.slice(0, -1);
     const targetEndpoint = `${llamaCppBase}/v1/chat/completions`;
 
-    // Normalize conversation history without ever dropping the trailing user message (Rule 6)
-    const rawMessages: Array<{ role?: string; content?: string }> =
-      Array.isArray(messages) && messages.length > 0
-        ? messages
-        : structuredEnvelope?.prompt
-        ? [{ role: 'user', content: String(structuredEnvelope.prompt) }]
-        : [];
-    const typedMessages = rawMessages
-      .filter((m) => m && typeof m.content === 'string' && m.content.trim().length > 0)
-      .map((m) => ({
-        role: (m.role === 'assistant' || m.role === 'system' ? m.role : 'user') as 'user' | 'assistant' | 'system',
-        content: String(m.content).trim()
-      }));
-
-    const maxHistoryTurns = ACTIVE_CONTEXT_MESSAGES + 1;
-    const maxHistoryChars = Math.max(HARDWARE_DEFAULTS.contextSize * 12, modelConfig.contextSize * 8);
-    const prunedMessages = [...typedMessages];
-    const prePrunedMessages: Array<{ role: string; content: string }> = [];
-    while (
-      prunedMessages.length > 1 &&
-      (prunedMessages.length > maxHistoryTurns ||
-        prunedMessages.reduce((acc, m) => acc + m.content.length, 0) > maxHistoryChars)
-    ) {
-      const removed = prunedMessages.shift();
-      if (removed) prePrunedMessages.push(removed);
-    }
+    const { messages: prunedMessages, evictedMessages: prePrunedMessages } = pruneChatHistory(
+      messages,
+      ACTIVE_CONTEXT_MESSAGES + 1,
+      Math.max(HARDWARE_DEFAULTS.contextSize * 12, modelConfig.contextSize * 8)
+    );
 
     const lastUserMsg =
       [...prunedMessages].reverse().find((m) => m.role === 'user')?.content || '';
-
-    let combinedProbedMemoryContext: string;
-    try {
-      combinedProbedMemoryContext = await prepareProbedMemoryContext({
-        localDb,
-        existingContext: String(probedMemoryContext || ''),
-        enabled: memoryEnabled !== false,
-        skipProbe: skipMemoryProbe === true,
-        query: lastUserMsg,
-        sessionId
-      });
-    } catch (error) {
-      serverLogger.error('context', 'Nomic memory retrieval failed', error);
-      if (!abortController.signal.aborted) {
-        const payload = toAppErrorPayload(error, {
-          code: 'EMBEDDING_RETRIEVAL_FAILED',
-          feature: 'Chat memory retrieval',
-          messagePrefix: 'Nomic memory retrieval failed: ',
-          action: 'Check the selected Nomic model and built-in server, then retry the chat.'
-        });
-        sendEvent('error', { ...payload, error: `${payload.error} Next step: ${payload.action}` });
-        res.end();
-      }
-      return;
-    }
 
     const toolInvocations: Array<{
       pluginId: string;
@@ -272,20 +270,15 @@ export function createChatHandler(
     // Rule 8: Never duplicate tool outputs in system prompt when role: 'tool' messages are in conversation
     const buildCurrentUnifiedPrompt = (includeSystemTools: boolean, compactedSummary = '') =>
       composeSystemInstruction({
-        baseSystemPrompt: systemPrompt,
         preparedSystemPrompt: typeof preparedSystemPrompt === 'string' ? preparedSystemPrompt : '',
         memories: [],
-        memoryEnabled: false,
-        ragHits: [],
-        ragEnabled: false,
         toolResults: includeSystemTools ? toolInvocations : [],
         compactedContextSummary: compactedSummary,
-        probedMemoryContext: combinedProbedMemoryContext,
         thinkingEnabled: effectiveThinkingEnabled,
         reasoningEffort: effectiveReasoningEffort,
         currentTime: new Date(startMs),
         webSearchEnabled: allowWebSearch
-      }) + [memoryContext, ragContext, vaultContext].filter(Boolean).map((text) => `\n\n${text}`).join('');
+      });
 
     let activeStream = false;
     let runtimeModelId = modelId;
@@ -305,10 +298,13 @@ export function createChatHandler(
       runtimeModelId = loadResult.modelId;
       const configuredContextTokens = modelConfig.contextSize;
       if (abortController.signal.aborted) return;
-      const rawOptIds = Array.isArray(enabledPluginIds)
-        ? enabledPluginIds.filter((id) => allowWebSearch || (id !== 'web_search' && id !== 'live_search'))
-        : [];
-      const callableTools = buildCallableToolSchemas(allowWebSearch ? ['web_search', ...rawOptIds] : rawOptIds, Array.isArray(customPlugins) ? customPlugins : []);
+      const rawOptIds = [...new Set(enabledPluginIds.filter((id) =>
+        allowWebSearch || (id !== 'web_search' && id !== 'live_search')
+      ))];
+      const optionalToolSchemas = buildCallableToolSchemas(
+        allowWebSearch ? ['web_search', ...rawOptIds] : rawOptIds
+      );
+      const callableTools: CallableToolSchema[] = [MEMORY_PROBE_TOOL_SCHEMA, ...optionalToolSchemas];
       const openAiTools = toLlamaCppTools(callableTools);
       const allowedTools = new Set(callableTools.map((tool) => tool.name));
 
@@ -324,6 +320,8 @@ export function createChatHandler(
       let notifiedContextPressure = false;
       let latestPromptTokens: number | undefined;
       let totalCompletionTokens = 0;
+      let earlierRoundShowedAnswerText = false;
+      let responseTruncated = false;
 
       for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
         const toolsAllowed = round < MAX_TOOL_ROUNDS && openAiTools.length > 0;
@@ -387,8 +385,7 @@ export function createChatHandler(
           ];
           const summaryCandidate = compactEvictedContext(evictedTextTurns, 600);
           const summaryCost = applyTokenCalibration(estimateTokenCount(summaryCandidate), runtimeModelId);
-          const spareHeadroom = fittedContext.maxGenerationTokens - GENERATION_DEFAULTS.minGenerationTokens;
-          if (summaryCandidate && summaryCost + 40 < spareHeadroom) {
+          if (canAffordContextSummary({ fitted: fittedContext, summaryTokens: summaryCandidate ? summaryCost : 0, answerTokens: effectiveMaxTokens })) {
             const withSummaryPrompt = buildCurrentUnifiedPrompt(!hasAppendedRoleToolMessages, summaryCandidate);
             const refitted = fitConversationToContext(
               normalizedConversation,
@@ -412,19 +409,18 @@ export function createChatHandler(
           budgetTokens: contextBudget.effectiveTokens,
           pressureAdjusted: contextBudget.pressureAdjusted
         });
-        if (fittedContext.prunedCount > 0) {
-          serverLogger.warn('context', 'Oldest prompt turns removed to fit the active context budget.', {
-            sessionId,
-            prunedMessages: fittedContext.prunedCount,
-            usedTokens: fittedContext.usedTokens,
-            budgetTokens: contextBudget.effectiveTokens
-          });
-        }
+        serverLogger.info('context', 'chat.round.budget', {
+          sessionId, round, prunedMessages: fittedContext.prunedCount, usedTokens: fittedContext.usedTokens,
+          budgetTokens: contextBudget.effectiveTokens, maxGenerationTokens: fittedContext.maxGenerationTokens,
+          requestedMaxTokens: effectiveMaxTokens, contextSummaryIncluded: unifiedSystemPrompt.includes('Preserved Context Summary')
+        });
         const openAiMessages = [
           { role: 'system', content: unifiedSystemPrompt },
           ...fittedContext.messages
         ];
 
+        // Text from an earlier tool round must not run into this round's answer.
+        let roundSeparatorPending = earlierRoundShowedAnswerText;
         const roundResult = await streamOpenAiCompletion({
           endpointUrl: targetEndpoint,
           modelName: loadResult.modelId,
@@ -437,13 +433,18 @@ export function createChatHandler(
           repeatPenalty: effectiveRepeatPenalty,
           thinkingEnabled: effectiveThinkingEnabled,
           reasoningEffort: effectiveReasoningEffort,
-          thinkingBudget,
+          thinkingBudget: effectiveThinkingBudget,
           abortSignal: abortController.signal,
           onChunk: (text) => {
             refreshActiveTtlTimer(runtimeModelId, effectiveTtlSeconds);
+            if (roundSeparatorPending) {
+              roundSeparatorPending = false;
+              sendEvent('chunk', { text: '\n\n' });
+            }
             sendEvent('chunk', { text });
           }
         });
+        if (roundResult.contentText.trim()) earlierRoundShowedAnswerText = true;
         if (abortController.signal.aborted) return;
         if (roundResult.usage?.promptTokens && roundResult.usage.promptTokens > 0) {
           latestPromptTokens = roundResult.usage.promptTokens;
@@ -473,6 +474,15 @@ export function createChatHandler(
         if (!stripThinkingTags(totalStreamedText).trim() && roundResult.toolCalls.length === 0) {
           throw new Error('Inference returned no answer; offline fallback is disabled.');
         }
+        if (roundResult.truncated) {
+          responseTruncated = true;
+          serverLogger.warn('inference', 'chat.stream.truncated', {
+            modelId: runtimeModelId,
+            sessionId,
+            maxTokens: fittedContext.maxGenerationTokens
+          });
+          break;
+        }
 
         let requestedCalls = roundResult.toolCalls;
         if (requestedCalls.length === 0 && toolsAllowed) {
@@ -489,6 +499,7 @@ export function createChatHandler(
           break;
         }
 
+        const roundMessagesStart = normalizedConversation.length;
         normalizedConversation.push({
           role: 'assistant',
           content: roundResult.contentText || null,
@@ -512,15 +523,21 @@ export function createChatHandler(
             message: `Brain invoked tool "${tc.name}"...`
           });
 
-          const invocation = await executeModelToolCallOnServer(
-            tc.name,
-            parsedArgs,
-            Array.isArray(customPlugins) ? customPlugins : [],
-            localDb
-          );
+          const memoryProbeMaxTokens = memoryProbeLimitForRound({
+            fitted: fittedContext, roundMessages: normalizedConversation.slice(roundMessagesStart),
+            answerTokens: effectiveMaxTokens, configuredMaxTokens: APP_ENV.memoryProbeMaxTokens, calibrationScale
+          });
+          const invocation = await executeModelToolCallOnServer(tc.name, parsedArgs, localDb, undefined, { memoryProbeMaxTokens });
           if (abortController.signal.aborted) return;
-          toolInvocations.push(invocation);
-          sendEvent('tool', invocation);
+          if (tc.name === MEMORY_PROBE_TOOL_NAME) {
+            const probeStats = invocation.memoryProbe;
+            if (probeStats) serverLogger.info('context', 'memory.probe.executed', { sessionId, round, durationMs: invocation.durationMs, ...probeStats });
+            sendEvent('status', { phase: 'memory_retrieval', memoryProbe: probeStats,
+              message: probeStats ? describeMemoryProbeStatus(probeStats) : invocation.outputSummary.split('\n')[0] });
+          } else {
+            toolInvocations.push(invocation);
+            sendEvent('tool', invocation);
+          }
 
           normalizedConversation.push({
             role: 'tool',
@@ -541,7 +558,8 @@ export function createChatHandler(
         fallbackUsed: false,
         ttlSeconds: effectiveTtlSeconds,
         ...(typeof latestPromptTokens === 'number' ? { promptTokens: latestPromptTokens } : {}),
-        ...(totalCompletionTokens > 0 ? { completionTokens: totalCompletionTokens } : {})
+        ...(totalCompletionTokens > 0 ? { completionTokens: totalCompletionTokens } : {}),
+        ...(responseTruncated ? { truncated: true, finishReason: 'length' } : {})
       });
       res.end();
       return;

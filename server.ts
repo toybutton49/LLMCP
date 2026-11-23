@@ -101,15 +101,9 @@ async function initializeServer(
   app.use(createNetworkAccessMiddleware());
 
   const snapshotLimit = RUNTIME_DEFAULTS.maxSnapshotPayloadBytes;
-  const ocrBodyLimit = Math.max(
-    snapshotLimit,
-    Math.ceil((APP_ENV.ocrMaxUploadBytes * 4) / 3) + 1024 * 1024
-  );
   app.use('/api/local-db/decrypt-import', express.json({ limit: snapshotLimit }));
-  // The workspace sync body carries full File Repo contents, so it needs the same headroom as imports.
+  // The workspace sync body carries every chat and memory, so it needs the same headroom as imports.
   app.use('/api/local-db/sync', express.json({ limit: snapshotLimit }));
-  // The OCR body is the base64 form of a file up to APP_ENV.ocrMaxUploadBytes.
-  app.use('/api/filerepo/ocr', express.json({ limit: ocrBodyLimit }));
   app.use(express.json({ limit: RUNTIME_DEFAULTS.maxJsonPayloadBytes }));
   app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (typeof err === 'object' && err !== null && (err as { type?: unknown }).type === 'entity.too.large') {
@@ -162,24 +156,21 @@ async function initializeServer(
   octoVectorDb.syncFromStores({
     messagesBySession: localDb.messagesBySession,
     memories: localDb.memories,
-    sessions: localDb.sessions,
-    vaultFiles: localDb.vaultFiles,
-    fileChunkSize: localDb.ragConfig.chunkSize,
-    fileChunkOverlap: localDb.ragConfig.chunkOverlap
+    sessions: localDb.sessions
   });
 
   // 0. Structured Runtime Telemetry & Error Reporting Routes (/api/logs)
   registerServerLogRoutes(app);
   registerRuntimeRoutes(app, getLocalDb, contextOffloadManager);
 
-  // 1. Workspace, Settings, File Repo, RAG, GGUF Native Engine, and Encrypted Snapshot Routes
+  // 1. Workspace, Settings, Memory, GGUF Native Engine, and Encrypted Snapshot Routes
   registerWorkspaceRoutes(app, getLocalDb, setLocalDb, PORT);
 
-  // 2. Web, Sandbox, and Hot-Swappable Tool Registry Routes
+  // 2. Web, Sandbox, and built-in tool routes
   registerWebAndAgentToolRoutes(app, getLocalDb);
 
   // 3. Local Inference Streaming Chat Route & Local Kokoro-82M TTS Routes
-  registerChatRoutes(app, getLocalDb);
+  registerChatRoutes(app, getLocalDb, contextOffloadManager);
   registerTtsRoutes(app, getLocalDb);
   registerApiNotFound(app);
 

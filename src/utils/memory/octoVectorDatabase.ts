@@ -2,48 +2,76 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { MEMORY_PROBE_DEFAULTS, RAG_DEFAULTS, RUNTIME_DEFAULTS } from '../../data/runtimeDefaults';
+import { MEMORY_EMBEDDING_DEFAULTS, MEMORY_PROBE_DEFAULTS, RUNTIME_DEFAULTS } from '../../data/runtimeDefaults';
+import { chunkMemoryText } from './memoryVectorIndex';
 import { createCuid, isCuid } from './cuid';
-import { collapseWhitespace, tokenizeWords } from '../structuredParsers';
-import {
-  chunkDocumentText,
-  computeDeterministicEmbedding,
-  cosineSimilarity,
-  estimateTokenCount,
-  OCTO_HEART_FALLBACK_DIMENSIONS
-} from '../rag/vectorEngine';
-import type { MemoryFactInput, VaultFileEntry } from '../rag/ragTypes';
+import { rateMemoryImportance } from './memoryScanner';
+import { collapseWhitespace } from '../structuredParsers';
+
+import type { MemoryFactInput } from '../workspaceTypes';
 import type { WorkspaceMessage, WorkspaceSession } from '../../data/seedData';
-import type {
-  EmbedWriteInput, VectorDbFileSchema, VectorDbRecord, VectorProbeHit,
-  VectorProbeOptions, VectorProbeResult
-} from './octoVectorTypes';
+import type { EmbedWriteInput, VectorDbFileSchema, VectorDbRecord } from './octoVectorTypes';
 import {
   ORIGIN_SCORE_MULTIPLIERS,
   getNeuralEmbeddingHash,
   isPrunedOrAbortedTurnText,
   resolveOriginRole
 } from './octoVectorRecords';
+import {
+  VECTOR_DB_FILE_VERSION,
+  serializeVectorRecord,
+  validateVectorFileHeader,
+  validateVectorRecord,
+  VectorSchemaError
+} from './octoVectorSchema';
 export type * from './octoVectorTypes';
 export { ORIGIN_SCORE_MULTIPLIERS, getNeuralEmbeddingHash, isPrunedOrAbortedTurnText };
 
+interface LegacyRecordFields {
+  vector?: unknown;
+  model?: unknown;
+  dimensions?: unknown;
+  fileId?: unknown;
+  chunkIndex?: unknown;
+}
+
+function summarizeNeuralEmbeddings(
+  records: VectorDbRecord[]
+): Pick<VectorDbFileSchema, 'embeddingModel' | 'dimensions'> {
+  const counts = new Map<string, { count: number; lengths: Map<number, number> }>();
+  for (const record of records) {
+    if (!record.embeddingModel || !record.embeddingVector?.length) continue;
+    const entry = counts.get(record.embeddingModel) ?? { count: 0, lengths: new Map<number, number>() };
+    entry.count++;
+    const length = record.embeddingVector.length;
+    entry.lengths.set(length, (entry.lengths.get(length) ?? 0) + 1);
+    counts.set(record.embeddingModel, entry);
+  }
+  let best: [string, { count: number; lengths: Map<number, number> }] | undefined;
+  for (const candidate of counts) {
+    if (!best || candidate[1].count > best[1].count) best = candidate;
+  }
+  if (!best) return { embeddingModel: null, dimensions: MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions };
+  let dimensions = 0;
+  let dimensionCount = 0;
+  for (const [length, count] of best[1].lengths) {
+    if (count > dimensionCount) {
+      dimensions = length;
+      dimensionCount = count;
+    }
+  }
+  return { embeddingModel: best[0], dimensions };
+}
+
 export class OctoVectorDatabase {
   private readonly explicitFilePath?: string;
-  private readonly dimensions: number;
-  private readonly modelName: string;
   private recordsByKey: Map<string, VectorDbRecord> = new Map();
   private loaded = false;
   private loadedPath = '';
   private dirty = false;
 
-  constructor(options?: {
-    filePath?: string;
-    dimensions?: number;
-    modelName?: string;
-  }) {
+  constructor(options?: { filePath?: string }) {
     this.explicitFilePath = options?.filePath;
-    this.dimensions = options?.dimensions || OCTO_HEART_FALLBACK_DIMENSIONS;
-    this.modelName = options?.modelName || `deterministic-${this.dimensions}`;
   }
 
   private resolveFilePath(): string {
@@ -65,37 +93,54 @@ export class OctoVectorDatabase {
     this.loadedPath = currentPath;
     try {
       if (fs.existsSync(currentPath)) {
-        const raw = fs.readFileSync(currentPath, 'utf-8');
-        const parsed = JSON.parse(raw) as Partial<VectorDbFileSchema>;
-        if (Array.isArray(parsed.records)) {
-          for (const rec of parsed.records) {
-            if (
-              rec &&
-              rec.sourceKey &&
-              Array.isArray(rec.vector) &&
-              !isPrunedOrAbortedTurnText(rec.text)
-            ) {
-              const cuid = isCuid(rec.cuid) ? rec.cuid : createCuid();
-              const originRole = resolveOriginRole(
-                rec.recordType || 'conversation_turn',
-                rec.role,
-                rec.originRole
-              );
-              this.recordsByKey.set(rec.sourceKey, {
-                ...rec,
-                cuid,
-                originRole
-              });
-            }
+        const header = validateVectorFileHeader(JSON.parse(fs.readFileSync(currentPath, 'utf-8')));
+        const isCurrentVersion = header.version === VECTOR_DB_FILE_VERSION;
+        for (const raw of header.records) {
+          const record = isCurrentVersion ? validateVectorRecord(raw) : this.migrateLegacyRecord(raw);
+          if (!record) continue;
+          if (!isCuid(record.cuid)) {
+            throw new Error(`Vector record ${record.sourceKey} has an invalid cUID`);
           }
+          this.recordsByKey.set(record.sourceKey, record);
         }
-      }
-    } catch (error) {
+        if (!isCurrentVersion) this.dirty = true;
+      }    } catch (error) {
       this.loaded = false;
       this.loadedPath = '';
       this.recordsByKey.clear();
-      throw new Error(`Failed to load vector database ${currentPath}`, { cause: error });
+      const message = `Failed to load vector database ${currentPath}: ${error instanceof Error ? error.message : String(error)}`;
+      if (error instanceof VectorSchemaError) throw new VectorSchemaError(message, { cause: error });
+      throw new Error(message, { cause: error });
     }
+  }
+
+  /** Upgrades v1/v2 records: strips the removed placeholder-vector and document fields, adds sourceActive. */
+  private migrateLegacyRecord(raw: unknown): VectorDbRecord | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const rec = raw as VectorDbRecord & LegacyRecordFields;
+    if (!rec.sourceKey || typeof rec.text !== 'string' || !rec.text.trim() || isPrunedOrAbortedTurnText(rec.text)) {
+      return null;
+    }
+    // Records indexed from the removed document library have no usable source.
+    if ((rec.recordType as string) === 'file_chunk') return null;
+    const { vector: _vector, model: _model, dimensions: _dimensions, fileId: _fileId, chunkIndex: _chunkIndex, ...current } = rec;
+    const now = new Date().toISOString();
+    return validateVectorRecord({
+      ...current,
+      cuid: isCuid(current.cuid) ? current.cuid : createCuid(),
+      title: typeof current.title === 'string' ? current.title : '',
+      originRole: resolveOriginRole(current.recordType || 'conversation_turn', current.role, current.originRole),
+      sourceActive: typeof current.sourceActive === 'boolean' ? current.sourceActive : true,
+      createdAt: current.createdAt || now,
+      updatedAt: current.updatedAt || now
+    });
+  }
+
+  private setSourceActive(sourceKey: string, active: boolean): void {
+    const record = this.recordsByKey.get(sourceKey);
+    if (!record || record.sourceActive === active) return;
+    this.recordsByKey.set(sourceKey, { ...record, sourceActive: active, updatedAt: new Date().toISOString() });
+    this.dirty = true;
   }
 
   public persistToDisk(force = false): void {
@@ -108,12 +153,13 @@ export class OctoVectorDatabase {
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
       }
-      const payload: VectorDbFileSchema = {
-        version: 1,
-        model: this.modelName,
-        dimensions: this.dimensions,
+      const records = Array.from(this.recordsByKey.values());
+      // Every record is validated and written with the full fixed key set; invalid data never reaches disk.
+      const payload = {
+        version: VECTOR_DB_FILE_VERSION,
+        ...summarizeNeuralEmbeddings(records),
         updatedAt: new Date().toISOString(),
-        records: Array.from(this.recordsByKey.values())
+        records: records.map(serializeVectorRecord)
       };
       const tmpPath = `${currentPath}.${process.pid}.${Date.now()}.tmp`;
       fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf-8');
@@ -131,14 +177,6 @@ export class OctoVectorDatabase {
     } catch (error) {
       throw new Error(`Failed to persist vector database ${currentPath}`, { cause: error });
     }
-  }
-
-  public computeEmbeddingVectorSync(text: string): number[] {
-    const clean = collapseWhitespace(text || '').slice(0, 2000);
-    if (!clean) {
-      return new Array<number>(this.dimensions).fill(0);
-    }
-    return computeDeterministicEmbedding(clean, this.dimensions);
   }
 
   public embedAndWrite(input: EmbedWriteInput): VectorDbRecord | null {
@@ -159,18 +197,17 @@ export class OctoVectorDatabase {
     const sourceKey = input.sourceKey || `${input.recordType}:${cuid}`;
     const originRole = resolveOriginRole(input.recordType, input.role, input.originRole);
 
-    if (existing && existing.text === cleanText && existing.vector.length === this.dimensions) {
+    if (existing && existing.text === cleanText) {
       const next: VectorDbRecord = {
         ...existing,
         cuid,
         originRole,
         title: input.title || existing.title,
-        fileId: input.fileId ?? existing.fileId,
-        chunkIndex: input.chunkIndex ?? existing.chunkIndex,
         pinned: input.pinned ?? existing.pinned,
-        importance: input.importance ?? existing.importance
+        importance: input.importance ?? existing.importance,
+        sourceActive: true
       };
-      const changed = (['cuid', 'originRole', 'title', 'fileId', 'chunkIndex', 'pinned', 'importance'] as const)
+      const changed = (['cuid', 'originRole', 'title', 'pinned', 'importance', 'sourceActive'] as const)
         .some((key) => next[key] !== existing[key]);
       if (!changed) return existing;
       const updated = { ...next, updatedAt: now };
@@ -179,7 +216,7 @@ export class OctoVectorDatabase {
       return updated;
     }
 
-    const vector = this.computeEmbeddingVectorSync(`${input.title} ${cleanText}`);
+    // Text changed (or new record): Nomic embedding fields are omitted so retrieval re-embeds it.
     const record: VectorDbRecord = {
       cuid,
       sourceKey,
@@ -188,15 +225,11 @@ export class OctoVectorDatabase {
       sessionId: input.sessionId,
       sessionTitle: input.sessionTitle,
       role: input.role,
-      fileId: input.fileId,
-      chunkIndex: input.chunkIndex,
       title: input.title,
       text: cleanText,
-      vector,
-      dimensions: vector.length,
-      model: this.modelName,
       pinned: input.pinned,
       importance: input.importance,
+      sourceActive: true,
       createdAt: existing?.createdAt || input.createdAt || now,
       updatedAt: now
     };
@@ -210,9 +243,6 @@ export class OctoVectorDatabase {
     memories?: MemoryFactInput[];
     messagesBySession?: Record<string, WorkspaceMessage[]>;
     sessions?: WorkspaceSession[];
-    vaultFiles?: VaultFileEntry[];
-    fileChunkSize?: number;
-    fileChunkOverlap?: number;
     persist?: boolean;
   }): { indexedCount: number; totalRecords: number } {
     this.ensureLoaded();
@@ -255,56 +285,30 @@ export class OctoVectorDatabase {
       for (let i = 0; i < (msgList || []).length; i++) {
         const msg = msgList[i];
         if (!msg || !msg.content || typeof msg.content !== 'string') continue;
-        if (isPrunedOrAbortedTurnText(msg.content)) {
-          const staleKey = `turn:${sessionId}:${msg.id || i}`;
-          if (this.recordsByKey.delete(staleKey)) this.dirty = true;
-          continue;
-        }
+        if (isPrunedOrAbortedTurnText(msg.content)) continue;
         const flat = collapseWhitespace(msg.content).trim();
         if (flat.length < 10) continue;
 
         const role = msg.role === 'assistant' ? 'assistant' : 'user';
-        const rec = this.embedAndWrite({
-          sourceKey: `turn:${sessionId}:${msg.id || i}`,
-          recordType: 'conversation_turn',
-          originRole: role === 'assistant' ? 'assistant_synthesis' : 'user',
-          sessionId,
-          sessionTitle: sTitle,
-          role,
-          title: `${sTitle} (${role === 'assistant' ? 'Assistant' : 'User'})`,
-          text: flat.slice(0, 800),
-          createdAt: msg.createdAt || msg.timestamp
-        });
-        if (rec) {
-          managedKeys.add(rec.sourceKey);
-          indexedCount++;
-        }
-      }
-    }
-
-    // 3. Index File Repo files (tool_verified -> 1.10x)
-    for (const vf of params.vaultFiles || []) {
-      if (!vf || vf.isBinary || !vf.content) continue;
-      const chunks = chunkDocumentText(
-        vf.content,
-        params.fileChunkSize ?? RAG_DEFAULTS.chunkSize,
-        params.fileChunkOverlap ?? RAG_DEFAULTS.chunkOverlap
-      );
-      for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
-        const rec = this.embedAndWrite({
-          sourceKey: chunkIndex === 0 ? `file:${vf.id}` : `file:${vf.id}:chunk:${chunkIndex}`,
-          recordType: 'file_chunk',
-          originRole: 'tool_verified',
-          fileId: vf.id,
-          chunkIndex,
-          title: vf.relativePath || vf.fileName,
-          text: chunks[chunkIndex],
-          pinned: vf.pinnedInChat,
-          createdAt: vf.createdAt
-        });
-        if (rec) {
-          managedKeys.add(rec.sourceKey);
-          indexedCount++;
+        const sourceKey = `turn:${sessionId}:${msg.id || i}`;
+        const chunks = chunkMemoryText(flat, MEMORY_PROBE_DEFAULTS.maxEmbeddedRecordChars, MEMORY_PROBE_DEFAULTS.recordChunkOverlapChars);
+        for (const [chunkIndex, text] of chunks.entries()) {
+          const rec = this.embedAndWrite({
+            sourceKey: chunkIndex === 0 ? sourceKey : `${sourceKey}:chunk:${chunkIndex}`,
+            recordType: 'conversation_turn',
+            originRole: role === 'assistant' ? 'assistant_synthesis' : 'user',
+            sessionId,
+            sessionTitle: sTitle,
+            role,
+            title: `${sTitle} (${role === 'assistant' ? 'Assistant' : 'User'})`,
+            text,
+            importance: rateMemoryImportance(text),
+            createdAt: msg.createdAt || msg.timestamp
+          });
+          if (rec) {
+            managedKeys.add(rec.sourceKey);
+            indexedCount++;
+          }
         }
       }
     }
@@ -312,12 +316,9 @@ export class OctoVectorDatabase {
     for (const [key, record] of this.recordsByKey) {
       const managed =
         (params.memories !== undefined && key.startsWith('memory:') && record.recordType === 'memory_directive') ||
-        (params.messagesBySession !== undefined && (key.startsWith('turn:') || key.startsWith('tool:')) && record.recordType === 'conversation_turn') ||
-        (params.vaultFiles !== undefined && key.startsWith('file:') && record.recordType === 'file_chunk');
-      if (managed && !managedKeys.has(key)) {
-        this.recordsByKey.delete(key);
-        this.dirty = true;
-      }
+        (params.messagesBySession !== undefined && (key.startsWith('turn:') || key.startsWith('tool:')) && record.recordType === 'conversation_turn');
+      // Append-only: records whose chat or memory is gone are detached, never removed.
+      if (managed) this.setSourceActive(key, managedKeys.has(key));
     }
 
     const currentPath = this.resolveFilePath();
@@ -328,128 +329,6 @@ export class OctoVectorDatabase {
     return {
       indexedCount,
       totalRecords: this.recordsByKey.size
-    };
-  }
-
-  public probe(options: VectorProbeOptions): VectorProbeResult {
-    this.ensureLoaded();
-    const start = performance.now();
-    const queryCuid = createCuid();
-    const cleanQuery = collapseWhitespace(options.query || '').trim();
-    const topK = options.topK ?? MEMORY_PROBE_DEFAULTS.topK;
-    const minCosineScore = options.minCosineScore ?? MEMORY_PROBE_DEFAULTS.minCosineScore;
-    const hybridDenseWeight = options.hybridDenseWeight ?? MEMORY_PROBE_DEFAULTS.hybridDenseWeight;
-    const scope = options.scope ?? 'all';
-    const maxTokens = options.maxTokens ?? MEMORY_PROBE_DEFAULTS.maxTokens;
-
-    if (!cleanQuery) {
-      return {
-        query: '', queryCuid, model: this.modelName, dimensions: this.dimensions,
-        totalIndexedRecords: this.recordsByKey.size, hits: [], formattedContext: '',
-        estimatedTokens: 0, durationMs: 0
-      };
-    }
-
-    const queryVec = this.computeEmbeddingVectorSync(cleanQuery);
-    const queryTokens = tokenizeWords(cleanQuery.toLowerCase(), 2);
-    const queryTokenSet = new Set(queryTokens);
-
-    const candidates: VectorProbeHit[] = [];
-
-    for (const rec of this.recordsByKey.values()) {
-      if (isPrunedOrAbortedTurnText(rec.text)) continue;
-      if (scope === 'memories' && rec.recordType !== 'memory_directive') continue;
-      if (scope === 'conversations' && rec.recordType !== 'conversation_turn') continue;
-      if (scope === 'files' && rec.recordType !== 'file_chunk') continue;
-      if (
-        options.excludeSessionId &&
-        rec.recordType === 'conversation_turn' &&
-        rec.sessionId === options.excludeSessionId
-      ) {
-        continue;
-      }
-
-      const rawCosine = Math.max(0, cosineSimilarity(queryVec, rec.vector));
-
-      const recTokens = tokenizeWords(`${rec.title} ${rec.text}`.toLowerCase(), 2);
-      let overlapCount = 0;
-      if (queryTokenSet.size > 0 && recTokens.length > 0) {
-        const recSet = new Set(recTokens);
-        for (const qt of queryTokenSet) {
-          if (recSet.has(qt)) overlapCount++;
-        }
-      }
-      const sparseScore =
-        queryTokenSet.size > 0 ? overlapCount / queryTokenSet.size : 0;
-
-      const baseHybrid =
-        hybridDenseWeight * rawCosine + (1 - hybridDenseWeight) * sparseScore;
-      const importanceBoost =
-        typeof rec.importance === 'number'
-          ? 0.85 + 0.08 * Math.max(1, Math.min(5, rec.importance))
-          : 1.0;
-      const originRole = resolveOriginRole(rec.recordType, rec.role, rec.originRole);
-      const originMultiplier = ORIGIN_SCORE_MULTIPLIERS[originRole] ?? 1.0;
-      const hybridScore = Number(
-        (baseHybrid * importanceBoost * originMultiplier).toFixed(4)
-      );
-      const cosineScore = Number(rawCosine.toFixed(4));
-
-      if (hybridScore >= minCosineScore || cosineScore >= minCosineScore || rec.pinned) {
-        candidates.push({
-          cuid: rec.cuid,
-          sourceKey: rec.sourceKey,
-          recordType: rec.recordType,
-          originRole,
-          title: rec.title,
-          text: rec.text,
-          role: rec.role,
-          sessionId: rec.sessionId,
-          sessionTitle: rec.sessionTitle,
-          cosineScore,
-          hybridScore,
-          pinned: rec.pinned,
-          createdAt: rec.createdAt
-        });
-      }
-    }
-
-    candidates.sort((a, b) => {
-      if (a.pinned && !b.pinned) return -1;
-      if (!a.pinned && b.pinned) return 1;
-      return b.hybridScore - a.hybridScore;
-    });
-
-    const topHits = candidates.slice(0, topK);
-
-    const lines: string[] = [];
-    let usedTokens = 0;
-    for (const hit of topHits) {
-      const header =
-        hit.recordType === 'conversation_turn'
-          ? `[Vector Turn CUID:${hit.cuid} | ${hit.sessionTitle || 'Chat'} | cosine:${hit.cosineScore.toFixed(2)} | origin:${hit.originRole}]`
-          : hit.recordType === 'file_chunk'
-          ? `[Vector File CUID:${hit.cuid} | ${hit.title} | cosine:${hit.cosineScore.toFixed(2)} | origin:${hit.originRole}]`
-          : `[Vector Directive CUID:${hit.cuid} | ${hit.title} | cosine:${hit.cosineScore.toFixed(2)} | origin:${hit.originRole}]`;
-      const block = `${header}\n${hit.text}`;
-      const tok = estimateTokenCount(block);
-      if (usedTokens + tok > maxTokens) break;
-      lines.push(block);
-      usedTokens += tok;
-    }
-
-    const durationMs = Math.round((performance.now() - start) * 100) / 100;
-
-    return {
-      query: cleanQuery,
-      queryCuid,
-      model: this.modelName,
-      dimensions: this.dimensions,
-      totalIndexedRecords: this.recordsByKey.size,
-      hits: topHits,
-      formattedContext: lines.join('\n\n'),
-      estimatedTokens: usedTokens,
-      durationMs
     };
   }
 
@@ -499,12 +378,6 @@ export class OctoVectorDatabase {
     return updatedCount;
   }
 
-  public clear(): void {
-    this.recordsByKey.clear();
-    this.loaded = true;
-    this.loadedPath = this.resolveFilePath();
-    this.dirty = true;
-  }
 }
 
 export const octoVectorDb = new OctoVectorDatabase();

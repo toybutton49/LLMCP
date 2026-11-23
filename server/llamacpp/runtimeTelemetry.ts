@@ -1,11 +1,9 @@
 import type { LocalDatabaseSchema } from '../db/localDatabase';
 import { HARDWARE_DEFAULTS } from '../../src/data/runtimeDefaults';
-import {
-  buildCallableToolSchemas,
-  estimateActiveWindowUsage,
-  estimateTokenCount,
-  type ActiveWindowUsage
-} from '../../src/utils/rag';
+import { buildCallableToolSchemas } from '../../src/tools';
+import { estimateActiveWindowUsage, type ActiveWindowUsage } from '../../src/utils/contextWindow';
+import { estimateTokenCount } from '../../src/utils/tokens';
+import { MEMORY_PROBE_TOOL_SCHEMA } from '../../src/tools/memoryProbeSystemTool';
 import { APP_ENV } from '../config/env';
 
 export interface ContextPressureSnapshot {
@@ -93,34 +91,30 @@ export function getContextBudgetForUsage(
 }
 
 type SessionContextDb = Pick<LocalDatabaseSchema, 'sessions' | 'messagesBySession' | 'uiState'> &
-  Partial<Pick<LocalDatabaseSchema, 'memories' | 'vaultFiles' | 'customPlugins'>>;
+  Partial<Pick<LocalDatabaseSchema, 'memories'>>;
 
 function estimateSessionFixedTokens(
   localDb: SessionContextDb,
   session: LocalDatabaseSchema['sessions'][number] | undefined
 ): number {
-  const systemTokens = session?.systemPrompt ? estimateTokenCount(session.systemPrompt) : 0;
-  const pinnedMemTokens = session?.memoryEnabled !== false && Array.isArray(localDb.memories)
+  const pinnedMemTokens = Array.isArray(localDb.memories)
     ? localDb.memories
         .filter((m) => m.isActive && m.pinned)
         .reduce((sum, m) => sum + estimateTokenCount(`${m.key}: ${m.fact}`), 0)
     : 0;
-  const pinnedVaultTokens = session?.vaultEnabled !== false && Array.isArray(localDb.vaultFiles)
-    ? localDb.vaultFiles
-        .filter((f) => f.pinnedInChat && !f.isBinary)
-        .reduce((sum, f) => sum + (f.tokenEstimate || estimateTokenCount(f.content || '')), 0)
-    : 0;
   const toolTokens = session
     ? estimateTokenCount(
         JSON.stringify(
-          buildCallableToolSchemas(
-            [...(session.webSearchEnabled !== false ? ['web_search'] : []), ...(session.enabledPluginIds || [])],
-            localDb.customPlugins || []
-          )
+          [
+            MEMORY_PROBE_TOOL_SCHEMA,
+            ...buildCallableToolSchemas(
+              [...(session.webSearchEnabled === true ? ['web_search'] : []), ...(session.enabledPluginIds || [])]
+            )
+          ]
         )
       )
     : 0;
-  return systemTokens + pinnedMemTokens + pinnedVaultTokens + toolTokens;
+  return pinnedMemTokens + toolTokens;
 }
 
 // Raw usage (fixed overhead + recent history before trimming) drives context pressure

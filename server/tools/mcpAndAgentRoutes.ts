@@ -1,23 +1,13 @@
-// Web, Agent, Sandbox, and Hot-Swappable Tool Registry Routes
+// Web, Agent, Sandbox, and built-in tool routes.
 import type { Express } from 'express';
-import {
-  VaultFileEntry,
-  buildVectorIndex,
-  getRegisteredToolPlugins,
-  invokeToolCallByName,
-  sanitizeJsonObject
-} from '../../src/utils/rag';
+import { getRegisteredToolPlugins, invokeToolCallByName } from '../../src/tools';
+import { sanitizeJsonObject } from '../../src/utils/endpointSecurity';
 import {
   extractUrlsFromText,
   validateSafeWebUrl
 } from '../../src/utils/webTools';
-import {
-  AgentTaskExecutionResult,
-  executeAgenticTaskPipeline
-} from '../../src/utils/agentTools';
 import type { LocalDatabaseSchema } from '../../server-db';
 import { performWebContext, performWebFetch, performWebSearch } from './webSearchAndFetch';
-import { recordsHaveStrings } from '../routes/workspaceValidation';
 
 function sanitizeRequestBody<T extends object>(input: unknown): T | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
@@ -29,14 +19,12 @@ export function registerWebAndAgentToolRoutes(
   getLocalDb: () => LocalDatabaseSchema,
   saveDb?: (db: LocalDatabaseSchema) => void
 ): void {
-  // 1. GET /api/tools/registry - Inspect Hot-Swappable Tool Registry
+  // 1. GET /api/tools/registry - Inspect registered built-in tools
   app.get('/api/tools/registry', (_req, res) => {
-    const db = getLocalDb();
     const builtIn = getRegisteredToolPlugins().map((p) => p.definition);
     res.json({
       ok: true,
-      builtInPlugins: builtIn,
-      customPlugins: db.customPlugins || []
+      builtInPlugins: builtIn
     });
   });
 
@@ -142,77 +130,7 @@ export function registerWebAndAgentToolRoutes(
     }
   });
 
-  // 5. POST /api/agent/execute - Runs Agentic Task Pipeline
-  app.post('/api/agent/execute', async (req, res) => {
-    try {
-      const body = sanitizeRequestBody<{
-        objective?: string;
-        fileIds?: string[];
-        enabledToolIds?: string[];
-        vaultFiles?: VaultFileEntry[];
-      }>(req.body);
-      if (!body) {
-        res.status(400).json({ error: 'Request body must be a JSON object.' });
-        return;
-      }
-      const objective = typeof body.objective === 'string' ? body.objective.trim() : '';
-      if (!objective) {
-        res.status(400).json({ error: 'Agent objective is required.' });
-        return;
-      }
-      if (
-        body.fileIds !== undefined &&
-        (!Array.isArray(body.fileIds) || body.fileIds.some((id) => typeof id !== 'string'))
-      ) {
-        res.status(400).json({ error: 'fileIds must be an array of strings.' });
-        return;
-      }
-      if (
-        body.enabledToolIds !== undefined &&
-        (!Array.isArray(body.enabledToolIds) ||
-          body.enabledToolIds.some((id) => typeof id !== 'string'))
-      ) {
-        res.status(400).json({ error: 'enabledToolIds must be an array of strings.' });
-        return;
-      }
-      if (body.vaultFiles !== undefined &&
-          !recordsHaveStrings(body.vaultFiles, ['id', 'fileName', 'content', 'collection'])) {
-        res.status(400).json({ error: 'vaultFiles must be an array of valid file records.' });
-        return;
-      }
-
-      const db = getLocalDb();
-      const allFiles = body.vaultFiles ?? db.vaultFiles;
-
-      const targetFiles =
-        body.fileIds !== undefined
-          ? allFiles.filter((f) => body.fileIds!.includes(f.id))
-          : allFiles;
-
-      const enabledToolIds = Array.isArray(body.enabledToolIds)
-        ? body.enabledToolIds
-        : [
-            'knowledge_file_inspector',
-            'agent_symbol_navigator',
-            'code_complexity_analyzer',
-            'agent_file_ops'
-          ];
-
-      const result: AgentTaskExecutionResult = executeAgenticTaskPipeline({
-        objective,
-        targetFiles,
-        enabledToolIds
-      });
-
-      res.json({ ok: true, result });
-    } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Agentic task execution failed.'
-      });
-    }
-  });
-
-  // 6. POST /api/tools/call & POST /api/tools/execute - Invokes a built-in or custom tool
+  // 6. POST /api/tools/call & POST /api/tools/execute - Invokes a registered built-in tool
   const handleToolCall = async (req: any, res: any) => {
     try {
       const body = sanitizeRequestBody<{
@@ -237,22 +155,18 @@ export function registerWebAndAgentToolRoutes(
         return;
       }
       const args = body.arguments || {};
+      const normalizedToolName = toolName.toLowerCase();
+      if (normalizedToolName === 'memory_probe') {
+        res.status(410).json({ ok: false, error: 'This tool is disabled or reserved for internal chat use.' });
+        return;
+      }
       const db = getLocalDb();
 
-      const vectorIndex = buildVectorIndex(
-        db.ragDocuments,
-        db.ragConfig.chunkSize,
-        db.ragConfig.chunkOverlap
-      );
       const invocation = invokeToolCallByName(toolName, args, {
-        vectorIndex,
-        vaultFiles: db.vaultFiles,
         memories: db.memories,
         messagesBySession: db.messagesBySession,
         sessions: db.sessions,
-        distanceMetric: db.ragConfig.similarityMetric || 'cosine',
-        providerId: 'llamacpp',
-        customPlugins: db.customPlugins
+        providerId: 'llamacpp'
       });
 
       if (saveDb) {

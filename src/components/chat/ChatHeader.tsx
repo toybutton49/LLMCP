@@ -7,8 +7,8 @@ import {
   BarChart2,
   Download
 } from 'lucide-react';
-import { WorkspaceSession, SystemPromptTemplate } from '../../data/seedData';
-import { WorkspaceBranding } from '../../utils/rag';
+import { WorkspaceSession } from '../../data/seedData';
+import { WorkspaceBranding } from '../../utils/workspaceTypes';
 import { ProviderOption } from '../ChatView';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 
@@ -16,7 +16,6 @@ interface ChatHeaderProps {
   session: WorkspaceSession;
   providers?: ProviderOption[];
   providersLoaded?: boolean;
-  promptTemplates?: SystemPromptTemplate[];
   totalSessionTokens?: number;
   messageCount?: number;
   onUpdateSession: (updates: Partial<WorkspaceSession>) => void;

@@ -18,6 +18,13 @@ export interface ParsedHtmlStateResult {
 
 const NAMED_HTML_ENTITIES: Record<string, string> = {
   nbsp: ' ',
+  thinsp: ' ',
+  ensp: ' ',
+  emsp: ' ',
+  deg: '°',
+  minus: '-',
+  times: 'x',
+  middot: '·',
   amp: '&',
   lt: '<',
   gt: '>',

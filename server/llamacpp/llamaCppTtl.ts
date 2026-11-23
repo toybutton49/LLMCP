@@ -7,7 +7,7 @@ import path from 'path';
 import { ensureModelsDirectory, WORKSPACE_ROOT, APP_ENV } from '../config/env';
 import { scanLocalFilesystemModels } from '../../server-db';
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
-import { getModelComparisonStem } from '../../src/utils/rag';
+import { getModelComparisonStem } from '../../src/utils/modelIdResolver';
 import { DEFAULT_LLAMA_CPP_MODEL_CONFIG, normalizeModelConfigs } from '../db/modelConfigs';
 import { acquireInferenceLock } from './inferenceLock';
 import { ensureLlamaRouter, hasManagedRouter, loadRouterModel, unloadRouterModel } from './llamaRouter';
@@ -34,6 +34,7 @@ let activeRouterUnload = unloadRouterModel;
 let activeLlamaContextSize: number = DEFAULT_LLAMA_CPP_MODEL_CONFIG.contextSize;
 let activeIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingIdleUnload: AbortController | null = null;
+let pendingStreamTtlSeconds: number | null = null;
 let cachedLlamaBinary: { bin: string; subcommand: string[] } | null = null;
 let activeInferenceStreamsCount: number = 0;
 function cancelIdleUnload(): void {
@@ -46,19 +47,28 @@ export function isInferenceStreamActive(): boolean {
   return activeInferenceStreamsCount > 0;
 }
 export function beginActiveInferenceStream(): void {
+  if (activeInferenceStreamsCount === 0) pendingStreamTtlSeconds = null;
   activeInferenceStreamsCount += 1;
   cancelIdleUnload();
 }
 export async function endActiveInferenceStream(modelId?: string | null, ttlSeconds?: number): Promise<void> {
   activeInferenceStreamsCount = Math.max(0, activeInferenceStreamsCount - 1);
   if (activeInferenceStreamsCount === 0) {
-    const parsed = Number(ttlSeconds);
+    const parsed = Number(pendingStreamTtlSeconds ?? ttlSeconds);
+    pendingStreamTtlSeconds = null;
     const effective = Number.isFinite(parsed) && parsed >= 0 ? parsed : APP_ENV.modelTtlSeconds;
     if (effective <= 0) {
       await unloadActiveLlamaServer(true);
     } else {
       schedulePostResponseTtl(modelId || activeLoadedModelId || '', effective);
     }
+  }
+}
+export function updateActiveModelTtl(ttlSeconds: number): void {
+  if (activeInferenceStreamsCount > 0) {
+    pendingStreamTtlSeconds = ttlSeconds;
+  } else if (activeLoadedModelId) {
+    schedulePostResponseTtl(activeLoadedModelId, ttlSeconds);
   }
 }
 export function getActiveLoadedContextSize(): number {

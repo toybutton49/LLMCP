@@ -59,30 +59,6 @@ export function getRecordSummary(
     };
   }
 
-  if (col === 'vaultfiles' || col === 'filerepo' || rec.fileName || rec.sha256Preview) {
-    return {
-      title: String(rec.fileName || 'File'),
-      badge: `${rec.chunkCount || 0} chunks`,
-      snippet: `Collection: ${String(rec.collection || 'default')} · SHA: ${String(rec.sha256Preview || 'N/A')}`
-    };
-  }
-
-  if (col === 'ragdocuments' || rec.chunkIndex !== undefined) {
-    return {
-      title: String(rec.title || 'Chunk'),
-      badge: `Chunk #${rec.chunkIndex ?? 0}`,
-      snippet: String(rec.text || '').slice(0, 140)
-    };
-  }
-
-  if (col === 'customplugins' || (rec.id && rec.name && rec.description !== undefined)) {
-    return {
-      title: String(rec.name || 'Custom Tool'),
-      badge: String(rec.id || 'tool'),
-      snippet: String(rec.description || '')
-    };
-  }
-
   if (col === 'enginesettings' || rec.llamaCppBaseUrl !== undefined || rec.activeModelId !== undefined) {
     return {
       title: 'Engine Settings Snapshot',

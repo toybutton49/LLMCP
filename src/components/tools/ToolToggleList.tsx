@@ -2,7 +2,6 @@ import React, { useMemo } from 'react';
 import {
   Wrench,
   Globe,
-  HardDrive,
   Cpu,
   Calculator,
   ShieldCheck,
@@ -10,11 +9,12 @@ import {
   Activity,
   X
 } from 'lucide-react';
-import { PluginDefinition } from '../../utils/rag';
+import { PluginDefinition } from '../../utils/workspaceTypes';
 
 interface ToolToggleListProps {
   allPlugins: PluginDefinition[];
   enabledPluginIds: string[];
+  lockedPluginIds?: string[];
   webSearchEnabled?: boolean;
   onToggleWebSearch?: () => void;
   onTogglePlugin: (pluginId: string) => void;
@@ -29,6 +29,7 @@ interface ToolToggleListProps {
 export const ToolToggleList: React.FC<ToolToggleListProps> = ({
   allPlugins,
   enabledPluginIds,
+  lockedPluginIds = [],
   webSearchEnabled = true,
   onToggleWebSearch,
   onTogglePlugin,
@@ -52,9 +53,6 @@ export const ToolToggleList: React.FC<ToolToggleListProps> = ({
 
   const getCategoryIcon = (category: string) => {
     switch (category.toLowerCase()) {
-      case 'file repo':
-      case 'file & code':
-        return <HardDrive className="w-3.5 h-3.5 text-accent shrink-0" />;
       case 'agentic coding':
       case 'system':
         return <Cpu className="w-3.5 h-3.5 text-sky-500 shrink-0" />;
@@ -179,13 +177,16 @@ export const ToolToggleList: React.FC<ToolToggleListProps> = ({
         ) : (
           optionalPlugins.map((plugin) => {
             const isEnabled = enabledPluginIds.includes(plugin.id);
+            const isLocked = lockedPluginIds.includes(plugin.id);
 
             return (
               <div
                 key={plugin.id}
-                onClick={() => onTogglePlugin(plugin.id)}
-                title={plugin.description}
-                className={`relative flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 border transition-colors cursor-pointer select-none ${
+                onClick={() => { if (!isLocked) onTogglePlugin(plugin.id); }}
+                title={isLocked ? `${plugin.description} Enabled while Memory is on.` : plugin.description}
+                className={`relative flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 border transition-colors ${
+                  isLocked ? 'cursor-not-allowed select-none' : 'cursor-pointer select-none'
+                } ${
                   isEnabled
                     ? 'border-accent bg-accent-subtle'
                     : 'border-zinc-200 dark:border-zinc-800/80 bg-white dark:bg-zinc-900/50 opacity-80 hover:opacity-100'
@@ -198,7 +199,7 @@ export const ToolToggleList: React.FC<ToolToggleListProps> = ({
                       {plugin.name}
                     </span>
                     <p className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
-                      {plugin.description}
+                      {isLocked ? 'Enabled by Memory for on-demand Nomic retrieval.' : plugin.description}
                     </p>
                   </div>
                 </div>
@@ -209,14 +210,17 @@ export const ToolToggleList: React.FC<ToolToggleListProps> = ({
                   role="switch"
                   aria-checked={isEnabled}
                   aria-label={`Toggle ${plugin.name}`}
+                  disabled={isLocked}
                   onClick={(e) => {
                     e.stopPropagation();
-                    onTogglePlugin(plugin.id);
+                    if (!isLocked) onTogglePlugin(plugin.id);
                   }}
-                  className={`relative inline-flex h-4 w-8 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-150 ease-in-out focus:outline-none ${
+                  className={`relative inline-flex h-4 w-8 shrink-0 rounded-full border-2 border-transparent transition-colors duration-150 ease-in-out focus:outline-none ${
+                    isLocked ? 'cursor-not-allowed opacity-75' : 'cursor-pointer'
+                  } ${
                     isEnabled ? 'bg-accent' : 'bg-zinc-300 dark:bg-zinc-700'
                   }`}
-                  title={isEnabled ? `Disable ${plugin.name}` : `Enable ${plugin.name}`}
+                  title={isLocked ? 'Required for on-demand memory retrieval while Memory is on.' : isEnabled ? `Disable ${plugin.name}` : `Enable ${plugin.name}`}
                 >
                   <span className="sr-only">Toggle {plugin.name}</span>
                   <span

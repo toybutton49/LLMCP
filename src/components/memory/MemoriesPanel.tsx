@@ -8,15 +8,13 @@ import {
   Upload,
   Pin,
   Sparkles,
-  Compass,
   CheckCircle2,
   Trash2,
   Filter
 } from 'lucide-react';
-import type { MemoryFactInput, MemoryCategory } from '../../utils/rag/ragTypes';
+import type { MemoryFactInput, MemoryCategory } from '../../utils/workspaceTypes';
 import { MemoryCard } from './MemoryCard';
 import { MemoryFormModal } from './MemoryFormModal';
-import { MemoryProbeModal } from './MemoryProbeModal';
 import {
   computeMemoryStats,
   exportMemoriesAsJson,
@@ -24,7 +22,6 @@ import {
   mergeMemories,
   findDuplicateMemories
 } from '../../utils/memory';
-import { probeDatabaseMemory, DatabaseMemoryProbeHit } from '../../utils/memory/memoryProbeEngine';
 
 interface MemoriesPanelProps {
   memories: MemoryFactInput[];
@@ -34,9 +31,6 @@ interface MemoriesPanelProps {
   onDeleteMemory: (id: string) => void;
   onTogglePinMemory?: (id: string) => void;
   onImportMemories?: (imported: MemoryFactInput[]) => void;
-  messagesBySession?: Record<string, any[]>;
-  sessions?: any[];
-  onOpenProbe?: () => void;
 }
 
 type FilterCategory = 'all' | MemoryCategory | 'pinned';
@@ -49,14 +43,10 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
   onDeleteMemory,
   onTogglePinMemory,
   onImportMemories,
-  messagesBySession = {},
-  sessions = [],
-  onOpenProbe
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<FilterCategory>('all');
   const [isFormOpen, setIsFormOpen] = useState(false);
-  const [isProbeOpen, setIsProbeOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -147,17 +137,6 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
     setTimeout(() => setNotice(null), 4000);
   };
 
-  const handleProbe = async (query: string, scope: 'all' | 'memories' | 'conversations') => {
-    return probeDatabaseMemory({
-      query,
-      memories,
-      messagesBySession,
-      sessions,
-      scope,
-      topK: 6
-    });
-  };
-
   return (
     <div className="space-y-5">
       {notice && (
@@ -207,22 +186,6 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => {
-              if (onOpenProbe) {
-                onOpenProbe();
-              } else {
-                setIsProbeOpen(true);
-              }
-            }}
-            className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 flex items-center gap-1.5 cursor-pointer"
-            title="Send live probe to the application database"
-          >
-            <Compass className="w-3.5 h-3.5 text-accent" />
-            <span>Probe DB</span>
-          </button>
-
           <button
             type="button"
             onClick={handleExportJson}
@@ -388,14 +351,6 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
         onAddMemory={onAddMemory}
       />
 
-      <MemoryProbeModal
-        isOpen={isProbeOpen}
-        onClose={() => setIsProbeOpen(false)}
-        onProbe={handleProbe}
-        memories={memories}
-        messagesBySession={messagesBySession}
-        sessions={sessions}
-      />
     </div>
   );
 };

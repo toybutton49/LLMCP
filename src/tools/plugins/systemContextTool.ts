@@ -1,4 +1,4 @@
-import type { HotSwappableToolPlugin, SystemContextSnapshot } from '../types';
+import type { RegisteredToolPlugin, SystemContextSnapshot } from '../types';
 
 export type { SystemContextSnapshot };
 
@@ -142,15 +142,14 @@ export function formatSystemContextForPrompt(snapshot: SystemContextSnapshot): s
   return JSON.stringify(snapshot, null, 2);
 }
 
-export const sysContextPlugin: HotSwappableToolPlugin = {
+export const sysContextPlugin: RegisteredToolPlugin = {
   definition: {
     id: 'sys_context',
     name: 'sys_context (Date, Time & Timezone)',
     category: 'System',
     description:
       'Returns the current date, local time, timestamp, day of week, timezone, and UTC offset when requested.',
-    parameterSummary: 'format?: "json" | "compact"',
-    triggerKeywords: []
+    parameterSummary: 'format?: "json" | "compact"'
   },
   aliases: ['clock', 'datetime', 'current_time', 'timezone'],
   schema: {
@@ -168,7 +167,6 @@ export const sysContextPlugin: HotSwappableToolPlugin = {
       required: []
     }
   },
-  evaluateForPrompt: () => null,
   invokeDirect: (args) => {
     const start = performance.now();
     const fmt = args.format === 'compact' ? 'compact' : 'json';
@@ -184,15 +182,14 @@ export const sysContextPlugin: HotSwappableToolPlugin = {
   }
 };
 
-export const systemContextPlugin: HotSwappableToolPlugin = {
+export const systemContextPlugin: RegisteredToolPlugin = {
   definition: {
     id: 'system_context',
     name: 'System Context & Local Clock (sys_context)',
     category: 'System',
     description:
       'Provides local date, time, timezone, operating system, and llama.cpp status when Octopus requests it.',
-    parameterSummary: 'format?: "json" | "compact", section?: "all" | "time" | "runtime"',
-    triggerKeywords: []
+    parameterSummary: 'format?: "json" | "compact", section?: "all" | "time" | "runtime"'
   },
   aliases: ['sys_context', 'clock', 'datetime', 'current_time', 'timezone'],
   schema: {
@@ -214,7 +211,6 @@ export const systemContextPlugin: HotSwappableToolPlugin = {
       required: []
     }
   },
-  evaluateForPrompt: () => null,
   invokeDirect: (args) => {
     const start = performance.now();
     const fmt = args.format === 'compact' ? 'compact' : 'json';

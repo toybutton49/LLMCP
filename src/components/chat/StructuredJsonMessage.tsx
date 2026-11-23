@@ -8,8 +8,6 @@ import {
   Trash2,
   Brain,
   Wrench,
-  FolderArchive,
-  BookOpen,
   ChevronDown,
   ChevronUp,
   Pencil,
@@ -17,13 +15,15 @@ import {
   X,
   Volume2,
   Square,
-  Loader2
+  Loader2,
+  AlertTriangle
 } from 'lucide-react';
 import type { TtsChunkProgress, TtsPlaybackStatus } from '../../hooks/useTtsPlayer';
 import { WorkspaceMessage } from '../../data/seedData';
 import { MarkdownContent } from './MarkdownContent';
 import { SourceVerificationDrawer } from './SourceVerificationDrawer';
 import { orchestrator } from '../../orchestrators';
+import { CHAT_NOTICES } from '../../data/runtimeDefaults';
 
 interface StructuredJsonMessageProps {
   message: WorkspaceMessage;
@@ -71,17 +71,6 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
   const [thinkingExpanded, setThinkingExpanded] = useState(isStreaming);
   const [isEditing, setIsEditing] = useState(false);
 
-  // Programmatic structure guarantees backend, streaming, and chat state never break.
-  // Content is never parsed as JSON in the chat UI.
-  const promptEnvelope = isUser
-    ? orchestrator.chatOrchestrator.buildProgrammaticPromptEnvelope({
-        sessionId: message.sessionId || '',
-        modelId: message.modelId || '',
-        prompt: message.content || '',
-        timestamp: message.createdAt || message.timestamp
-      })
-    : null;
-
   const responseEnvelope = !isUser
     ? orchestrator.chatOrchestrator.buildProgrammaticResponseEnvelope({
         sessionId: message.sessionId || '',
@@ -90,8 +79,6 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
         existingReasoning: message.reasoningContent,
         isStreaming,
         toolInvocations: message.toolInvocations,
-        vaultCitations: message.vaultCitations,
-        ragCitations: message.ragCitations,
         tokenCount: message.tokenCount,
         latencyMs: message.latencyMs,
         generationMs: message.generationMs,
@@ -99,9 +86,7 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
       })
     : null;
 
-  const cleanContent = isUser
-    ? promptEnvelope?.prompt || ''
-    : responseEnvelope?.response || '';
+  const cleanContent = isUser ? message.content || '' : responseEnvelope?.response || '';
   const reasoningContent = responseEnvelope?.reasoning || undefined;
   const [editDraft, setEditDraft] = useState(cleanContent);
 
@@ -128,10 +113,6 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
       : null;
 
   const hasTools = Boolean(message.toolInvocations && message.toolInvocations.length > 0);
-  const hasCitations = Boolean(
-    (message.vaultCitations && message.vaultCitations.length > 0) ||
-      (message.ragCitations && message.ragCitations.length > 0)
-  );
 
   return (
     <div
@@ -343,7 +324,7 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
       )}
 
       {/* Executed Tool Call Badges & Citations */}
-      {!isUser && (hasTools || hasCitations) && (
+      {!isUser && hasTools && (
         <div className="px-3.5 py-2 border-b border-zinc-200 dark:border-zinc-800/80 bg-zinc-50/40 dark:bg-zinc-950/40 flex flex-wrap items-center gap-1.5">
           {message.toolInvocations?.map((t, i) => (
             <span
@@ -354,24 +335,6 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
               <Wrench className="w-2.5 h-2.5" />
               <span>{t.pluginName}</span>
               <span className="opacity-70">({t.durationMs}ms)</span>
-            </span>
-          ))}
-          {message.vaultCitations?.map((vc, i) => (
-            <span
-              key={`vc_${i}`}
-              className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono rounded bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20"
-            >
-              <FolderArchive className="w-2.5 h-2.5" />
-              <span>{vc.fileName}</span>
-            </span>
-          ))}
-          {message.ragCitations?.map((rc, i) => (
-            <span
-              key={`rc_${i}`}
-              className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono rounded bg-accent-subtle text-accent border border-accent"
-            >
-              <BookOpen className="w-2.5 h-2.5" />
-              <span>{rc.docTitle}</span>
             </span>
           ))}
         </div>
@@ -437,6 +400,16 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
                 cleanContent || (isStreaming ? 'Generating response...' : '')
               }
             />
+            {!isUser && !isStreaming && message.truncated && (
+              <p
+                role="note"
+                data-testid="response-truncated-notice"
+                className="mt-3 flex items-start gap-1.5 text-xs text-orange-700 dark:text-orange-300"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                <span>{CHAT_NOTICES.responseTokenLimitReached}</span>
+              </p>
+            )}
             {!isUser && !isStreaming && (
               <SourceVerificationDrawer
                 message={message}

@@ -1,8 +1,7 @@
 // Unified Web Search, Fetch & Context Grounding Tool Plugin
-import { searchVectorIndex } from '../../utils/rag/vectorEngine';
-import type { HotSwappableToolPlugin } from '../types';
+import type { RegisteredToolPlugin } from '../types';
 
-export const webSearchPlugin: HotSwappableToolPlugin = {
+export const webSearchPlugin: RegisteredToolPlugin = {
   definition: {
     id: 'web_search',
     name: 'Web Search, Fetch & Context',
@@ -10,14 +9,13 @@ export const webSearchPlugin: HotSwappableToolPlugin = {
     description:
       'Unified web tool that searches live documentation, fetches HTTP/HTTPS URLs into clean Markdown, and grounds context passages.',
     parameterSummary: 'query?: string, url?: string, mode?: "search" | "fetch" | "context", maxResults?: number',
-    version: '3.0.0',
-    hotSwappable: true
+    version: '3.0.0'
   },
   aliases: ['web_fetch', 'web_context', 'web_tool', 'web_ops', 'web_research', 'web'],
   schema: {
     name: 'web_search',
     description:
-      'Unified Web Search, Fetch & Context tool: search live documentation, fetch HTTP/HTTPS URLs into clean Markdown, and ground context passages.',
+    'Use this tool whenever the user explicitly requests online search or provides a URL, and before answering questions requiring current, latest, recent, or time-sensitive external information. Supports live search, HTTP/HTTPS page fetch, and context retrieval.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -45,44 +43,11 @@ export const webSearchPlugin: HotSwappableToolPlugin = {
       required: []
     }
   },
-  invokeDirect: (args, context) => {
-    const start = Date.now();
-    const query = String(args.query || '').trim();
-    const url = typeof args.url === 'string' ? args.url.trim() : '';
-    const mode = String(args.mode || args.action || (url && !query ? 'fetch' : 'search')).toLowerCase();
-
-    if (mode === 'fetch' || (url && !query)) {
-      return {
-        pluginId: 'web_search',
-        pluginName: 'Web Search, Fetch & Context',
-        inputSummary: `fetch("${url}")`,
-        outputSummary: `Fetched and parsed readable Markdown content from "${url}"`,
-        durationMs: Math.max(5, Date.now() - start)
-      };
-    }
-
-    const hits = searchVectorIndex(
-      query || url,
-      context.vectorIndex,
-      2,
-      0.05,
-      context.distanceMetric || 'cosine'
-    );
-    const summary =
-      hits.length > 0
-        ? `Web Search, Fetch & Context for "${query}": ${hits.map((h) => `[${h.docTitle}] ${h.text.slice(0, 120)}`).join(' | ')}`
-        : `Executed unified web research for "${query || url}"${url ? ` (url: ${url})` : ''}.`;
-
-    return {
-      pluginId: 'web_search',
-      pluginName: 'Web Search, Fetch & Context',
-      inputSummary: `query="${query}"${url ? ` url="${url}"` : ''}`,
-      outputSummary: summary,
-      durationMs: Math.max(4, Date.now() - start)
-    };
+  invokeDirect: () => {
+    throw new Error('web_search must be executed by the server web-tool routes.');
   }
 };
 
 // Backwards-compatible exports pointing to the unified web tool plugin
-export const webFetchPlugin: HotSwappableToolPlugin = webSearchPlugin;
-export const webContextPlugin: HotSwappableToolPlugin = webSearchPlugin;
+export const webFetchPlugin: RegisteredToolPlugin = webSearchPlugin;
+export const webContextPlugin: RegisteredToolPlugin = webSearchPlugin;

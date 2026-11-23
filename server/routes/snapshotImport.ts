@@ -1,9 +1,12 @@
 import type { Express, Request } from 'express';
 import { decryptVaultSnapshot } from '../db/cryptoAndModels';
-import { bumpWorkspaceRevision, normalizeUiState, saveLocalDb, type LocalDatabaseSchema } from '../db/localDatabase';
+import {
+  bumpWorkspaceRevision, migrateMemoryEmbeddingConfig, normalizeUiState, readMemoryEmbeddingConfigSource, saveLocalDb, stripLegacyWorkspaceFields,
+  type LocalDatabaseSchema
+} from '../db/localDatabase';
 import { APP_ENV } from '../config/env';
-import { RUNTIME_DEFAULTS } from '../../src/data/runtimeDefaults';
-import { sanitizeJsonObject, sanitizeLoopbackEndpoint } from '../../src/utils/rag';
+import { RUNTIME_DEFAULTS, SECURITY_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { sanitizeJsonObject, sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
 import { octoVectorDb } from '../../src/utils/memory/octoVectorDatabase';
 import { isRecord, recordsHaveStrings } from './workspaceValidation';
 
@@ -16,7 +19,8 @@ function validHex(value: unknown, length?: number): value is string {
 
 function isDatabaseSnapshot(parsed: unknown): parsed is LocalDatabaseSchema {
   if (!isRecord(parsed) || parsed.schemaVersion !== 9 || !isRecord(parsed.engineSettings) ||
-      !isRecord(parsed.engineSettings.branding) || !isRecord(parsed.ragConfig) || !isRecord(parsed.messagesBySession) ||
+      !isRecord(parsed.engineSettings.branding) || !isRecord(parsed.messagesBySession) ||
+      !isRecord(readMemoryEmbeddingConfigSource(parsed)) ||
       !Array.isArray(parsed.sessions) || parsed.sessions.length === 0 ||
       !parsed.sessions.every((session: unknown) => isRecord(session) &&
         typeof session.id === 'string' && session.id.length > 0 && typeof session.title === 'string' &&
@@ -24,17 +28,9 @@ function isDatabaseSnapshot(parsed: unknown): parsed is LocalDatabaseSchema {
       !Object.values(parsed.messagesBySession).every((messages) => Array.isArray(messages) &&
         messages.every((message: unknown) => isRecord(message) && typeof message.id === 'string' &&
           typeof message.content === 'string' && ['user', 'assistant', 'system'].includes(String(message.role)))) ||
-      !recordsHaveStrings(parsed.ragDocuments, ['id', 'title', 'category', 'content']) ||
-      !recordsHaveStrings(parsed.vaultFiles, ['id', 'fileName', 'content', 'collection']) ||
-      !recordsHaveStrings(parsed.vaultMatrixColumns, ['id', 'header', 'extractionRule']) ||
-      !recordsHaveStrings(parsed.memories, ['id', 'key', 'fact', 'category']) ||
-      !recordsHaveStrings(parsed.promptTemplates, ['id', 'name', 'systemPrompt']) ||
-      !recordsHaveStrings(parsed.customPlugins, ['id', 'name', 'category', 'description', 'parameterSummary'])) return false;
-  const ragConfig = parsed.ragConfig;
+      !recordsHaveStrings(parsed.memories, ['id', 'key', 'fact', 'category'])) return false;
   const engineSettings = parsed.engineSettings;
-  return ['chunkSize', 'chunkOverlap', 'topK'].every((key) =>
-    typeof ragConfig[key] === 'number' && Number.isFinite(ragConfig[key])) &&
-    ['activeModelId', 'accentTheme', 'uiDensity'].every((key) => typeof engineSettings[key] === 'string') &&
+  return ['activeModelId', 'accentTheme', 'uiDensity'].every((key) => typeof engineSettings[key] === 'string') &&
     typeof engineSettings.defaultTemperature === 'number';
 }
 
@@ -45,7 +41,7 @@ export function decryptSnapshot(envelope: unknown, passphrase: string): LocalDat
   const authTagHex = envelope.authTagHex ?? envelope.authTag;
   const ciphertextHex = envelope.ciphertextHex ?? envelope.ciphertext;
   if (envelope.encryptedVault !== true || envelope.algorithm !== 'AES-256-GCM' ||
-      envelope.kdf !== 'PBKDF2-SHA256-100000' ||
+      envelope.kdf !== SECURITY_DEFAULTS.vaultKdf ||
       !validHex(saltHex, 32) || !validHex(ivHex, 24) ||
       !validHex(authTagHex, 32) || !validHex(ciphertextHex)) {
     throw new Error('Invalid encrypted snapshot envelope.');
@@ -53,7 +49,7 @@ export function decryptSnapshot(envelope: unknown, passphrase: string): LocalDat
   let plaintext: string;
   try {
     plaintext = decryptVaultSnapshot({
-      encryptedVault: true, algorithm: 'AES-256-GCM', kdf: 'PBKDF2-SHA256-100000',
+      encryptedVault: true, algorithm: 'AES-256-GCM', kdf: SECURITY_DEFAULTS.vaultKdf,
       saltHex, ivHex, authTagHex, ciphertextHex, exportedAt: ''
     }, passphrase);
   } catch {
@@ -68,7 +64,11 @@ export function decryptSnapshot(envelope: unknown, passphrase: string): LocalDat
   if (!isDatabaseSnapshot(parsed)) {
     throw new Error('Decrypted snapshot has an invalid or unsupported database schema.');
   }
-  return parsed;
+  const record = parsed as unknown as Record<string, unknown>;
+  return {
+    ...stripLegacyWorkspaceFields(record),
+    memoryEmbeddingConfig: migrateMemoryEmbeddingConfig(record)
+  } as unknown as LocalDatabaseSchema;
 }
 
 interface SnapshotResponse {
@@ -112,8 +112,7 @@ export function createSnapshotImportHandler(
         restoredPort <= RUNTIME_DEFAULTS.maxPort
           ? restoredPort
           : APP_ENV.port,
-      databaseFilePath: current.engineSettings.databaseFilePath,
-      ragStorageDirectory: current.engineSettings.ragStorageDirectory
+      databaseFilePath: current.engineSettings.databaseFilePath
     };
     restored.uiState = normalizeUiState(restored.uiState);
     saveLocalDb(restored);
@@ -122,10 +121,7 @@ export function createSnapshotImportHandler(
     octoVectorDb.syncFromStores({
       messagesBySession: restored.messagesBySession,
       memories: restored.memories,
-      sessions: restored.sessions,
-      vaultFiles: restored.vaultFiles,
-      fileChunkSize: restored.ragConfig.chunkSize,
-      fileChunkOverlap: restored.ragConfig.chunkOverlap
+      sessions: restored.sessions
     });
     const { vaultMasterHash: _hash, ...snapshot } = restored;
     res.json({ revision, snapshot: { ...snapshot, branding: restored.engineSettings.branding } });

@@ -11,6 +11,7 @@ import {
   tokenizeWords,
   validatePublicWebUrl
 } from './structuredParsers';
+import { WEB_SEARCH_DEFAULTS } from '../data/runtimeDefaults';
 
 export interface WebSearchResultItem {
   id: string;
@@ -106,44 +107,76 @@ export function extractUrlsFromText(text: string): string[] {
   return extractHttpUrlsFromText(text);
 }
 
+function chunkPageLines(content: string, targetChars: number): string[] {
+  const lines = splitLines(content || '').map((l) => l.trim()).filter(Boolean);
+  const chunks: string[] = [];
+  let current: string[] = [];
+  let size = 0;
+  for (const line of lines) {
+    current.push(line);
+    size += line.length + 1;
+    if (size >= targetChars) {
+      chunks.push(current.join('\n'));
+      // Carry the last line forward so a heading and its reading are never split apart.
+      current = [line];
+      size = line.length + 1;
+    }
+  }
+  if (current.length > 0 && (chunks.length === 0 || current.length > 1)) chunks.push(current.join('\n'));
+  return chunks;
+}
+
+function measurementDensity(text: string): number {
+  let digits = 0;
+  for (const ch of text) if (ch >= '0' && ch <= '9') digits += 1;
+  const lower = text.toLowerCase();
+  const symbolHits = WEB_SEARCH_DEFAULTS.measurementSymbols.filter((s) => lower.includes(s)).length;
+  return Math.min(1, digits / 12 + symbolHits / 3);
+}
+
+export function queryWantsLiveMeasurement(query: string): boolean {
+  const lower = query.toLowerCase();
+  return WEB_SEARCH_DEFAULTS.liveMeasurementTerms.some((term) => lower.includes(term));
+}
+
 /**
  * Ranks and extracts high-signal passages across one or more fetched web documents or search snippets for a given query.
  */
 export function buildWebContextFromPages(
   query: string,
   pages: Array<{ url: string; title: string; content: string }>,
-  topK: number = 4
+  topK: number = WEB_SEARCH_DEFAULTS.contextTopK
 ): WebContextResult {
   const cleanQuery = (query || '').trim();
   const terms = Array.from(new Set(tokenizeWords(cleanQuery, 3)));
+  const wantsMeasurement = queryWantsLiveMeasurement(cleanQuery);
 
   const passages: WebContextPassage[] = [];
 
   for (const page of pages) {
-    const rawLines = splitLines(page.content || '')
-      .map((l) => l.trim())
-      .filter((l) => l.length > 20);
-
-    const windowSize = 3;
-    for (let i = 0; i < Math.max(1, rawLines.length); i += 2) {
-      const slice = rawLines.slice(i, i + windowSize).join('\n').trim();
-      if (!slice) continue;
-      const lowerSlice = `${page.title} ${slice}`.toLowerCase();
+    const lowerTitle = (page.title || '').toLowerCase();
+    for (const slice of chunkPageLines(page.content, WEB_SEARCH_DEFAULTS.passageTargetChars)) {
+      const lowerSlice = slice.toLowerCase();
       const matched: string[] = [];
+      let titleOnly = 0;
       for (const term of terms) {
         if (lowerSlice.includes(term)) {
           matched.push(term);
+        } else if (lowerTitle.includes(term)) {
+          titleOnly += 1;
         }
       }
-      const lexicalRatio = terms.length > 0 ? matched.length / terms.length : 0.35;
-      const lengthBonus = Math.min(0.15, slice.length / 2000);
-      const relevanceScore = Number(Math.min(0.99, lexicalRatio * 0.82 + lengthBonus + 0.08).toFixed(3));
+      // Terms found only in the page title count for less, so boilerplate chunks of a relevant page rank below its content.
+      const lexicalRatio = terms.length > 0 ? (matched.length + titleOnly * 0.3) / terms.length : 0.35;
+      const lengthBonus = Math.min(0.1, slice.length / 3000);
+      const dataBonus = wantsMeasurement ? measurementDensity(slice) * WEB_SEARCH_DEFAULTS.measurementBonus : 0;
+      const relevanceScore = Number(((lexicalRatio * 0.6 + lengthBonus + dataBonus) / (0.7 + (wantsMeasurement ? WEB_SEARCH_DEFAULTS.measurementBonus : 0))).toFixed(3));
 
       passages.push({
         id: `wctx_${passages.length + 1}`,
         url: page.url,
         title: page.title || page.url,
-        excerpt: slice.slice(0, 520),
+        excerpt: slice.slice(0, WEB_SEARCH_DEFAULTS.excerptChars),
         relevanceScore,
         matchedTerms: matched
       });
@@ -287,7 +320,7 @@ export function detectWebGroundingNeed(
   for (const kw of explicitKeywords) {
     const idx = lower.indexOf(kw);
     if (idx !== -1) {
-      const remainder = lower.slice(idx + kw.length).trim();
+      const remainder = trimmedPrompt.slice(idx + kw.length).trim();
       return {
         trigger: true,
         reason: 'explicit_search',
@@ -406,13 +439,31 @@ export function detectWebGroundingNeed(
     'stock price', 'price of bitcoin', 'crypto price', 'is it true that', 'fact check'
   ];
 
-  for (const term of factualTerms) {
+  for (const term of [...factualTerms, ...WEB_SEARCH_DEFAULTS.liveTriggerTerms]) {
     if (lower.includes(term)) {
       return {
         trigger: true,
         reason: 'factual_inquiry',
-        suggestedQuery: cleanAlphanumericSearchQuery(trimmedPrompt).slice(0, 200) || trimmedPrompt
+        suggestedQuery: trimmedPrompt.slice(0, 200)
       };
+    }
+  }
+
+  const currentInfoTerms = [
+    'latest', 'currently', 'current version', 'current status', 'right now',
+    'as of ', 'recent ', 'recently', 'newest', 'updated version', 'release notes',
+    'latest release', 'new release', 'what changed in', 'who is the current',
+    'who is currently', 'what is the current', "what's the current"
+  ];
+  if (!lower.includes('how are you')) {
+    for (const term of currentInfoTerms) {
+      if (lower.includes(term)) {
+        return {
+          trigger: true,
+          reason: 'factual_inquiry',
+          suggestedQuery: trimmedPrompt.slice(0, 200)
+        };
+      }
     }
   }
 

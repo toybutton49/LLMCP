@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Cpu,
   FolderSearch,
   Loader2,
   Play,
@@ -28,6 +29,7 @@ interface TtsStatusResponse {
   defaultVoice: string;
   defaultSpeed: number;
   ttlSeconds?: number;
+  lastSampleRate?: number;
   modelsDirectory: string;
   error?: string;
   action?: string;
@@ -56,6 +58,7 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
   onUpdateTtsSettings
 }) => {
   const [isScanning, setIsScanning] = useState(false);
+  const [isPreloading, setIsPreloading] = useState(false);
   const [statusState, setStatusState] = useState<TtsStatusResponse | null>(null);
   const [scanError, setScanError] = useState('');
 
@@ -129,6 +132,27 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
     });
   };
 
+  const handlePreload = async () => {
+    setIsPreloading(true);
+    setScanError('');
+    try {
+      const response = await fetch('/api/tts/warm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modelId: ttsModelId || undefined })
+      });
+      const result = await response.json() as { error?: string; action?: string };
+      if (!response.ok) {
+        throw new Error(result.action ? `${result.error} ${result.action}` : result.error || `Voice preload failed (${response.status}).`);
+      }
+      await refreshTtsStatus(false);
+    } catch (error) {
+      setScanError(error instanceof Error ? error.message : 'Local voice preload failed.');
+    } finally {
+      setIsPreloading(false);
+    }
+  };
+
   return (
     <div
       data-testid="tts-settings-card"
@@ -185,6 +209,22 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
                 : previewPlayer.status === 'playing'
                 ? 'Stop'
                 : 'Preview Voice'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handlePreload()}
+            disabled={!statusState?.available || isPreloading || isPreviewActive || statusState.loaded}
+            title="Load the local CPU voice model now so the first chat playback does not pay the model-load delay."
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950 hover:bg-zinc-800 text-xs font-mono text-zinc-300 transition-colors disabled:opacity-40 cursor-pointer"
+          >
+            {isPreloading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Cpu className="w-3.5 h-3.5 text-accent" />
+            )}
+            <span>
+              {isPreloading ? 'Loading model...' : statusState?.loaded ? 'Voice Loaded' : 'Preload Voice'}
             </span>
           </button>
           <button
@@ -264,7 +304,7 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
       </div>
 
       <div className="text-[11px] font-mono text-zinc-500 pt-1">
-        24 kHz PCM WAV · Loads only when invoked (Preview Voice or chat speaker button) ·{' '}
+        PCM WAV{statusState?.lastSampleRate ? ` (${(statusState.lastSampleRate / 1000).toLocaleString()} kHz)` : ''} · Use Preload Voice to load before chat playback ·{' '}
         {effectiveTtl === 0
           ? 'Unloads immediately after speech (0s TTL)'
           : `Unloads after ${effectiveTtl}s idle`}

@@ -1,14 +1,5 @@
-// Hot-Swappable Plugin & Tool Architecture Contracts
-import type {
-  DocumentChunk,
-  PluginDefinition,
-  RetrievalHit,
-  SimilarityMetricId,
-  ToolInvocationResult,
-  VaultExcerptHit,
-  VaultFileEntry,
-  MemoryFactInput
-} from '../utils/rag/ragTypes';
+// Registered built-in tool contracts.
+import type { PluginDefinition, ToolInvocationResult, MemoryFactInput } from '../utils/workspaceTypes';
 import type { WorkspaceMessage, WorkspaceSession } from '../data/seedData';
 
 export interface CallableToolProperty {
@@ -26,31 +17,18 @@ export interface CallableToolSchema {
   };
 }
 
-export interface ToolPromptEvalContext {
-  prompt: string;
-  lowerPrompt: string;
-  ragHits: RetrievalHit[];
-  vaultHits: VaultExcerptHit[];
-  providerId: string;
-}
-
 export interface ToolDirectCallContext {
-  vectorIndex: DocumentChunk[];
-  vaultFiles?: VaultFileEntry[];
-  distanceMetric?: SimilarityMetricId;
   providerId: string;
-  customPlugins?: PluginDefinition[];
   memories?: MemoryFactInput[];
   messagesBySession?: Record<string, WorkspaceMessage[]>;
   sessions?: WorkspaceSession[];
   currentSessionId?: string;
 }
 
-export interface HotSwappableToolPlugin {
+export interface RegisteredToolPlugin {
   definition: PluginDefinition;
   aliases?: string[];
   schema: CallableToolSchema;
-  evaluateForPrompt?: (ctx: ToolPromptEvalContext) => ToolInvocationResult | null;
   invokeDirect: (args: Record<string, unknown>, ctx: ToolDirectCallContext) => ToolInvocationResult;
 }
 

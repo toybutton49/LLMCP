@@ -1,15 +1,14 @@
-import { safeEvaluateArithmetic } from '../../utils/rag/promptAndMutations';
-import type { HotSwappableToolPlugin } from '../types';
+import { safeEvaluateArithmetic } from '../../utils/promptAndMutations';
+import type { RegisteredToolPlugin } from '../types';
 
-export const precisionCalculatorPlugin: HotSwappableToolPlugin = {
+export const precisionCalculatorPlugin: RegisteredToolPlugin = {
   definition: {
     id: 'precision_calculator',
     name: 'Calculator',
     category: 'Calculation',
     description: 'Evaluate a basic arithmetic expression deterministically.',
     parameterSummary: 'expression: string',
-    version: '1.0.0',
-    hotSwappable: true
+    version: '1.0.0'
   },
   aliases: ['calculator'],
   schema: {

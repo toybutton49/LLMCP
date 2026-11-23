@@ -1,17 +1,7 @@
-import {
-  LocalProviderId,
-  RagDocumentInput,
-  VaultFileEntry,
-  VaultExcerptHit,
-  RetrievalHit,
-  DocumentChunk,
-  MemoryFactInput,
-  PluginDefinition,
-  SimilarityMetricId,
-  ToolInvocationResult,
-  CallableToolSchema
-} from '../utils/rag';
+import { LocalProviderId, MemoryFactInput, ToolInvocationResult } from '../utils/workspaceTypes';
+import { CallableToolSchema } from '../tools';
 import { WorkspaceSession, WorkspaceMessage } from '../data/seedData';
+import type { VectorProbeHit, VectorProbeSummary } from '../utils/memory/octoVectorTypes';
 
 export type OrchestratorStage =
   | 'idle'
@@ -48,20 +38,16 @@ export interface PipelineTrace {
   tokenBreakdown: {
     systemTokens: number;
     userTokens: number;
-    ragTokens: number;
-    fileTokens: number;
     completionTokens: number;
     totalTokens: number;
     headroomPct: number;
   };
   toolsExecuted: number;
-  citationsCount: number;
   error?: string;
 }
 
 export interface PromptIntakeInput {
   rawText: string;
-  activeFileNames?: string[];
 }
 
 export interface PromptIntakeOutput {
@@ -76,42 +62,30 @@ export interface ContextAssemblyInput {
   session: WorkspaceSession;
   historyMessages: WorkspaceMessage[];
   memories: MemoryFactInput[];
-  ragDocuments: RagDocumentInput[];
-  vaultFiles: VaultFileEntry[];
-  customPlugins: PluginDefinition[];
   toolResults?: ToolInvocationResult[];
   messagesBySession?: Record<string, WorkspaceMessage[]>;
   sessions?: WorkspaceSession[];
   probedMemoryContext?: string;
+  probedMemoryHits?: VectorProbeHit[];
+  memoryProbeSummary?: VectorProbeSummary;
   relevantMemoryIds?: string[];
   skipLocalMemoryProbe?: boolean;
-  precomputedRagHits?: RetrievalHit[];
-  precomputedVaultHits?: VaultExcerptHit[];
   maxContextTokens?: number;
   maxGenerationTokens?: number;
-  chunkSize?: number;
-  chunkOverlap?: number;
-  similarityMetric?: SimilarityMetricId;
-  minSimilarityScore?: number;
-  topK?: number;
-  hybridDenseWeight?: number;
 }
 
 export interface AssembledContextOutput {
   composedSystemPrompt: string;
   globalDirectivesCount: number;
   globalUserPromptsCount: number;
-  ragMatches: RetrievalHit[];
-  vaultMatches: VaultExcerptHit[];
-  probedMemoryHits?: unknown[];
+  probedMemoryHits: VectorProbeHit[];
+  memoryProbeSummary?: VectorProbeSummary;
   probedMemoryContext: string;
   skipLocalMemoryProbe: boolean;
   callableToolSchemas: CallableToolSchema[];
   tokenBudget: {
     directivesTokens: number;
     chatHistoryTokens: number;
-    ragTokens: number;
-    fileTokens: number;
     toolSchemasTokens: number;
     promptTokens: number;
     totalAssembledTokens: number;
@@ -131,9 +105,6 @@ export interface ToolDispatchInput {
   prompt: string;
   enabledPluginIds: string[];
   webSearchEnabled?: boolean;
-  customPlugins?: PluginDefinition[];
-  ragDocuments?: RagDocumentInput[];
-  vaultFiles?: VaultFileEntry[];
   activeProviderId?: LocalProviderId;
   parallelExecution?: boolean;
   timeoutMs?: number;
@@ -145,22 +116,6 @@ export interface ToolDispatchOutput {
   executedCount: number;
   failedCount: number;
   citationsSummary: string;
-}
-
-export interface KnowledgeIndexingInput {
-  documents: RagDocumentInput[];
-  files: VaultFileEntry[];
-  chunkSize: number;
-  chunkOverlap: number;
-  similarityMetric: SimilarityMetricId;
-}
-
-export interface KnowledgeIndexingOutput {
-  totalDocs: number;
-  totalFiles: number;
-  totalChunks: number;
-  indexBuildTimeMs: number;
-  metric: SimilarityMetricId;
 }
 
 export interface InferenceRoutingInput {
@@ -217,8 +172,7 @@ export interface OrchestratorDiagnosticReport {
     intake: { status: StageStatus; estimatedTokens: number; details?: string };
     context: { status: StageStatus; estimatedTokens: number; details?: string };
     tool: { status: StageStatus; availableCount: number; activeCount: number; details?: string };
-    knowledge: { status: StageStatus; indexedDocs: number; indexedFiles: number; details?: string };
-    memory: { status: StageStatus; defaultTemplatesCount: number; details?: string };
+    memory: { status: StageStatus; details?: string };
     analytics: { status: StageStatus; details?: string };
     storage: { status: StageStatus; schemaKeysCount: number; details?: string };
     inference: { status: StageStatus; provider: LocalProviderId; model: string; details?: string };

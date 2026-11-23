@@ -9,6 +9,7 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
+import { SECURITY_DEFAULTS } from '../../data/runtimeDefaults';
 
 interface SecurityAndSnapshotsSettingsProps {
   storagePath: string;
@@ -169,7 +170,7 @@ export const SecurityAndSnapshotsSettings: React.FC<SecurityAndSnapshotsSettings
               <span>Local Database Storage</span>
             </h2>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-              JSON file storing chats, memories, personas, and settings. File Repo settings are located under Knowledge.
+              JSON file storing chats, memories, and settings.
             </p>
           </div>
         </div>
@@ -255,10 +256,10 @@ export const SecurityAndSnapshotsSettings: React.FC<SecurityAndSnapshotsSettings
 
           <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 space-y-3">
             <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-              AES-256-GCM Encrypted Snapshot
+              {SECURITY_DEFAULTS.vaultAlgorithm} Encrypted Snapshot
             </div>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Encrypt your entire database with an AES-256-GCM key derived via PBKDF2 (100,000 rounds).
+              Encrypt your entire database with an {SECURITY_DEFAULTS.vaultAlgorithm} key derived via PBKDF2 ({SECURITY_DEFAULTS.pbkdf2Iterations.toLocaleString()} rounds).
             </p>
             <div className="flex items-center gap-2">
               <input
@@ -278,7 +279,7 @@ export const SecurityAndSnapshotsSettings: React.FC<SecurityAndSnapshotsSettings
               </button>
             </div>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Restore replaces the database. Original File Repo files are not included in the snapshot.
+              Restore replaces the database with the snapshot contents.
             </p>
             <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400">
               Encrypted Snapshot File
@@ -321,7 +322,7 @@ export const SecurityAndSnapshotsSettings: React.FC<SecurityAndSnapshotsSettings
         onClose={() => setConfirmRestore(false)}
         onConfirm={() => { void handleEncryptedRestore(); }}
         title="Restore encrypted snapshot?"
-        description="This replaces the current database. Back up current changes first. Original File Repo files are not restored."
+        description="This replaces the current database. Back up current changes first."
         itemName={encryptedFile?.name}
         confirmLabel="Restore"
       />

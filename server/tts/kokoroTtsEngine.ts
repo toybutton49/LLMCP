@@ -28,6 +28,7 @@ export interface TtsStatusSnapshot {
   defaultVoice: string;
   defaultSpeed: number;
   ttlSeconds: number;
+  lastSampleRate?: number;
   modelsDirectory: string;
   error?: string;
   action?: string;
@@ -64,12 +65,13 @@ interface WorkerSynthResponse {
 }
 
 let loadedModelId: string | null = null;
+let lastSampleRate: number | undefined;
 let ttsWorker: Worker | null = null;
 let nextRequestId = 0;
 const pendingWorkerRequests = new Map<
   number,
   {
-    resolve: (res: Required<Pick<WorkerSynthResponse, 'wavArrayBuffer' | 'sampleRate' | 'durationMs' | 'synthMs'>>) => void;
+    resolve: (res: WorkerSynthResponse) => void;
     reject: (err: Error) => void;
   }
 >();
@@ -172,13 +174,8 @@ function getOrCreateTtsWorker(): Worker {
     if (pendingWorkerRequests.size === 0) {
       worker.unref();
     }
-    if (msg.ok && msg.wavArrayBuffer && typeof msg.sampleRate === 'number') {
-      entry.resolve({
-        wavArrayBuffer: msg.wavArrayBuffer,
-        sampleRate: msg.sampleRate,
-        durationMs: msg.durationMs ?? 0,
-        synthMs: msg.synthMs ?? 1
-      });
+    if (msg.ok) {
+      entry.resolve(msg);
     } else {
       entry.reject(new Error(msg.error || 'Kokoro worker synthesis failed.'));
     }
@@ -229,12 +226,44 @@ function runWorkerSynthesis(payload: {
   const id = ++nextRequestId;
   worker.ref();
   return new Promise((resolve, reject) => {
-    pendingWorkerRequests.set(id, { resolve, reject });
+    pendingWorkerRequests.set(id, {
+      resolve: (response) => {
+        if (!response.wavArrayBuffer || typeof response.sampleRate !== 'number') {
+          reject(new Error('Kokoro worker returned an incomplete audio response.'));
+          return;
+        }
+        resolve({
+          wavArrayBuffer: response.wavArrayBuffer,
+          sampleRate: response.sampleRate,
+          durationMs: response.durationMs ?? 0,
+          synthMs: response.synthMs ?? 1
+        });
+      },
+      reject
+    });
     worker.postMessage({
       type: 'synthesize',
       id,
       ...payload
     });
+  });
+}
+
+function runWorkerWarm(payload: {
+  modelsRoot: string;
+  modelId: string;
+  dtype: DiscoveredTtsModel['dtype'];
+  maxThreads: number;
+}): Promise<number> {
+  const worker = getOrCreateTtsWorker();
+  const id = ++nextRequestId;
+  worker.ref();
+  return new Promise((resolve, reject) => {
+    pendingWorkerRequests.set(id, {
+      resolve: (response) => resolve(response.synthMs ?? 1),
+      reject
+    });
+    worker.postMessage({ type: 'warm', id, ...payload });
   });
 }
 
@@ -295,6 +324,7 @@ export function getTtsStatus(
       defaultVoice: resolvedVoice,
       defaultSpeed: resolvedSpeed,
       ttlSeconds: resolvedTtl,
+      ...(lastSampleRate ? { lastSampleRate } : {}),
       modelsDirectory
     };
   } catch (error) {
@@ -312,6 +342,41 @@ export function getTtsStatus(
       action: `Place ${TTS_DEFAULTS.modelId} ONNX files inside ${modelsDirectory} and click Scan.`
     };
   }
+}
+
+export function warmTtsEngine(params: {
+  modelId?: string;
+  ttlSeconds?: number;
+} = {}): Promise<{ modelId: string; ttlSeconds: number; loadMs: number }> {
+  const effectiveTtl = resolveTtlSeconds(params.ttlSeconds);
+  const runTask = async () => {
+    activeSynthesisCount += 1;
+    cancelIdleUnload();
+    try {
+      const modelsRoot = ensureModelsDirectory();
+      const model = resolveLocalTtsModel(params.modelId, modelsRoot);
+      const loadMs = await runWorkerWarm({
+        modelsRoot,
+        modelId: model.id,
+        dtype: model.dtype,
+        maxThreads: APP_ENV.auxiliaryMaxThreads
+      });
+      loadedModelId = model.id;
+      return { modelId: model.id, ttlSeconds: effectiveTtl, loadMs };
+    } finally {
+      activeSynthesisCount = Math.max(0, activeSynthesisCount - 1);
+      if (activeSynthesisCount === 0 && loadedModelId) {
+        scheduleIdleUnload(effectiveTtl);
+      }
+    }
+  };
+
+  const pending = synthQueue.then(runTask, runTask);
+  synthQueue = pending.then(
+    () => undefined,
+    () => undefined
+  );
+  return pending;
 }
 
 export async function synthesizeSpeechWav(params: {
@@ -351,6 +416,7 @@ export async function synthesizeSpeechWav(params: {
         maxThreads: APP_ENV.auxiliaryMaxThreads
       });
       loadedModelId = model.id;
+      lastSampleRate = workerResult.sampleRate;
       const wavBuffer = Buffer.from(workerResult.wavArrayBuffer);
       return {
         wavBuffer,

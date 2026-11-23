@@ -1,39 +1,23 @@
 import React, { useState } from 'react';
-import {
-  Wrench,
-  Globe,
-  Plus,
-  Trash2,
-  FileCode2
-} from 'lucide-react';
-import {
-  AVAILABLE_PLUGINS,
-  PluginDefinition
-} from '../../utils/rag';
-import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
+import { Wrench, Globe } from 'lucide-react';
+import { AVAILABLE_PLUGINS } from '../../tools';
 
 interface ChatToolsTabProps {
   enabledPluginIds: string[];
   webSearchEnabled?: boolean;
   onToggleWebSearch?: () => void;
-  customPlugins: PluginDefinition[];
   onTogglePlugin: (pluginId: string) => void;
   onSetAllPlugins?: (pluginIds: string[]) => void;
   onSetEnabledPlugins?: (pluginIds: string[]) => void;
-  onAddCustomPlugin?: (plugin: PluginDefinition) => void;
-  onDeleteCustomPlugin?: (pluginId: string) => void;
 }
 
 export const ChatToolsTab: React.FC<ChatToolsTabProps> = ({
   enabledPluginIds,
   webSearchEnabled = true,
   onToggleWebSearch,
-  customPlugins,
   onTogglePlugin,
   onSetAllPlugins,
-  onSetEnabledPlugins,
-  onAddCustomPlugin,
-  onDeleteCustomPlugin
+  onSetEnabledPlugins
 }) => {
   const applyPluginList = (ids: string[]) => {
     if (onSetAllPlugins) onSetAllPlugins(ids);
@@ -41,57 +25,15 @@ export const ChatToolsTab: React.FC<ChatToolsTabProps> = ({
   };
 
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
-  const [toolToDelete, setToolToDelete] = useState<PluginDefinition | null>(null);
 
-  const [showCustomToolForm, setShowCustomToolForm] = useState(false);
-  const [customToolName, setCustomToolName] = useState('');
-  const [customToolDesc, setCustomToolDesc] = useState('');
-  const [customToolTemplate, setCustomToolTemplate] = useState(
-    'Executed custom tool on input: {{prompt}}'
+  const allTools = AVAILABLE_PLUGINS.filter(
+    (plugin) => !['agent_file_ops', 'vector_rag_search', 'file_ops'].includes(plugin.id)
   );
-
-  const allTools = [...AVAILABLE_PLUGINS, ...customPlugins];
   const categories = ['ALL', ...Array.from(new Set(allTools.map((p) => p.category)))];
 
   const filteredTools = allTools.filter(
     (tool) => selectedCategory === 'ALL' || tool.category === selectedCategory
   );
-
-  const handleCreateCustomTool = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customToolName.trim() || !onAddCustomPlugin) return;
-    const rawLower = customToolName.trim().toLowerCase();
-    let slug = '';
-    let prevUnderscore = false;
-    for (let i = 0; i < rawLower.length; i++) {
-      const code = rawLower.charCodeAt(i);
-      const isAlphaNum =
-        (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
-      if (isAlphaNum) {
-        slug += rawLower[i];
-        prevUnderscore = false;
-      } else if (!prevUnderscore && slug.length > 0) {
-        slug += '_';
-        prevUnderscore = true;
-      }
-    }
-    if (slug.endsWith('_')) slug = slug.slice(0, -1);
-    const id = `custom_${slug || 'tool'}`;
-    onAddCustomPlugin({
-      id,
-      name: customToolName.trim(),
-      category: 'Utility',
-      description:
-        customToolDesc.trim() ||
-        'Custom tool sent with the prompt when enabled so Octopus can invoke it.',
-      parameterSummary: 'input: string',
-      responseTemplate: customToolTemplate.trim() || 'Executed custom tool: {{prompt}}',
-      isCustom: true
-    });
-    setCustomToolName('');
-    setCustomToolDesc('');
-    setShowCustomToolForm(false);
-  };
 
   return (
     <div className="space-y-5">
@@ -114,16 +56,6 @@ export const ChatToolsTab: React.FC<ChatToolsTabProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          {onAddCustomPlugin && (
-            <button
-              type="button"
-              onClick={() => setShowCustomToolForm((prev) => !prev)}
-              className="px-3 py-1.5 rounded-md text-xs font-semibold bg-accent text-zinc-950 inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{showCustomToolForm ? 'Close Builder' : 'Create Custom Tool'}</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={() =>
@@ -147,54 +79,11 @@ export const ChatToolsTab: React.FC<ChatToolsTabProps> = ({
         </div>
       </div>
 
-      {showCustomToolForm && (
-        <form
-          onSubmit={handleCreateCustomTool}
-          className="p-4 rounded-lg border border-accent bg-zinc-900/70 space-y-3"
-        >
-          <div className="text-sm font-semibold text-zinc-100">
-            Create Custom Tool
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input
-              type="text"
-              value={customToolName}
-              onChange={(e) => setCustomToolName(e.target.value)}
-              placeholder="Tool Name (e.g. SQL Formatter)"
-              className="px-3.5 py-2 text-sm rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-100 focus-accent"
-            />
-            <input
-              type="text"
-              value={customToolDesc}
-              onChange={(e) => setCustomToolDesc(e.target.value)}
-              placeholder="Describe when Octopus should use this tool"
-              className="px-3.5 py-2 text-sm rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-100 focus-accent"
-            />
-          </div>
-          <div className="flex items-center gap-2.5">
-            <input
-              type="text"
-              value={customToolTemplate}
-              onChange={(e) => setCustomToolTemplate(e.target.value)}
-              placeholder="Output template (use {{prompt}})"
-              className="flex-1 px-3.5 py-2 text-sm font-mono rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-100 focus-accent"
-            />
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-lg bg-accent text-zinc-950 text-xs font-semibold cursor-pointer"
-            >
-              Save Tool
-            </button>
-          </div>
-        </form>
-      )}
-
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {filteredTools.map((tool) => {
           const isBuiltInWeb = tool.id === 'web_search' || tool.id === 'live_search';
           const isEnabled = isBuiltInWeb ? Boolean(webSearchEnabled) : enabledPluginIds.includes(tool.id);
           const isWeb = tool.category === 'Web & Research';
-          const isRepo = tool.category === 'File Repo';
 
           return (
             <div
@@ -212,8 +101,6 @@ export const ChatToolsTab: React.FC<ChatToolsTabProps> = ({
                   <div className="flex items-center gap-2.5 min-w-0">
                     {isWeb ? (
                       <Globe className="w-4 h-4 text-accent shrink-0" />
-                    ) : isRepo ? (
-                      <FileCode2 className="w-4 h-4 text-accent shrink-0" />
                     ) : (
                       <Wrench className="w-4 h-4 text-accent shrink-0" />
                     )}
@@ -257,17 +144,6 @@ export const ChatToolsTab: React.FC<ChatToolsTabProps> = ({
                         {isEnabled ? 'Enabled' : 'Off'}
                       </button>
                     )}
-                    {tool.isCustom && onDeleteCustomPlugin && (
-                      <button
-                        type="button"
-                        onClick={() => setToolToDelete(tool)}
-                        aria-label={`Delete ${tool.name}`}
-                        title={`Delete ${tool.name}`}
-                        className="p-1 text-zinc-400 hover:text-rose-500 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
                   </div>
                 </div>
 
@@ -280,20 +156,6 @@ export const ChatToolsTab: React.FC<ChatToolsTabProps> = ({
         })}
       </div>
 
-      <ConfirmDeleteModal
-        isOpen={!!toolToDelete}
-        onClose={() => setToolToDelete(null)}
-        onConfirm={() => {
-          if (toolToDelete && onDeleteCustomPlugin) {
-            onDeleteCustomPlugin(toolToDelete.id);
-            setToolToDelete(null);
-          }
-        }}
-        title="Delete Custom Tool?"
-        description="Are you sure you want to delete this custom tool? It will be removed from your active plugins."
-        itemName={toolToDelete?.name}
-        confirmLabel="Delete"
-      />
     </div>
   );
 };

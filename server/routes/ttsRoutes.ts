@@ -2,10 +2,10 @@
 import type { Express } from 'express';
 import { TTS_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { toAppErrorPayload } from '../../src/utils/appErrors';
-import { sanitizeJsonObject } from '../../src/utils/rag';
+import { sanitizeJsonObject } from '../../src/utils/endpointSecurity';
 import { serverLogger } from '../config/logger';
 import type { LocalDatabaseSchema } from '../db/localDatabase';
-import { getTtsStatus, synthesizeSpeechWav } from '../tts/kokoroTtsEngine';
+import { getTtsStatus, synthesizeSpeechWav, warmTtsEngine } from '../tts/kokoroTtsEngine';
 
 export function registerTtsRoutes(
   app: Express,
@@ -35,6 +35,36 @@ export function registerTtsRoutes(
         localDb.engineSettings.modelTtlSeconds
       )
     );
+  });
+
+  app.post('/api/tts/warm', async (req, res) => {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      res.status(400).json({ error: 'Request body must be a JSON object.' });
+      return;
+    }
+    const localDb = getLocalDb();
+    const body = sanitizeJsonObject(req.body as Record<string, unknown>);
+    const modelId = typeof body.modelId === 'string' && body.modelId.trim()
+      ? body.modelId.trim()
+      : localDb.engineSettings.ttsModelId;
+    try {
+      const result = await warmTtsEngine({
+        modelId,
+        ttlSeconds: localDb.engineSettings.modelTtlSeconds
+      });
+      serverLogger.info('inference', 'tts.warm.complete', result);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, ...result });
+    } catch (error) {
+      serverLogger.error('inference', 'tts.warm.failed', error);
+      res.status(503).json(
+        toAppErrorPayload(error, {
+          code: 'TTS_UNAVAILABLE',
+          feature: 'Local Text-to-Speech',
+          action: 'Verify the local Kokoro-82M ONNX model is present in ./models and retry.'
+        })
+      );
+    }
   });
 
   app.post('/api/tts/speak', async (req, res) => {

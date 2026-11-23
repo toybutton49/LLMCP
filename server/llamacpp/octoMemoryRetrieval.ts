@@ -1,8 +1,7 @@
-import { MEMORY_PROBE_DEFAULTS, RAG_DEFAULTS } from '../../src/data/runtimeDefaults';
-import {
-  estimateTokenCount,
-  type RagDocumentInput
-} from '../../src/utils/rag';
+import { APP_ENV } from '../config/env';
+import type { LocalDatabaseSchema } from '../db/localDatabase';
+import { MEMORY_EMBEDDING_DEFAULTS, MEMORY_PROBE_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { estimateTokenCount } from '../../src/utils/tokens';
 import { createCuid } from '../../src/utils/memory/cuid';
 import {
   ORIGIN_SCORE_MULTIPLIERS,
@@ -15,7 +14,56 @@ import type {
   VectorProbeOptions,
   VectorProbeResult
 } from '../../src/utils/memory/octoVectorTypes';
-import { embeddingRetrieval, type EmbeddingModel } from './embeddingRetrieval';
+import type { MemoryEmbeddingDocument } from '../../src/utils/memory/memoryVectorIndex';
+import { filterSupersededConversationChunks, isConversationSourceActive } from '../../src/utils/memory/octoVectorRecords';
+
+import {
+  embeddingRetrieval,
+  requireEmbeddingModel,
+  type EmbeddingModel
+} from './embeddingRetrieval';
+
+export async function probeWorkspaceMemory(
+  localDb: Pick<LocalDatabaseSchema, 'memoryEmbeddingConfig' | 'memories' | 'messagesBySession' | 'sessions'>,
+  options: VectorProbeOptions & {
+    currentSessionId?: string;
+    activeMessageIds?: string[];
+  }
+): Promise<VectorProbeResult> {
+  const query = options.query.trim();
+  if (!query) throw new Error('A nonempty query is required for Nomic memory retrieval.');
+  const config = localDb.memoryEmbeddingConfig;
+  const model = requireEmbeddingModel(String(config.embeddingModel || ''), 'Memory retrieval');
+  octoVectorDb.syncFromStores({
+    messagesBySession: localDb.messagesBySession,
+    memories: localDb.memories,
+    sessions: localDb.sessions
+  });
+  const dimensions = Math.max(
+    MEMORY_EMBEDDING_DEFAULTS.minEmbeddingDimensions,
+    Math.min(
+      MEMORY_EMBEDDING_DEFAULTS.maxEmbeddingDimensions,
+      Number(config.embeddingDimensions) || MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions
+    )
+  );
+  const batchSize = Math.max(
+    MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize,
+    Math.min(
+      MEMORY_EMBEDDING_DEFAULTS.maxEmbeddingBatchSize,
+      Number(config.embeddingBatchSize) || MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize
+    )
+  );
+  return probeOctoMemoryWithModel({
+    ...options,
+    query,
+    includeArchivedSessionId: options.currentSessionId,
+    activeSourceKeys: options.activeMessageIds?.map((id) => `turn:${options.currentSessionId}:${id}`),
+    maxTokens: Math.max(
+      1,
+      Math.min(4000, Number(options.maxTokens) || APP_ENV.memoryProbeMaxTokens)
+    )
+  }, model, dimensions, batchSize, undefined, config.normalizeEmbeddings !== false);
+}
 
 export async function probeOctoMemoryWithModel(
   options: VectorProbeOptions,
@@ -27,15 +75,17 @@ export async function probeOctoMemoryWithModel(
 ): Promise<VectorProbeResult> {
   const start = performance.now();
   const cleanQuery = options.query.trim();
-  const records = octoVectorDb.getAllRecords().filter((record) => {
+  const activeKeys = new Set(options.activeSourceKeys || []);
+  const records = filterSupersededConversationChunks(octoVectorDb.getAllRecords()).filter((record) => {
     if (isPrunedOrAbortedTurnText(record.text)) return false;
+    // Deactivated memory directives stay stored but are not injected as active rules.
+    if (record.recordType === 'memory_directive' && !record.sourceActive) return false;
     if (options.scope === 'memories' && record.recordType !== 'memory_directive') return false;
     if (options.scope === 'conversations' && record.recordType !== 'conversation_turn') return false;
-    if (options.scope === 'files' && record.recordType !== 'file_chunk') return false;
     if (options.excludeSessionId && record.sessionId === options.excludeSessionId) return false;
     if (options.includeArchivedSessionId &&
         record.sessionId === options.includeArchivedSessionId &&
-        options.activeSourceKeys?.includes(record.sourceKey)) return false;
+        isConversationSourceActive(record.sourceKey, activeKeys)) return false;
     return true;
   });
 
@@ -46,6 +96,7 @@ export async function probeOctoMemoryWithModel(
       model: model.fileName,
       dimensions,
       totalIndexedRecords: octoVectorDb.getAllRecords().length,
+      searchedRecords: cleanQuery ? records.length : 0,
       hits: [],
       formattedContext: '',
       estimatedTokens: 0,
@@ -54,7 +105,7 @@ export async function probeOctoMemoryWithModel(
   }
 
   // Each record must stay a single embedding chunk; cached vectors are stored per record, not per chunk.
-  const documents: RagDocumentInput[] = records.map((record) => ({
+  const documents: MemoryEmbeddingDocument[] = records.map((record) => ({
     id: record.cuid,
     title: record.title,
     category: record.originRole,
@@ -83,7 +134,6 @@ export async function probeOctoMemoryWithModel(
     chunkOverlap: 0,
     topK: records.length,
     minScore: 0,
-    metric: RAG_DEFAULTS.similarityMetric,
     hybridDenseWeight: options.hybridDenseWeight ?? MEMORY_PROBE_DEFAULTS.hybridDenseWeight,
     precomputedVectors,
     onIndexedVectors: (vectors) => {
@@ -148,12 +198,10 @@ export async function probeOctoMemoryWithModel(
   for (const hit of topHits) {
     const kind = hit.recordType === 'conversation_turn'
       ? `Turn | ${hit.sessionTitle || 'Chat'}`
-      : hit.recordType === 'file_chunk'
-        ? `File | ${hit.title}`
-        : `Directive | ${hit.title}`;
+      : `Directive | ${hit.title}`;
     const block = `[Octo Heart ${kind} | CUID:${hit.cuid} | score:${hit.hybridScore.toFixed(2)} | origin:${hit.originRole}]\n${hit.text}`;
     const blockTokens = estimateTokenCount(block);
-    if (tokenCount + blockTokens > maxTokens) break;
+    if (tokenCount + blockTokens > maxTokens) continue;
     context.push(block);
     tokenCount += blockTokens;
   }
@@ -164,6 +212,7 @@ export async function probeOctoMemoryWithModel(
     model: model.fileName,
     dimensions,
     totalIndexedRecords: octoVectorDb.getAllRecords().length,
+    searchedRecords: records.length,
     hits: topHits,
     formattedContext: context.join('\n\n'),
     estimatedTokens: tokenCount,

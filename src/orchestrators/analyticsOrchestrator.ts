@@ -1,10 +1,6 @@
 import { WorkspaceSession, WorkspaceMessage } from '../data/seedData';
-import {
-  RagDocumentInput,
-  VaultFileEntry,
-  MemoryFactInput,
-  estimateTokenCount
-} from '../utils/rag';
+import { MemoryFactInput } from '../utils/workspaceTypes';
+import { estimateTokenCount } from '../utils/tokens';
 
 export interface SessionUsageSummary {
   sessionId: string;
@@ -25,7 +21,6 @@ export interface WorkspaceAnalyticsReport {
   totalTokens: number;
   avgLatencyMs: number;
   avgTokensPerSecond: number;
-  knowledgeCorpusTokens: number;
   activeMemoryCount: number;
   sessionBreakdown: SessionUsageSummary[];
 }
@@ -33,7 +28,7 @@ export interface WorkspaceAnalyticsReport {
 /**
  * Analytics & Telemetry Arm Orchestrator:
  * Single source of truth for workspace usage calculations, token throughput,
- * latency aggregation, and corpus token metrics.
+ * latency aggregation, and memory counts.
  */
 export class AnalyticsOrchestrator {
   public readonly domain = 'usage_analytics';
@@ -42,8 +37,6 @@ export class AnalyticsOrchestrator {
   public computeWorkspaceAnalytics(params: {
     sessions: WorkspaceSession[];
     messagesBySession: Record<string, WorkspaceMessage[]>;
-    ragDocuments: RagDocumentInput[];
-    vaultFiles: VaultFileEntry[];
     memories: MemoryFactInput[];
     sessionFilterId?: string;
   }): WorkspaceAnalyticsReport {
@@ -113,14 +106,6 @@ export class AnalyticsOrchestrator {
     const avgTokensPerSecond =
       latencySum > 0 ? Math.round((totalTokens / (latencySum / 1000)) * 10) / 10 : 0;
 
-    let knowledgeCorpusTokens = 0;
-    for (const d of params.ragDocuments) {
-      knowledgeCorpusTokens += estimateTokenCount(d.content || '');
-    }
-    for (const f of params.vaultFiles) {
-      knowledgeCorpusTokens += f.tokenEstimate || estimateTokenCount(f.content || '');
-    }
-
     const activeMemoryCount = params.memories.filter((m) => m.isActive).length;
 
     return {
@@ -131,7 +116,6 @@ export class AnalyticsOrchestrator {
       totalTokens,
       avgLatencyMs,
       avgTokensPerSecond,
-      knowledgeCorpusTokens,
       activeMemoryCount,
       sessionBreakdown
     };
