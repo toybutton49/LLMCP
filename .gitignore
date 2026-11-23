@@ -4,13 +4,47 @@ dist/
 /server.js
 .vite/
 *.tsbuildinfo
-./dev/tests/ui-port.test.ts
-# Internal IP documentation, local test suite, and QA artifacts
+
+# Internal design, architecture, and IP documentation (local only)
+/.docs/
+/docs/
+/design/
+/mockups/
+*.fig
+*.sketch
+*.xd
+*.psd
+STRICT_IP_RULES.md
+
+# Tests, fixtures, test data, and QA artifacts (local only)
+/dev/
+/test/
+/tests/
+__tests__/
+__fixtures__/
+fixtures/
+test-data/
+testdata/
+*.test.ts
+*.test.tsx
+*.test.js
+*.test.mjs
+*.test.cjs
+*.spec.ts
+*.spec.tsx
+*.spec.js
+*.spec.mjs
+*.spec.cjs
 /.test-data/
 coverage/
 .playwright-cli/
 playwright-report/
 test-results/
+
+# Third-party runtime binaries (install llama.cpp separately)
+/llama.exe
+/llama-server.exe
+*.dll
 
 # Local editor, environment, and OS files
 .idea/
@@ -24,12 +58,9 @@ Desktop.ini
 *.crt
 *.key
 
-# Local workspace data and File Repo structure
-# (Upload clean .local-data/llmcp-db.json and empty .local-data/file-repo/ structure;
-#  ignore vector store, backups, uploaded files, and test sandboxes)
+# Local workspace data; keep only the empty File Repo directory marker.
 .local-data/*
 !.local-data/.gitkeep
-!.local-data/llmcp-db.json
 !.local-data/file-repo/
 .local-data/file-repo/*
 !.local-data/file-repo/.gitkeep
