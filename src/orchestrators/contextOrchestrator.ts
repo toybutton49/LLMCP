@@ -9,6 +9,7 @@ import {
   StageTelemetry
 } from './types';
 import { ToolOrchestrator } from './toolOrchestrator';
+import { selectPromptDirectives } from '../utils/memory/directiveSelection';
 
 /**
  * Context Window & Prompt Assembly Orchestrator:
@@ -35,19 +36,9 @@ export class ContextOrchestrator {
     const start = performance.now();
     const maxTokens = input.maxContextTokens || HARDWARE_DEFAULTS.contextSize;
 
-    // Select active memories for direct prompt context.
-    const injectedMemories = input.memories.filter((memory) => memory.isActive && memory.pinned);
-    const memorySelection = {
-      injectedMemories,
-      pinnedCount: injectedMemories.length,
-      dynamicCount: 0,
-      memoryTokens: injectedMemories.reduce(
-        (sum, memory) => sum + estimateTokenCount(`${memory.key}: ${memory.fact}`),
-        0
-      )
-    };
-
-    const effectiveMemories = memorySelection.injectedMemories;
+    // Every active directive applies; the prompt budget decides which are injected verbatim.
+    const memorySelection = selectPromptDirectives(input.memories);
+    const effectiveMemories = memorySelection.selected;
     const globalDirectives = effectiveMemories.filter(
       (m) =>
         m.promptType === 'system' ||
@@ -71,6 +62,7 @@ export class ContextOrchestrator {
     const webSearchEnabled = input.session.webSearchEnabled === true;
     const baseComposedPrompt = composeSystemInstruction({
       memories: effectiveMemories,
+      omittedDirectiveCount: memorySelection.omittedCount,
       toolResults: input.toolResults || [],
       probedMemoryContext: probedSnippet,
       webSearchEnabled
@@ -169,12 +161,12 @@ export class ContextOrchestrator {
         label: 'Context Window Assembly',
         status: isBudgetExceeded ? 'warn' : 'success',
         durationMs,
-        summary: `Assembled ~${totalAssembledTokens} tokens (${headroomPct}% headroom). Persistent memory is available via Nomic retrieval; ${effectiveMemories.length} pinned directive(s) are active.${evictedMessages.length > 0 ? ` Compacted ${evictedMessages.length} earlier message(s).` : ''}`,
+        summary: `Assembled ~${totalAssembledTokens} tokens (${headroomPct}% headroom). Persistent memory is available via Nomic retrieval; ${effectiveMemories.length} active directive(s) injected${memorySelection.omittedCount > 0 ? ` (${memorySelection.omittedCount} more reachable via memory_probe)` : ''}.${evictedMessages.length > 0 ? ` Compacted ${evictedMessages.length} earlier message(s).` : ''}`,
         details: {
           totalTokens: totalAssembledTokens,
           headroomPct,
           memoryRulesCount: effectiveMemories.length,
-          memoryPinnedCount: memorySelection.pinnedCount,
+          memoryOmittedCount: memorySelection.omittedCount,
           schemasCount: schemas.length,
           compactedMessagesCount: evictedMessages.length
         }

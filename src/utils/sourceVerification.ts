@@ -52,6 +52,14 @@ function extractDomainFromUrl(rawUrl: string): string {
   return cleaned.slice(0, domainEnd).toLowerCase();
 }
 
+/** Web tool runs are disclosed through the sources footer rather than as a separate tool badge. */
+export function isWebToolInvocation(tool: { pluginId: string; pluginName: string }): boolean {
+  return tool.pluginId === 'web_search' ||
+    tool.pluginId === 'web_fetch' ||
+    tool.pluginId === 'web_context' ||
+    tool.pluginName.toLowerCase().includes('web');
+}
+
 function parseWebToolSources(
   toolInvocations: NonNullable<WorkspaceMessage['toolInvocations']>
 ): ParsedSourceItem[] {
@@ -59,13 +67,7 @@ function parseWebToolSources(
   let sourceCounter = 0;
 
   for (const tool of toolInvocations) {
-    const isWeb =
-      tool.pluginId === 'web_search' ||
-      tool.pluginId === 'web_fetch' ||
-      tool.pluginId === 'web_context' ||
-      tool.pluginName.toLowerCase().includes('web');
-
-    if (!isWeb) continue;
+    if (!isWebToolInvocation(tool)) continue;
 
     const beforeToolItems = items.length;
     const blocks = tool.outputSummary.split('\n\n');

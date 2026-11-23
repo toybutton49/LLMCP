@@ -1,26 +1,21 @@
 import React, { useState, useMemo, useRef } from 'react';
 import {
   Shield,
-  User,
   Plus,
   Search,
   Download,
-  Upload,
-  Pin,
-  Sparkles,
-  CheckCircle2,
-  Trash2,
-  Filter
+  Upload
 } from 'lucide-react';
 import type { MemoryFactInput, MemoryCategory } from '../../utils/workspaceTypes';
 import { MemoryCard } from './MemoryCard';
 import { MemoryFormModal } from './MemoryFormModal';
+import { MemoryReindexButton } from './MemoryReindexButton';
 import {
   computeMemoryStats,
   exportMemoriesAsJson,
   parseAndValidateMemoriesJson,
   mergeMemories,
-  findDuplicateMemories
+  selectPromptDirectives
 } from '../../utils/memory';
 
 interface MemoriesPanelProps {
@@ -29,11 +24,10 @@ interface MemoriesPanelProps {
   onUpdateMemory: (id: string, updates: Partial<Omit<MemoryFactInput, 'id'>>) => void;
   onToggleMemory: (id: string) => void;
   onDeleteMemory: (id: string) => void;
-  onTogglePinMemory?: (id: string) => void;
   onImportMemories?: (imported: MemoryFactInput[]) => void;
 }
 
-type FilterCategory = 'all' | MemoryCategory | 'pinned';
+type FilterCategory = 'all' | MemoryCategory;
 
 export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
   memories,
@@ -41,7 +35,6 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
   onUpdateMemory,
   onToggleMemory,
   onDeleteMemory,
-  onTogglePinMemory,
   onImportMemories,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -51,24 +44,12 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const stats = useMemo(() => computeMemoryStats(memories), [memories]);
-
-  const handleTogglePin = (id: string) => {
-    if (onTogglePinMemory) {
-      onTogglePinMemory(id);
-    } else {
-      const target = memories.find((m) => m.id === id);
-      if (target) {
-        onUpdateMemory(id, { pinned: !target.pinned });
-      }
-    }
-  };
+  const promptSelection = useMemo(() => selectPromptDirectives(memories), [memories]);
 
   const filteredMemories = useMemo(() => {
     let list = memories;
 
-    if (selectedFilter === 'pinned') {
-      list = list.filter((m) => m.pinned);
-    } else if (selectedFilter !== 'all') {
+    if (selectedFilter !== 'all') {
       list = list.filter((m) => m.category === selectedFilter);
     }
 
@@ -127,16 +108,6 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleDeduplicate = () => {
-    const dupes = findDuplicateMemories(memories);
-    if (dupes.length === 0) {
-      setNotice('Memory hygiene clean: zero duplicates or conflicting directives found.');
-    } else {
-      setNotice(`Found ${dupes.length} potential duplicate(s) (e.g. "${dupes[0].duplicate.key}").`);
-    }
-    setTimeout(() => setNotice(null), 4000);
-  };
-
   return (
     <div className="space-y-5">
       {notice && (
@@ -155,19 +126,27 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
       {/* Stats Summary Bar */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60">
-          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Total Directives</div>
+          <div className="text-[0.75rem] font-medium text-zinc-500 dark:text-zinc-400">Total Directives</div>
           <div className="text-lg font-bold text-zinc-900 dark:text-zinc-100 mt-0.5">{stats.total}</div>
         </div>
         <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60">
-          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Active Directives</div>
+          <div className="text-[0.75rem] font-medium text-zinc-500 dark:text-zinc-400">Active Directives</div>
           <div className="text-lg font-bold text-accent mt-0.5">{stats.active}</div>
         </div>
         <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60">
-          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Pinned Directives</div>
-          <div className="text-lg font-bold text-zinc-900 dark:text-zinc-100 mt-0.5">{stats.pinned}</div>
+          <div
+            className="text-[0.75rem] font-medium text-zinc-500 dark:text-zinc-400"
+            title="Active directives injected into every prompt. Any beyond the prompt budget are retrieved on demand by memory_probe."
+          >
+            In Every Prompt
+          </div>
+          <div className="text-lg font-bold text-zinc-900 dark:text-zinc-100 mt-0.5">
+            {promptSelection.selected.length}
+            {promptSelection.omittedCount > 0 ? ` + ${promptSelection.omittedCount} via probe` : ''}
+          </div>
         </div>
         <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60">
-          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Active Tokens</div>
+          <div className="text-[0.75rem] font-medium text-zinc-500 dark:text-zinc-400">Active Tokens</div>
           <div className="text-lg font-bold text-zinc-900 dark:text-zinc-100 mt-0.5">~{stats.totalTokens}</div>
         </div>
       </div>
@@ -213,6 +192,13 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
             className="hidden"
           />
 
+          <MemoryReindexButton
+            onNotice={(text) => {
+              setNotice(text);
+              setTimeout(() => setNotice(null), 5000);
+            }}
+          />
+
           <button
             type="button"
             onClick={() => setIsFormOpen(true)}
@@ -236,18 +222,6 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
           }`}
         >
           All ({memories.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setSelectedFilter('pinned')}
-          className={`px-3 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer ${
-            selectedFilter === 'pinned'
-              ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 font-semibold'
-              : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-          }`}
-        >
-          <Pin className="w-3 h-3 text-accent" />
-          <span>Pinned ({stats.pinned})</span>
         </button>
         <button
           type="button"
@@ -337,8 +311,7 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
               memory={mem}
               onUpdate={onUpdateMemory}
               onToggle={onToggleMemory}
-              onTogglePin={handleTogglePin}
-              onDelete={onDeleteMemory}
+                  onDelete={onDeleteMemory}
             />
           ))}
         </div>

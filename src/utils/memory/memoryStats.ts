@@ -15,14 +15,12 @@ export function computeMemoryStats(memories: MemoryFactInput[]): MemoryStatsRepo
   };
 
   let active = 0;
-  let pinned = 0;
   let totalTokens = 0;
   let importanceSum = 0;
   const tagCounts = new Map<string, number>();
 
   for (const m of memories) {
     if (m.isActive) active++;
-    if (m.pinned) pinned++;
 
     const cat = m.category in byCategory ? m.category : 'preference';
     byCategory[cat]++;
@@ -49,7 +47,6 @@ export function computeMemoryStats(memories: MemoryFactInput[]): MemoryStatsRepo
   return {
     total: memories.length,
     active,
-    pinned,
     byCategory,
     totalTokens,
     avgImportance,
@@ -126,7 +123,6 @@ export function parseAndValidateMemoriesJson(jsonString: string): {
       category,
       promptType,
       isActive: item.isActive !== false,
-      pinned: Boolean(item.pinned),
       importance: typeof item.importance === 'number' ? Math.max(1, Math.min(5, item.importance)) : 3,
       tags: Array.isArray(item.tags) ? item.tags.map(String).filter(Boolean) : [],
       source: 'import',

@@ -7,27 +7,58 @@ import {
   ExternalLink,
   Copy,
   Check,
-  Search
+  Search,
+  Wrench
 } from 'lucide-react';
 import { WorkspaceMessage } from '../../data/seedData';
+import { CHAT_ACTIVITY_TEXT } from '../../data/chatUiText';
 import {
   analyzeMessageFactGrounding,
+  isWebToolInvocation,
   ParsedSourceItem
 } from '../../utils/sourceVerification';
+import { OctopusIcon } from '../layout/OctopusIcon';
+import { MemoryProbeChip } from './MemoryProbeChip';
 
 interface SourceVerificationDrawerProps {
   message: WorkspaceMessage;
+  isStreaming?: boolean;
+  /** Reasoning trace text; the toggle also shows while thinking streams before any text arrives. */
+  reasoningContent?: string;
+  showReasoning?: boolean;
+  reasoningStreaming?: boolean;
   onVerifyWithWeb?: (claimOrPrompt: string) => void;
 }
 
+/**
+ * Activity footer under each Octopus answer: reasoning toggle, web search chip, memory probe
+ * chips and other tool chips on one row, with the expanded reasoning trace and sources below.
+ */
 export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> = ({
   message,
+  isStreaming = false,
+  reasoningContent,
+  showReasoning = false,
+  reasoningStreaming = false,
   onVerifyWithWeb
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [reasoningOpen, setReasoningOpen] = useState(isStreaming);
   const [copiedSourceId, setCopiedSourceId] = useState<string | null>(null);
 
   const analysis = analyzeMessageFactGrounding(message);
+  const tools = message.toolInvocations || [];
+  const webTools = tools.filter((tool) => isWebToolInvocation(tool));
+  const otherTools = tools.filter((tool) => !isWebToolInvocation(tool));
+  // Older saved answers have no structured query; their summary is already labeled and quoted.
+  const webQueries = [...new Set(webTools.map((tool) => (tool.query?.trim() ? `"${tool.query.trim()}"` : tool.inputSummary.trim())).filter(Boolean))];
+  const webSourceCount = analysis.sources.filter((source) => source.sourceKind === 'web').length;
+  const memoryProbes = message.memoryProbes || [];
+  const showGroundingPill = webTools.length === 0 && !isStreaming;
+  const showActions = !isStreaming && (Boolean(onVerifyWithWeb) || analysis.sources.length > 0);
+  if (!showReasoning && webTools.length === 0 && memoryProbes.length === 0 && otherTools.length === 0 && isStreaming) {
+    return null;
+  }
 
   const handleCopyExcerpt = (item: ParsedSourceItem) => {
     const text = item.url ? `[${item.title}](${item.url})\n${item.excerpt}` : `[${item.title}]\n${item.excerpt}`;
@@ -57,55 +88,113 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
     }
   };
 
-  return (
-    <div className="mt-3 pt-2.5 border-t border-zinc-100 dark:border-zinc-800">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        {/* Grounding Status Pill */}
-        <div className="flex items-center gap-2">
-          <span
-            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium border ${getBadgeStyle()}`}
-          >
-            <span>{analysis.levelLabel}</span>
-          </span>
+  const chip = 'inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-full text-[0.75rem] border transition-colors';
 
-          {analysis.citationCount > 0 && (
-            <span className="text-xs text-zinc-400 tabular-nums">
-              {analysis.citationCount} source{analysis.citationCount === 1 ? '' : 's'}
+  return (
+    <div data-testid="response-activity-footer" className="mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800 space-y-2.5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          {showReasoning && (
+            <button
+              type="button"
+              onClick={() => setReasoningOpen((prev) => !prev)}
+              aria-expanded={reasoningOpen}
+              className={`${chip} font-medium cursor-pointer ${
+                reasoningOpen
+                  ? 'bg-accent/15 text-accent border-accent/40'
+                  : 'bg-zinc-100 dark:bg-zinc-800/70 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:border-accent/40'
+              }`}
+            >
+              <OctopusIcon className={`w-3.5 h-3.5 shrink-0 ${reasoningStreaming ? 'animate-pulse' : ''}`} />
+              <span>{reasoningStreaming ? CHAT_ACTIVITY_TEXT.reasoningStreaming : CHAT_ACTIVITY_TEXT.reasoning}</span>
+              {reasoningOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            </button>
+          )}
+
+          {webTools.length > 0 && (
+            <button
+              type="button"
+              data-testid="web-search-chip"
+              onClick={() => setIsOpen((prev) => !prev)}
+              disabled={analysis.sources.length === 0}
+              aria-expanded={isOpen}
+              title={CHAT_ACTIVITY_TEXT.webChipTitle(webQueries, webSourceCount)}
+              className={`${chip} bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 hover:border-emerald-500/60 cursor-pointer disabled:cursor-default`}
+            >
+              <Globe className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-medium">{CHAT_ACTIVITY_TEXT.webSearch}</span>
+              {webQueries.length > 0 && <span className="truncate max-w-[16rem]">{webQueries.join(', ')}</span>}
+              {webSourceCount > 0 && (
+                <span className="opacity-75 whitespace-nowrap tabular-nums">· {CHAT_ACTIVITY_TEXT.webSources(webSourceCount)}</span>
+              )}
+            </button>
+          )}
+
+          {memoryProbes.map((probe, i) => <MemoryProbeChip key={`probe_${i}`} probe={probe} />)}
+
+          {otherTools.map((tool, i) => (
+            <span
+              key={`tool_${i}`}
+              title={`${tool.inputSummary} -> ${tool.outputSummary}`}
+              className={`${chip} font-mono bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/25`}
+            >
+              <Wrench className="w-3 h-3 shrink-0" />
+              <span>{tool.pluginName}</span>
+              <span className="opacity-70">({CHAT_ACTIVITY_TEXT.toolDuration(tool.durationMs)})</span>
+            </span>
+          ))}
+
+          {showGroundingPill && (
+            <span className={`${chip} font-medium ${getBadgeStyle()}`}>
+              <span>{analysis.levelLabel}</span>
+              {analysis.citationCount > 0 && (
+                <span className="opacity-75 tabular-nums">· {CHAT_ACTIVITY_TEXT.webSources(analysis.citationCount)}</span>
+              )}
             </span>
           )}
         </div>
 
-        {/* Action Controls */}
-        <div className="flex items-center gap-1.5">
-          {onVerifyWithWeb && (
-            <button
-              type="button"
-              onClick={() => onVerifyWithWeb(message.content)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 transition-colors cursor-pointer"
-              title="Search the web for this response"
-            >
-              <Search className="w-3 h-3 text-accent shrink-0" />
-              <span>Verify with Web</span>
-            </button>
-          )}
+        {showActions && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onVerifyWithWeb && (
+              <button
+                type="button"
+                onClick={() => onVerifyWithWeb(message.content)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.75rem] font-medium bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 transition-colors cursor-pointer"
+                title={CHAT_ACTIVITY_TEXT.verifyWithWebTitle}
+              >
+                <Search className="w-3 h-3 text-accent shrink-0" />
+                <span>{CHAT_ACTIVITY_TEXT.verifyWithWeb}</span>
+              </button>
+            )}
 
-          {analysis.sources.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setIsOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium text-accent hover:bg-accent-subtle transition-colors cursor-pointer"
-            >
-              <span>{isOpen ? 'Hide Sources' : 'Inspect Sources'}</span>
-              {isOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-            </button>
-          )}
-        </div>
+            {analysis.sources.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setIsOpen((prev) => !prev)}
+                aria-expanded={isOpen}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.75rem] font-medium text-accent hover:bg-accent-subtle transition-colors cursor-pointer"
+              >
+                <span>{isOpen ? CHAT_ACTIVITY_TEXT.hideSources : CHAT_ACTIVITY_TEXT.inspectSources}</span>
+                {isOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Expanded Proof Details */}
+      {showReasoning && reasoningOpen && reasoningContent && (
+        <pre
+          data-testid="reasoning-trace"
+          className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 text-[0.75rem] font-mono text-zinc-600 dark:text-zinc-400 whitespace-pre-wrap max-h-60 overflow-y-auto leading-relaxed"
+        >
+          {reasoningContent}
+        </pre>
+      )}
+
       {isOpen && analysis.sources.length > 0 && (
-        <div className="mt-2.5 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 space-y-2.5 text-xs">
-          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-normal">
+        <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 space-y-2.5 text-xs">
+          <div className="text-[0.75rem] text-zinc-500 dark:text-zinc-400 leading-normal">
             {analysis.levelDescription}
           </div>
 
@@ -122,7 +211,7 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
                       {item.title}
                     </span>
                     {item.domain && (
-                      <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400">
+                      <span className="px-1.5 py-0.2 rounded text-[0.6875rem] font-mono bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400">
                         {item.domain}
                       </span>
                     )}
@@ -155,7 +244,7 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
                   </div>
                 </div>
 
-                <div className="text-[11px] text-zinc-600 dark:text-zinc-300 font-mono leading-relaxed bg-zinc-50 dark:bg-zinc-950 p-2 rounded border border-zinc-100 dark:border-zinc-800 whitespace-pre-wrap max-h-28 overflow-y-auto">
+                <div className="text-[0.75rem] text-zinc-600 dark:text-zinc-300 font-mono leading-relaxed bg-zinc-50 dark:bg-zinc-950 p-2 rounded border border-zinc-100 dark:border-zinc-800 whitespace-pre-wrap max-h-28 overflow-y-auto">
                   {item.excerpt}
                 </div>
               </div>

@@ -3,6 +3,7 @@ import { HARDWARE_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { buildCallableToolSchemas } from '../../src/tools';
 import { estimateActiveWindowUsage, type ActiveWindowUsage } from '../../src/utils/contextWindow';
 import { estimateTokenCount } from '../../src/utils/tokens';
+import { selectPromptDirectives } from '../../src/utils/memory/directiveSelection';
 import { MEMORY_PROBE_TOOL_SCHEMA } from '../../src/tools/memoryProbeSystemTool';
 import { APP_ENV } from '../config/env';
 
@@ -97,11 +98,7 @@ function estimateSessionFixedTokens(
   localDb: SessionContextDb,
   session: LocalDatabaseSchema['sessions'][number] | undefined
 ): number {
-  const pinnedMemTokens = Array.isArray(localDb.memories)
-    ? localDb.memories
-        .filter((m) => m.isActive && m.pinned)
-        .reduce((sum, m) => sum + estimateTokenCount(`${m.key}: ${m.fact}`), 0)
-    : 0;
+  const directiveTokens = Array.isArray(localDb.memories) ? selectPromptDirectives(localDb.memories).tokens : 0;
   const toolTokens = session
     ? estimateTokenCount(
         JSON.stringify(
@@ -114,7 +111,7 @@ function estimateSessionFixedTokens(
         )
       )
     : 0;
-  return pinnedMemTokens + toolTokens;
+  return directiveTokens + toolTokens;
 }
 
 // Raw usage (fixed overhead + recent history before trimming) drives context pressure

@@ -285,7 +285,7 @@ export const RuntimeLogsPanel: React.FC<RuntimeLogsPanelProps> = ({ logs: extern
 
       {serverError && <p role="status" className="text-xs text-red-500">{serverError}</p>}
 
-      <div className="max-h-72 overflow-y-auto rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-950 p-3 font-mono text-[11px] space-y-1.5">
+      <div className="max-h-72 overflow-y-auto rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-950 p-3 font-mono text-[0.75rem] space-y-1.5">
         {filteredLogs.length === 0 ? (
           <div className="text-zinc-500 py-8 text-center">
             No runtime events match the active filter.
@@ -300,13 +300,13 @@ export const RuntimeLogsPanel: React.FC<RuntimeLogsPanelProps> = ({ logs: extern
                 {formatTimeDisplay(log.timestamp)}
               </span>
               <span
-                className={`px-1.5 py-0.2 rounded border text-[9px] uppercase font-bold shrink-0 ${getLevelBadge(
+                className={`px-1.5 py-0.2 rounded border text-[0.6875rem] uppercase font-bold shrink-0 ${getLevelBadge(
                   log.level
                 )}`}
               >
                 {log.level}
               </span>
-              <span className="px-1.5 py-0.2 rounded bg-zinc-900 text-zinc-400 border border-zinc-800 text-[10px] shrink-0">
+              <span className="px-1.5 py-0.2 rounded bg-zinc-900 text-zinc-400 border border-zinc-800 text-[0.6875rem] shrink-0">
                 {log.subsystem}
               </span>
               <span className="text-zinc-200 break-all flex-1">{log.message}</span>

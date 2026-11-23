@@ -7,13 +7,15 @@ import {
   buildChatContextPayload,
   buildChatStreamRequestBody,
   buildModelLifecyclePreview,
+  buildOrchestrateTurnOptions,
   normalizeModelTtlSeconds,
   type UseChatControllerParams
 } from './modelLoadCommand';
 import { prepareRuntimeContextBudget } from './chatRetrieval';
 import { useChatSessionActions } from './chatSessionActions';
 import { useChatStreamingState } from './useChatStreamingState';
-import { parseChatStreamEvent, recordToolDispatchStages, recordTokenStreamingStage } from './chatStreamEvents';
+import { parseChatStreamEvent, readMemoryProbeRecord, recordToolDispatchStages, recordTokenStreamingStage } from './chatStreamEvents';
+import type { MemoryProbeRecord } from '../data/seedData';
 import { formatAppError } from '../utils/appErrors';
 export { buildModelLifecyclePreview, normalizeModelTtlSeconds } from './modelLoadCommand';
 
@@ -27,7 +29,7 @@ export function useChatController({
   const {
     isStreaming, setIsStreaming, streamingSessionId, setStreamingSessionId,
     streamingText, setStreamingText, streamingStatus, setStreamingStatus,
-    liveToolResults, setLiveToolResults, liveMemoryCandidate, setLiveMemoryCandidate,
+    liveToolResults, setLiveToolResults, liveMemoryProbes, setLiveMemoryProbes, liveMemoryCandidate, setLiveMemoryCandidate,
     liveMemoryHits, setLiveMemoryHits, liveMemoryProbeSummary, setLiveMemoryProbeSummary,
     liveMemorySessionId, setLiveMemorySessionId,
     streamAbortRef, streamCancelledByClearRef, handleStopStreaming, dismissMemoryCandidate
@@ -75,16 +77,16 @@ export function useChatController({
       }
       if (runtimeContext.notice) setStatusNotice(runtimeContext.notice, runtimeContext.noticeKind || 'warning');
       try {
-        turnPrep = await orchestrator.orchestrateTurn({
+        turnPrep = await orchestrator.orchestrateTurn(buildOrchestrateTurnOptions({
           rawPrompt: trimmedPrompt,
-          session: { ...activeSession, enabledPluginIds: effectivePluginIds },
+          session: activeSession,
+          enabledPluginIds: effectivePluginIds,
           messages: baseHistory,
-          memories: [],
+          memories,
           maxContextTokens: runtimeContext.effectiveContextTokens,
           temperature: effectiveTemp, topP, maxTokens, repeatPenalty,
-          activeProviderId: 'llamacpp',
           activeModelId: sessionModelId
-        });
+        }));
       } catch (prepErr) {
         if (streamAbortRef.current === abortController) streamAbortRef.current = null;
         setStatusNotice(formatAppError(prepErr), 'error');
@@ -103,6 +105,7 @@ export function useChatController({
       options?.onPrepared?.();
 
       const nextTitle = orchestrator.chatOrchestrator.deriveSessionTitle(activeSession.title, baseHistory.length, trimmedPrompt);
+      let resolvedTitle = nextTitle;
       setSessions((prev) =>
         orchestrator.chatOrchestrator.updateSessionInList(prev, targetSessionId, {
           title: nextTitle, messageCount: updatedHistory.length
@@ -114,6 +117,7 @@ export function useChatController({
       setStreamingText('');
       setStreamingStatus(`Warming up built-in server (${sessionModelId || 'local model'})...`);
       setLiveToolResults([]);
+      setLiveMemoryProbes([]);
       setLiveMemoryHits(turnPrep.assembledContext.probedMemoryHits || []);
       setLiveMemoryProbeSummary(turnPrep.assembledContext.memoryProbeSummary || null);
       const candidate = orchestrator.memoryOrchestrator.extractCandidate(trimmedPrompt, memories)?.candidate;
@@ -146,7 +150,8 @@ export function useChatController({
           temperature: effectiveTemp, topP, repeatPenalty, thinkingBudget,
           thinkingEnabled, reasoningEffort,
           maxTokens, ttlSeconds: effectiveTtl,
-          enabledPluginIds: effectivePluginIds, forceWebGrounding: Boolean(options?.forceWebGrounding)
+          enabledPluginIds: effectivePluginIds, forceWebGrounding: Boolean(options?.forceWebGrounding),
+          generateTitle: baseHistory.length === 0
         });
 
         const response = await fetch('/api/chat/stream', {
@@ -172,6 +177,7 @@ export function useChatController({
         let generationMs: number | undefined;
         let collectedTools: ToolInvocationResult[] = [];
         let memoryProbeCount = 0;
+        const memoryProbes: MemoryProbeRecord[] = [];
         let responseTruncated = false;
         const composeLiveDisplay = (thinking: string, content: string) =>
           thinking.trim() ? `<think>\n${thinking.trim()}\n</think>\n\n${content}` : content;
@@ -182,6 +188,11 @@ export function useChatController({
           if (parsed.type === 'status') {
             if (parsed.phase === 'memory_retrieval') {
               memoryProbeCount += 1;
+              const probe = readMemoryProbeRecord(parsed.memoryProbe);
+              if (probe) {
+                memoryProbes.push(probe);
+                setLiveMemoryProbes([...memoryProbes]);
+              }
               orchestrator.loggingOrchestrator.info('context', 'memory.probe.executed', String(parsed.message || ''));
             }
             if (typeof parsed.message === 'string' && parsed.message.trim()) {
@@ -226,6 +237,13 @@ export function useChatController({
                 collectedTools.push(incoming);
                 setLiveToolResults([...collectedTools]);
               }
+            }
+          } else if (parsed.type === 'title') {
+            const generatedTitle = typeof parsed.title === 'string' ? parsed.title.trim() : '';
+            // Only replace the provisional title; a chat renamed meanwhile keeps the user's name.
+            if (generatedTitle) {
+              resolvedTitle = generatedTitle;
+              setSessions((prev) => prev.map((s) => s.id === targetSessionId && s.title === nextTitle ? { ...s, title: generatedTitle } : s));
             }
           } else if (parsed.type === 'thinking') {
             if (firstTokenAt === null) firstTokenAt = Date.now();
@@ -293,7 +311,7 @@ export function useChatController({
           reasoningContent, modelId: sessionModelId, citationsSummary: finalCitations || 'Built-in server',
           latencyMs: finalLatency, generationMs, tokenCount: finalTokens,
           toolInvocations: collectedTools.length > 0 ? collectedTools : undefined,
-          truncated: responseTruncated
+          truncated: responseTruncated, memoryProbeCount, memoryProbes
         });
 
         orchestrator.loggingOrchestrator.info(
@@ -308,7 +326,7 @@ export function useChatController({
         );
         setSessions((prev) =>
           orchestrator.chatOrchestrator.updateSessionInList(prev, targetSessionId, {
-            title: nextTitle, messageCount: updatedHistory.length + 1
+            title: resolvedTitle, messageCount: updatedHistory.length + 1
           })
         );
       } catch (err) {
@@ -348,7 +366,7 @@ export function useChatController({
           );
           setSessions((prev) =>
             orchestrator.chatOrchestrator.updateSessionInList(prev, targetSessionId, {
-              title: nextTitle, messageCount: updatedHistory.length + 1
+              title: resolvedTitle, messageCount: updatedHistory.length + 1
             })
           );
         } else { setStatusNotice(formatAppError(err), 'error'); }
@@ -431,6 +449,7 @@ export function useChatController({
     streamingText: isCurrentSessionStreaming ? streamingText : '',
     streamingStatus: isCurrentSessionStreaming ? streamingStatus : '',
     liveToolResults: isCurrentSessionStreaming ? liveToolResults : [],
+    liveMemoryProbes: isCurrentSessionStreaming ? liveMemoryProbes : [],
     liveMemoryHits: liveMemorySessionId === activeSession.id ? liveMemoryHits : [],
     liveMemoryProbeSummary: liveMemorySessionId === activeSession.id ? liveMemoryProbeSummary : null,
     liveMemoryCandidate: liveMemoryCandidate?.sessionId === activeSession.id ? liveMemoryCandidate.candidate : null,

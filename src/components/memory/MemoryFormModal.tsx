@@ -6,8 +6,7 @@ import {
   User,
   Cpu,
   Lock,
-  Compass,
-  Pin
+  Compass
 } from 'lucide-react';
 import type { MemoryFactInput, MemoryCategory } from '../../utils/workspaceTypes';
 
@@ -26,7 +25,6 @@ export const MemoryFormModal: React.FC<MemoryFormModalProps> = ({
   const [category, setCategory] = useState<MemoryCategory>('system_directive');
   const [memKey, setMemKey] = useState('');
   const [memFact, setMemFact] = useState('');
-  const [pinned, setPinned] = useState(false);
   const [importance, setImportance] = useState(3);
   const [tagsText, setTagsText] = useState('');
   const [error, setError] = useState('');
@@ -52,7 +50,6 @@ export const MemoryFormModal: React.FC<MemoryFormModalProps> = ({
       category,
       promptType,
       isActive: true,
-      pinned,
       importance,
       tags: cleanTags,
       source: 'manual',
@@ -64,7 +61,6 @@ export const MemoryFormModal: React.FC<MemoryFormModalProps> = ({
     setCategory('system_directive');
     setMemKey('');
     setMemFact('');
-    setPinned(false);
     setImportance(3);
     setTagsText('');
     onClose();
@@ -126,7 +122,7 @@ export const MemoryFormModal: React.FC<MemoryFormModalProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+              <label className="block text-[0.75rem] font-medium text-zinc-400 mb-1">
                 Directive Topic
               </label>
               <input
@@ -138,7 +134,7 @@ export const MemoryFormModal: React.FC<MemoryFormModalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+              <label className="block text-[0.75rem] font-medium text-zinc-400 mb-1">
                 Category
               </label>
               <select
@@ -157,7 +153,7 @@ export const MemoryFormModal: React.FC<MemoryFormModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+            <label className="block text-[0.75rem] font-medium text-zinc-400 mb-1">
               Instructions / Fact Content
             </label>
             <textarea
@@ -171,7 +167,7 @@ export const MemoryFormModal: React.FC<MemoryFormModalProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+              <label className="block text-[0.75rem] font-medium text-zinc-400 mb-1">
                 Importance Level
               </label>
               <select
@@ -188,7 +184,7 @@ export const MemoryFormModal: React.FC<MemoryFormModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-zinc-400 mb-1">
+              <label className="block text-[0.75rem] font-medium text-zinc-400 mb-1">
                 Tags (Comma-separated)
               </label>
               <input
@@ -199,21 +195,6 @@ export const MemoryFormModal: React.FC<MemoryFormModalProps> = ({
                 className="w-full px-3 py-1.5 text-xs rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100"
               />
             </div>
-          </div>
-
-          <div className="flex items-center gap-2 pt-1">
-            <label className="flex items-center gap-2 cursor-pointer text-xs text-zinc-300">
-              <input
-                type="checkbox"
-                checked={pinned}
-                onChange={(e) => setPinned(e.target.checked)}
-                className="rounded text-accent"
-              />
-              <span className="flex items-center gap-1">
-                <Pin className="w-3 h-3 text-accent" />
-                <span>Pin Directive (Always inject into context window)</span>
-              </span>
-            </label>
           </div>
 
           <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">

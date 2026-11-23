@@ -5,11 +5,11 @@ import {
   Cpu,
   Calculator,
   ShieldCheck,
-  Brain,
   Activity,
   X
 } from 'lucide-react';
 import { PluginDefinition } from '../../utils/workspaceTypes';
+import { OctopusIcon } from '../layout/OctopusIcon';
 
 interface ToolToggleListProps {
   allPlugins: PluginDefinition[];
@@ -63,7 +63,7 @@ export const ToolToggleList: React.FC<ToolToggleListProps> = ({
       case 'security':
         return <ShieldCheck className="w-3.5 h-3.5 text-rose-500 shrink-0" />;
       case 'memory':
-        return <Brain className="w-3.5 h-3.5 text-violet-500 shrink-0" />;
+        return <OctopusIcon className="w-3.5 h-3.5 text-violet-500 shrink-0" />;
       case 'diagnostics':
         return <Activity className="w-3.5 h-3.5 text-accent shrink-0" />;
       default:
@@ -85,7 +85,7 @@ export const ToolToggleList: React.FC<ToolToggleListProps> = ({
           <span className="text-xs font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 truncate">
             Tools
           </span>
-          <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 shrink-0">
+          <span className="text-[0.75rem] font-mono text-zinc-500 dark:text-zinc-400 shrink-0">
             · {activeCount}/{optionalPlugins.length} Active
           </span>
         </div>
@@ -95,7 +95,7 @@ export const ToolToggleList: React.FC<ToolToggleListProps> = ({
             <button
               type="button"
               onClick={onEnableAll}
-              className="text-[11px] font-medium text-accent hover:underline cursor-pointer"
+              className="text-[0.75rem] font-medium text-accent hover:underline cursor-pointer"
             >
               All On
             </button>
@@ -104,7 +104,7 @@ export const ToolToggleList: React.FC<ToolToggleListProps> = ({
             <button
               type="button"
               onClick={onDisableAll}
-              className="text-[11px] font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+              className="text-[0.75rem] font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
             >
               All Off
             </button>
@@ -198,7 +198,7 @@ export const ToolToggleList: React.FC<ToolToggleListProps> = ({
                     <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate block">
                       {plugin.name}
                     </span>
-                    <p className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
+                    <p className="text-[0.6875rem] text-zinc-500 dark:text-zinc-400 truncate">
                       {isLocked ? 'Enabled by Memory for on-demand Nomic retrieval.' : plugin.description}
                     </p>
                   </div>
@@ -237,7 +237,7 @@ export const ToolToggleList: React.FC<ToolToggleListProps> = ({
       </div>
 
       {/* Simplified Footer Bar */}
-      <div className="px-3 py-1.5 border-t border-zinc-100 dark:border-zinc-800/80 bg-stone-50/70 dark:bg-zinc-950/60 rounded-b-2xl flex items-center justify-between text-[10px] font-mono text-zinc-500 dark:text-zinc-400">
+      <div className="px-3 py-1.5 border-t border-zinc-100 dark:border-zinc-800/80 bg-stone-50/70 dark:bg-zinc-950/60 rounded-b-2xl flex items-center justify-between text-[0.6875rem] font-mono text-zinc-500 dark:text-zinc-400">
         <span className="truncate">
           {optionalPlugins.length} Optional Domain Tools · Built-in inference server
         </span>

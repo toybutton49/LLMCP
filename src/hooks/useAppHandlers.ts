@@ -1,15 +1,26 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import type { MemoryEmbeddingConfig, MemoryFactInput, WorkspaceBranding } from '../utils/workspaceTypes';
 import { RUNTIME_DEFAULTS } from '../data/runtimeDefaults';
+import { DUPLICATE_DIRECTIVE_TEXT } from '../data/memoryUiText';
+import {
+  guardDirectiveSave,
+  requestDirectiveDuplicates,
+  type DirectiveDuplicateMatch
+} from '../utils/memory/directiveDuplicates';
 import { readMemoryEmbeddingConfigSource } from '../utils/legacyWorkspaceFields';
 import { sanitizeLoopbackEndpoint } from '../utils/endpointSecurity';
 import type { useWorkspaceState } from './useWorkspaceState';
 import { orchestrator } from '../orchestrators';
 
+export interface PendingDuplicateDirective {
+  directive: Omit<MemoryFactInput, 'id'>;
+  matches: DirectiveDuplicateMatch[];
+}
+
 /**
  * Application Domain Action Handlers:
  * Routes every domain mutation through its corresponding Arm Orchestrator
- * on the central Octopus Brain (`orchestrator.*`).
+ * on the central Octopus core (`orchestrator.*`).
  */
 export function useAppHandlers(
   ws: ReturnType<typeof useWorkspaceState>
@@ -22,12 +33,49 @@ export function useAppHandlers(
   );
 
   // Persistent memory handlers
-  const handleAddMemory = useCallback(
+  const [pendingDuplicate, setPendingDuplicate] = useState<PendingDuplicateDirective | null>(null);
+
+  const commitAddMemory = useCallback(
     (memInput: Omit<MemoryFactInput, 'id'>) => {
       ws.setMemories((prev) => orchestrator.memoryOrchestrator.addMemory(prev, memInput));
       ws.setStatusNotice(`Saved rule "${memInput.key}" to Persistent Memory.`, 'success');
     },
     [ws]
+  );
+
+  // Every save path runs through the Nomic near-duplicate check before the directive is stored.
+  const handleAddMemory = useCallback(
+    (memInput: Omit<MemoryFactInput, 'id'>) => {
+      ws.setStatusNotice(DUPLICATE_DIRECTIVE_TEXT.checking, 'info');
+      void guardDirectiveSave(memInput.fact, (fact) => requestDirectiveDuplicates(fact, undefined, fetch, memInput.key)).then((decision) => {
+        if (decision.kind === 'duplicate') {
+          setPendingDuplicate({ directive: memInput, matches: decision.matches });
+          return;
+        }
+        commitAddMemory(memInput);
+        if (decision.warning) ws.setStatusNotice(decision.warning, 'warning');
+      });
+    },
+    [ws, commitAddMemory]
+  );
+
+  const resolvePendingDuplicate = useCallback(
+    (choice: { kind: 'save' } | { kind: 'update'; memoryId: string } | { kind: 'cancel' }) => {
+      const pending = pendingDuplicate;
+      setPendingDuplicate(null);
+      if (!pending || choice.kind === 'cancel') return;
+      if (choice.kind === 'save') {
+        commitAddMemory(pending.directive);
+        return;
+      }
+      const existing = pending.matches.find((match) => match.memoryId === choice.memoryId);
+      ws.setMemories((prev) => orchestrator.memoryOrchestrator.updateMemory(prev, choice.memoryId, {
+        fact: pending.directive.fact,
+        isActive: true
+      }));
+      ws.setStatusNotice(DUPLICATE_DIRECTIVE_TEXT.updated(existing?.key || pending.directive.key), 'success');
+    },
+    [ws, pendingDuplicate, commitAddMemory]
   );
 
   const handleUpdateMemory = useCallback(
@@ -51,13 +99,6 @@ export function useAppHandlers(
     (id: string) => {
       ws.setMemories((prev) => orchestrator.memoryOrchestrator.deleteMemory(prev, id));
       ws.setStatusNotice('Memory rule deleted.', 'success');
-    },
-    [ws]
-  );
-
-  const handleTogglePinMemory = useCallback(
-    (id: string) => {
-      ws.setMemories((prev) => orchestrator.memoryOrchestrator.togglePin(prev, id));
     },
     [ws]
   );
@@ -167,9 +208,10 @@ export function useAppHandlers(
   return {
     handleUpdateBranding,
     handleAddMemory,
+    pendingDuplicate,
+    resolvePendingDuplicate,
     handleUpdateMemory,
     handleToggleMemory,
-    handleTogglePinMemory,
     handleImportMemories,
     handleDeleteMemory,
     handleExportWorkspaceJson,

@@ -84,7 +84,6 @@ export function registerMemoryProbeRoute(
           sessionTitle: hit.sessionTitle,
           cosineScore: hit.cosineScore,
           hybridScore: hit.hybridScore,
-          pinned: Boolean(hit.pinned),
           createdAt: hit.createdAt
         }))
       });

@@ -2,14 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
-  Cpu,
   FolderSearch,
   Loader2,
   Play,
   Square,
   Volume2
 } from 'lucide-react';
-import { GENERATION_DEFAULTS, RUNTIME_DEFAULTS, TTS_DEFAULTS } from '../../data/runtimeDefaults';
+import { RUNTIME_DEFAULTS, TTS_DEFAULTS } from '../../data/runtimeDefaults';
 import { useTtsPlayer } from '../../hooks/useTtsPlayer';
 import { KOKORO_VOICES, clampTtsSpeed } from '../../utils/ttsText';
 
@@ -39,7 +38,6 @@ interface TtsModelSettingsProps {
   ttsModelId: string;
   ttsVoice: string;
   ttsSpeed: number;
-  modelTtlSeconds?: number;
   onUpdateTtsSettings: (updates: {
     ttsModelId?: string;
     ttsVoice?: string;
@@ -54,11 +52,9 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
   ttsModelId,
   ttsVoice,
   ttsSpeed,
-  modelTtlSeconds,
   onUpdateTtsSettings
 }) => {
   const [isScanning, setIsScanning] = useState(false);
-  const [isPreloading, setIsPreloading] = useState(false);
   const [statusState, setStatusState] = useState<TtsStatusResponse | null>(null);
   const [scanError, setScanError] = useState('');
 
@@ -101,7 +97,7 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
 
   useEffect(() => {
     void refreshTtsStatus(false);
-  }, [refreshTtsStatus, ttsModelId, modelTtlSeconds]);
+  }, [refreshTtsStatus, ttsModelId]);
 
   useEffect(() => {
     if (previewPlayer.status === 'playing' || previewPlayer.status === 'idle') {
@@ -111,10 +107,7 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
 
   const discovered = statusState?.discoveredModels || [];
   const modelsDir = statusState?.modelsDirectory || RUNTIME_DEFAULTS.modelsDir;
-  const effectiveTtl =
-    typeof modelTtlSeconds === 'number' && Number.isFinite(modelTtlSeconds)
-      ? Math.max(0, Math.round(modelTtlSeconds))
-      : (statusState?.ttlSeconds ?? GENERATION_DEFAULTS.modelTtlSeconds);
+  const effectiveTtl = statusState?.ttlSeconds ?? TTS_DEFAULTS.idleTtlSeconds;
   const isPreviewActive =
     previewPlayer.status === 'loading' || previewPlayer.status === 'playing';
 
@@ -130,27 +123,6 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
       voice: activeVoice,
       speed: activeSpeed
     });
-  };
-
-  const handlePreload = async () => {
-    setIsPreloading(true);
-    setScanError('');
-    try {
-      const response = await fetch('/api/tts/warm', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ modelId: ttsModelId || undefined })
-      });
-      const result = await response.json() as { error?: string; action?: string };
-      if (!response.ok) {
-        throw new Error(result.action ? `${result.error} ${result.action}` : result.error || `Voice preload failed (${response.status}).`);
-      }
-      await refreshTtsStatus(false);
-    } catch (error) {
-      setScanError(error instanceof Error ? error.message : 'Local voice preload failed.');
-    } finally {
-      setIsPreloading(false);
-    }
   };
 
   return (
@@ -175,7 +147,7 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
             statusState.available ? (
               <span
                 data-testid="tts-status-badge"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[0.6875rem] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
               >
                 <CheckCircle2 className="w-3 h-3" />{' '}
                 {statusState.loaded ? 'LOADED' : 'READY'}
@@ -183,7 +155,7 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
             ) : (
               <span
                 data-testid="tts-status-badge"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-mono bg-rose-500/10 text-rose-400 border border-rose-500/30"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[0.6875rem] font-mono bg-rose-500/10 text-rose-400 border border-rose-500/30"
               >
                 <AlertCircle className="w-3 h-3" /> UNAVAILABLE
               </span>
@@ -213,22 +185,6 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => void handlePreload()}
-            disabled={!statusState?.available || isPreloading || isPreviewActive || statusState.loaded}
-            title="Load the local CPU voice model now so the first chat playback does not pay the model-load delay."
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950 hover:bg-zinc-800 text-xs font-mono text-zinc-300 transition-colors disabled:opacity-40 cursor-pointer"
-          >
-            {isPreloading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Cpu className="w-3.5 h-3.5 text-accent" />
-            )}
-            <span>
-              {isPreloading ? 'Loading model...' : statusState?.loaded ? 'Voice Loaded' : 'Preload Voice'}
-            </span>
-          </button>
-          <button
-            type="button"
             onClick={() => void refreshTtsStatus(true)}
             disabled={isScanning}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950 hover:bg-zinc-800 text-xs font-mono text-zinc-300 transition-colors cursor-pointer"
@@ -241,7 +197,7 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
         <label className="space-y-1.5">
-          <span className="block font-mono text-[11px] text-zinc-400">TTS Model</span>
+          <span className="block font-mono text-[0.75rem] text-zinc-400">TTS Model</span>
           <select
             id="settings-tts-model"
             aria-label="TTS Model"
@@ -262,7 +218,7 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
         </label>
 
         <label className="space-y-1.5">
-          <span className="block font-mono text-[11px] text-zinc-400">Voice</span>
+          <span className="block font-mono text-[0.75rem] text-zinc-400">Voice</span>
           <select
             id="settings-tts-voice"
             aria-label="TTS Voice"
@@ -280,7 +236,7 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
         </label>
 
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between font-mono text-[11px] text-zinc-400">
+          <div className="flex items-center justify-between font-mono text-[0.75rem] text-zinc-400">
             <label htmlFor="settings-tts-speed">Speech Speed</label>
             <span className="text-zinc-200 tabular-nums">{activeSpeed.toFixed(2)}x</span>
           </div>
@@ -303,11 +259,11 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
         </div>
       </div>
 
-      <div className="text-[11px] font-mono text-zinc-500 pt-1">
-        PCM WAV{statusState?.lastSampleRate ? ` (${(statusState.lastSampleRate / 1000).toLocaleString()} kHz)` : ''} · Use Preload Voice to load before chat playback ·{' '}
+      <div className="text-[0.75rem] font-mono text-zinc-500 pt-1">
+        PCM WAV{statusState?.lastSampleRate ? ` (${(statusState.lastSampleRate / 1000).toLocaleString()} kHz)` : ''} · Loads on first playback ·{' '}
         {effectiveTtl === 0
           ? 'Unloads immediately after speech (0s TTL)'
-          : `Unloads after ${effectiveTtl}s idle`}
+          : `Unloads after ${effectiveTtl}s idle to free CPU`}
       </div>
 
       {(scanError || previewPlayer.errorMessage || (statusState && !statusState.available)) && (

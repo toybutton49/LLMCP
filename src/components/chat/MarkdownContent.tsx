@@ -88,13 +88,13 @@ const MarkdownTable: React.FC<{ table: MarkdownTableBlock }> = ({ table }) => {
       data-testid="markdown-structured-table"
       className="my-3.5 overflow-x-auto rounded-xl border border-stone-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-950/75 shadow-xs"
     >
-      <table className="min-w-full border-collapse text-[13px] leading-snug tabular-nums">
+      <table className="min-w-full border-collapse text-[0.8125rem] leading-snug tabular-nums">
         <thead className="bg-stone-100/95 dark:bg-zinc-900/95">
           <tr>
             {header.map((cell, index) => (
               <th
                 key={index}
-                className={`px-3.5 py-2.5 font-heading text-[11px] font-semibold uppercase tracking-[0.07em] text-zinc-600 dark:text-zinc-300 border-b border-stone-200 dark:border-zinc-800 ${alignClass(index)}`}
+                className={`px-3.5 py-2.5 font-heading text-[0.75rem] font-semibold uppercase tracking-[0.07em] text-zinc-600 dark:text-zinc-300 border-b border-stone-200 dark:border-zinc-800 ${alignClass(index)}`}
               >
                 {renderInlineTokens(cell)}
               </th>
@@ -121,7 +121,7 @@ const MarkdownTable: React.FC<{ table: MarkdownTableBlock }> = ({ table }) => {
                   >
                     {statusBadge ? (
                       <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-medium border ${
+                        className={`inline-flex items-center px-2 py-0.5 rounded-md text-[0.75rem] font-mono font-medium border ${
                           statusBadge.label.length <= 26 ? 'whitespace-nowrap' : ''
                         } ${
                           statusBadge.tone === 'verified'
@@ -166,7 +166,7 @@ function renderBlock(block: ParsedMarkdownBlock, key: number): React.ReactNode {
       return (
         <h5
           key={key}
-          className="pt-2 font-heading text-[11.5px] font-semibold uppercase tracking-[0.08em] text-zinc-600 dark:text-zinc-400"
+          className="pt-2 font-heading text-[0.71875rem] font-semibold uppercase tracking-[0.08em] text-zinc-600 dark:text-zinc-400"
         >
           {renderInlineTokens(block.text)}
         </h5>
@@ -175,7 +175,7 @@ function renderBlock(block: ParsedMarkdownBlock, key: number): React.ReactNode {
     return (
       <h4
         key={key}
-        className="pt-2 font-heading text-[14.5px] font-semibold tracking-tight text-zinc-900 dark:text-stone-100"
+        className="pt-2 font-heading text-[0.90625rem] font-semibold tracking-tight text-zinc-900 dark:text-stone-100"
       >
         {renderInlineTokens(block.text)}
       </h4>
@@ -191,7 +191,7 @@ function renderBlock(block: ParsedMarkdownBlock, key: number): React.ReactNode {
           className="my-2.5 rounded-xl border border-accent bg-accent-subtle px-4 py-3 space-y-1.5"
         >
           {block.lines.map((line, i) => (
-            <p key={i} className="text-[14px] leading-relaxed text-zinc-900 dark:text-stone-100">
+            <p key={i} className="text-[0.875rem] leading-relaxed text-zinc-900 dark:text-stone-100">
               {renderInlineTokens(line)}
             </p>
           ))}
@@ -201,7 +201,7 @@ function renderBlock(block: ParsedMarkdownBlock, key: number): React.ReactNode {
     return (
       <blockquote
         key={key}
-        className="my-2.5 border-l-2 border-accent pl-4 pr-3 py-2 rounded-r-xl bg-stone-100/80 dark:bg-zinc-950/75 font-editorial text-[14.5px] leading-relaxed text-zinc-800 dark:text-stone-200 space-y-1"
+        className="my-2.5 border-l-2 border-accent pl-4 pr-3 py-2 rounded-r-xl bg-stone-100/80 dark:bg-zinc-950/75 font-editorial text-[0.90625rem] leading-relaxed text-zinc-800 dark:text-stone-200 space-y-1"
       >
         {block.lines.map((line, i) => (
           <p key={i}>{renderInlineTokens(line)}</p>
@@ -219,7 +219,7 @@ function renderBlock(block: ParsedMarkdownBlock, key: number): React.ReactNode {
             className={`flex items-start gap-2.5 ${item.indentLevel > 0 ? 'pl-6' : 'pl-0.5'}`}
           >
             {item.orderedPrefix ? (
-              <span className="font-mono text-[12px] font-semibold text-accent mt-0.5 min-w-[20px] select-none">
+              <span className="font-mono text-[0.75rem] font-semibold text-accent mt-0.5 min-w-[20px] select-none">
                 {item.orderedPrefix}
               </span>
             ) : (
@@ -270,7 +270,7 @@ const MarkdownContentInner: React.FC<MarkdownContentProps> = ({ content }) => {
               key={idx}
               className="my-3 rounded-xl overflow-hidden border border-stone-200 dark:border-zinc-800 bg-zinc-950 text-zinc-100 shadow-xs"
             >
-              <div className="flex items-center justify-between px-3.5 py-2 bg-zinc-900/95 border-b border-zinc-800 text-[11px] font-mono text-zinc-400">
+              <div className="flex items-center justify-between px-3.5 py-2 bg-zinc-900/95 border-b border-zinc-800 text-[0.75rem] font-mono text-zinc-400">
                 <span className="uppercase tracking-[0.08em]">{seg.lang}</span>
                 <button
                   type="button"
@@ -290,7 +290,7 @@ const MarkdownContentInner: React.FC<MarkdownContentProps> = ({ content }) => {
                   )}
                 </button>
               </div>
-              <pre className="p-3.5 text-[12.5px] font-mono overflow-x-auto leading-relaxed text-zinc-100">
+              <pre className="p-3.5 text-[0.78125rem] font-mono overflow-x-auto leading-relaxed text-zinc-100">
                 <code>{seg.body}</code>
               </pre>
             </div>
@@ -318,7 +318,7 @@ const MarkdownContentInner: React.FC<MarkdownContentProps> = ({ content }) => {
                     data-response-section="sources"
                     className="mt-4 rounded-xl border border-stone-200 dark:border-zinc-800/90 bg-stone-50/80 dark:bg-zinc-950/65 p-3.5 sm:p-4 space-y-2.5"
                   >
-                    <h3 className="font-heading text-[11.5px] font-semibold uppercase tracking-[0.1em] text-accent flex items-center gap-2">
+                    <h3 className="font-heading text-[0.71875rem] font-semibold uppercase tracking-[0.1em] text-accent flex items-center gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
                       <span>{renderInlineTokens(section.title)}</span>
                     </h3>
@@ -339,7 +339,7 @@ const MarkdownContentInner: React.FC<MarkdownContentProps> = ({ content }) => {
                       : 'space-y-2.5'
                   }
                 >
-                  <h3 className="font-heading text-[15.5px] sm:text-[16px] font-semibold tracking-tight text-zinc-950 dark:text-stone-100 border-l-2 border-accent pl-2.5 leading-snug">
+                  <h3 className="font-heading text-[0.96875rem] sm:text-[1rem] font-semibold tracking-tight text-zinc-950 dark:text-stone-100 border-l-2 border-accent pl-2.5 leading-snug">
                     {renderInlineTokens(section.title)}
                   </h3>
                   <div className="space-y-2.5">

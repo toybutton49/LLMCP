@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { GENERATION_DEFAULTS, TTS_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { TTS_DEFAULTS } from '../../src/data/runtimeDefaults';
 import {
   KOKORO_VOICES,
   clampTtsSpeed,
@@ -82,9 +82,9 @@ let activeSynthesisCount = 0;
 function resolveTtlSeconds(ttlSeconds?: number): number {
   const parsed = Number(ttlSeconds);
   if (Number.isFinite(parsed) && parsed >= 0) {
-    return Math.min(GENERATION_DEFAULTS.maxModelTtlSeconds, Math.round(parsed));
+    return Math.min(TTS_DEFAULTS.maxIdleTtlSeconds, Math.round(parsed));
   }
-  return APP_ENV.modelTtlSeconds;
+  return APP_ENV.ttsIdleTtlSeconds;
 }
 
 function isRealWeightFile(filePath: string): boolean {
@@ -182,6 +182,8 @@ function getOrCreateTtsWorker(): Worker {
   });
 
   worker.on('error', (err) => {
+    // A worker retired by an idle unload has no requests of its own left to fail.
+    if (ttsWorker !== worker) return;
     loadedModelId = null;
     ttsWorker = null;
     for (const [, entry] of pendingWorkerRequests) {
@@ -191,10 +193,9 @@ function getOrCreateTtsWorker(): Worker {
   });
 
   worker.on('exit', (code) => {
+    if (ttsWorker !== worker) return;
     loadedModelId = null;
-    if (ttsWorker === worker) {
-      ttsWorker = null;
-    }
+    ttsWorker = null;
     if (pendingWorkerRequests.size > 0) {
       const exitErr = new Error(`Kokoro TTS worker exited unexpectedly (code ${code}).`);
       for (const [, entry] of pendingWorkerRequests) {
@@ -249,24 +250,6 @@ function runWorkerSynthesis(payload: {
   });
 }
 
-function runWorkerWarm(payload: {
-  modelsRoot: string;
-  modelId: string;
-  dtype: DiscoveredTtsModel['dtype'];
-  maxThreads: number;
-}): Promise<number> {
-  const worker = getOrCreateTtsWorker();
-  const id = ++nextRequestId;
-  worker.ref();
-  return new Promise((resolve, reject) => {
-    pendingWorkerRequests.set(id, {
-      resolve: (response) => resolve(response.synthMs ?? 1),
-      reject
-    });
-    worker.postMessage({ type: 'warm', id, ...payload });
-  });
-}
-
 function cancelIdleUnload(): void {
   if (idleTimer) {
     clearTimeout(idleTimer);
@@ -295,23 +278,28 @@ function scheduleIdleUnload(ttlSeconds?: number): number {
 export function unloadTtsEngine(): void {
   cancelIdleUnload();
   loadedModelId = null;
-  if (ttsWorker) {
-    ttsWorker.postMessage({ type: 'unload' });
+  const worker = ttsWorker;
+  if (!worker) return;
+  if (pendingWorkerRequests.size > 0) {
+    worker.postMessage({ type: 'unload' });
+    return;
   }
+  // Ending the idle worker releases the ONNX session, tokenizer, and espeak WASM heap together.
+  ttsWorker = null;
+  void worker.terminate();
 }
 
 export function getTtsStatus(
   preferredModelId?: string,
   defaultVoice: string = APP_ENV.ttsVoice,
-  defaultSpeed: number = APP_ENV.ttsSpeed,
-  ttlSeconds?: number
+  defaultSpeed: number = APP_ENV.ttsSpeed
 ): TtsStatusSnapshot {
   const modelsRoot = ensureModelsDirectory();
   const discoveredModels = scanLocalTtsModels(modelsRoot);
   const modelsDirectory = APP_ENV.modelsDir;
   const resolvedVoice = isKnownKokoroVoice(defaultVoice) ? defaultVoice : TTS_DEFAULTS.voice;
   const resolvedSpeed = clampTtsSpeed(defaultSpeed);
-  const resolvedTtl = resolveTtlSeconds(ttlSeconds);
+  const resolvedTtl = resolveTtlSeconds();
 
   try {
     const resolved = resolveLocalTtsModel(preferredModelId, modelsRoot);
@@ -342,41 +330,6 @@ export function getTtsStatus(
       action: `Place ${TTS_DEFAULTS.modelId} ONNX files inside ${modelsDirectory} and click Scan.`
     };
   }
-}
-
-export function warmTtsEngine(params: {
-  modelId?: string;
-  ttlSeconds?: number;
-} = {}): Promise<{ modelId: string; ttlSeconds: number; loadMs: number }> {
-  const effectiveTtl = resolveTtlSeconds(params.ttlSeconds);
-  const runTask = async () => {
-    activeSynthesisCount += 1;
-    cancelIdleUnload();
-    try {
-      const modelsRoot = ensureModelsDirectory();
-      const model = resolveLocalTtsModel(params.modelId, modelsRoot);
-      const loadMs = await runWorkerWarm({
-        modelsRoot,
-        modelId: model.id,
-        dtype: model.dtype,
-        maxThreads: APP_ENV.auxiliaryMaxThreads
-      });
-      loadedModelId = model.id;
-      return { modelId: model.id, ttlSeconds: effectiveTtl, loadMs };
-    } finally {
-      activeSynthesisCount = Math.max(0, activeSynthesisCount - 1);
-      if (activeSynthesisCount === 0 && loadedModelId) {
-        scheduleIdleUnload(effectiveTtl);
-      }
-    }
-  };
-
-  const pending = synthQueue.then(runTask, runTask);
-  synthQueue = pending.then(
-    () => undefined,
-    () => undefined
-  );
-  return pending;
 }
 
 export async function synthesizeSpeechWav(params: {

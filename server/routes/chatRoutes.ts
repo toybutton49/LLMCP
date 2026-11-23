@@ -5,25 +5,14 @@ import type { LocalDatabaseSchema } from '../db/localDatabase';
 import { getLlamaCppLoadOptions, resolveModelConfig } from '../db/modelConfigs';
 import { acquireInferenceLock } from '../llamacpp/inferenceLock';
 import { scanLocalFilesystemModels } from '../../server-db';
-import {
-  beginActiveInferenceStream,
-  endActiveInferenceStream,
-  executeLlamaCppLoadWithTtl,
-  refreshActiveTtlTimer
-} from '../llamacpp/llamaCppTtl';
+import { beginActiveInferenceStream, endActiveInferenceStream, executeLlamaCppLoadWithTtl, refreshActiveTtlTimer } from '../llamacpp/llamaCppTtl';
 import { toLlamaCppTools } from '../llamacpp/llamaCppEngine';
 import {
-  getContextBudgetForUsage,
-  markActiveContextCompleted,
-  publishContextPressure,
-  recordActiveContext
+  estimateSessionContextUsage, getContextBudgetForUsage, markActiveContextCompleted, publishContextPressure, recordActiveContext
 } from '../llamacpp/runtimeTelemetry';
 import { canAffordContextSummary, fitConversationToContext, memoryProbeLimitForRound } from '../llamacpp/contextBudget';
 import {
-  applyTokenCalibration,
-  calibratePromptTokensWithServer,
-  getPromptTokenCalibration,
-  recordPromptTokenCalibration
+  applyTokenCalibration, calibratePromptTokensWithServer, getPromptTokenCalibration, recordPromptTokenCalibration
 } from '../llamacpp/tokenEstimator';
 import { ACTIVE_CONTEXT_MESSAGES } from '../../src/utils/contextWindow';
 import { compactEvictedContext, composeSystemInstruction, normalizeConversationHistory, stripThinkingTags } from '../../src/utils/promptAndMutations';
@@ -34,18 +23,15 @@ import { sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
 import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { probeWorkspaceMemory } from '../llamacpp/octoMemoryRetrieval';
 import { requireEmbeddingModel } from '../llamacpp/embeddingRetrieval';
-import { MEMORY_PROBE_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { MEMORY_PROBE_TOOL_NAME, MEMORY_PROBE_TOOL_SCHEMA } from '../../src/tools/memoryProbeSystemTool';
 import type { CallableToolSchema } from '../../src/tools/types';
 import {
-  performBuiltInWebGrounding,
-  prepareChatWebGroundingRequest,
-  executeChatWebGrounding,
-  parseToolArgsObject,
-  extractInlineModelToolCalls,
-  executeModelToolCallOnServer, describeMemoryProbeStatus
+  performBuiltInWebGrounding, prepareChatWebGroundingRequest, executeChatWebGrounding, parseToolArgsObject,
+  extractInlineModelToolCalls, executeModelToolCallOnServer, describeMemoryProbeStatus
 } from './chatToolEnricher';
+import { resolveReasoningBudget } from '../../src/utils/reasoningBudget';
 import { streamOpenAiCompletion } from './chatStreamingEngine';
+import { generateSessionTitle } from '../llamacpp/sessionTitleGenerator';
 import { AppError, toAppErrorPayload } from '../../src/utils/appErrors';
 import { parseChatPromptRequestForHttp } from './chatPromptRequest';
 import { pruneChatHistory } from './chatHistoryPruning';
@@ -131,7 +117,8 @@ export function createChatHandler(
       modelId: modelId || '(none)',
       sessionId,
       messageCount: Array.isArray(messages) ? messages.length : 0,
-      enabledToolsCount: Array.isArray(enabledPluginIds) ? enabledPluginIds.length : 0,
+      enabledPluginCount: Array.isArray(enabledPluginIds) ? enabledPluginIds.length : 0,
+      webSearchEnabled: allowWebSearch,
       thinkingEnabled: effectiveThinkingEnabled,
       reasoningEffort: effectiveReasoningEffort,
       ttlSeconds: effectiveTtlSeconds
@@ -237,12 +224,14 @@ export function createChatHandler(
       pluginId: string;
       pluginName: string;
       inputSummary: string;
+      query?: string;
       outputSummary: string;
       durationMs: number;
     }> = [];
 
-    const groundingRequest = allowWebSearch
-      ? prepareChatWebGroundingRequest(lastUserMsg, prunedMessages, forceWebGrounding, new Date(startMs))
+    // The model decides when to call web_search; the server only grounds an explicit "Verify with web" request.
+    const groundingRequest = allowWebSearch && forceWebGrounding
+      ? prepareChatWebGroundingRequest(lastUserMsg, prunedMessages, new Date(startMs))
       : null;
     if (groundingRequest) {
       sendEvent('status', {
@@ -268,7 +257,7 @@ export function createChatHandler(
     if (abortController.signal.aborted) return;
 
     // Rule 8: Never duplicate tool outputs in system prompt when role: 'tool' messages are in conversation
-    const buildCurrentUnifiedPrompt = (includeSystemTools: boolean, compactedSummary = '') =>
+    const buildCurrentUnifiedPrompt = (includeSystemTools: boolean, compactedSummary = '', generationTokens = effectiveMaxTokens) =>
       composeSystemInstruction({
         preparedSystemPrompt: typeof preparedSystemPrompt === 'string' ? preparedSystemPrompt : '',
         memories: [],
@@ -277,7 +266,10 @@ export function createChatHandler(
         thinkingEnabled: effectiveThinkingEnabled,
         reasoningEffort: effectiveReasoningEffort,
         currentTime: new Date(startMs),
-        webSearchEnabled: allowWebSearch
+        webSearchEnabled: allowWebSearch,
+        responseBudget: { maxGenerationTokens: generationTokens, reasoningBudgetTokens: resolveReasoningBudget({
+          thinkingEnabled: effectiveThinkingEnabled, reasoningEffort: effectiveReasoningEffort,
+          thinkingBudget: effectiveThinkingBudget, maxTokens: generationTokens }) }
       });
 
     let activeStream = false;
@@ -316,10 +308,10 @@ export function createChatHandler(
 
       const MAX_TOOL_ROUNDS = APP_ENV.maxToolRounds;
       const executedCallSignatures = new Set<string>();
+      let nextMemoryHandle = 1;
       let hasAppendedRoleToolMessages = false;
       let notifiedContextPressure = false;
-      let latestPromptTokens: number | undefined;
-      let totalCompletionTokens = 0;
+      let latestPromptTokens: number | undefined, totalCompletionTokens = 0, answerText = '';
       let earlierRoundShowedAnswerText = false;
       let responseTruncated = false;
 
@@ -373,6 +365,7 @@ export function createChatHandler(
           contextBudget.effectiveTokens,
           calibrationScale
         );
+        let compactedSummaryUsed = '';
         if (
           !unifiedSystemPrompt.includes('Preserved Context Summary') &&
           (prePrunedMessages.length > 0 || fittedContext.evictedMessages.length > 0)
@@ -397,7 +390,14 @@ export function createChatHandler(
             );
             unifiedSystemPrompt = withSummaryPrompt;
             fittedContext = refitted;
+            compactedSummaryUsed = summaryCandidate;
           }
+        }
+        if (fittedContext.maxGenerationTokens !== effectiveMaxTokens) {
+          // Context pressure shrank the reply budget, so the model is told the limit that is actually sent.
+          unifiedSystemPrompt = buildCurrentUnifiedPrompt(!hasAppendedRoleToolMessages, compactedSummaryUsed, fittedContext.maxGenerationTokens);
+          fittedContext = fitConversationToContext(normalizedConversation, unifiedSystemPrompt, activeToolSchemas,
+            fittedContext.maxGenerationTokens, contextBudget.effectiveTokens, calibrationScale);
         }
         recordActiveContext({
           sessionId,
@@ -444,7 +444,7 @@ export function createChatHandler(
             sendEvent('chunk', { text });
           }
         });
-        if (roundResult.contentText.trim()) earlierRoundShowedAnswerText = true;
+        if (roundResult.contentText.trim()) { earlierRoundShowedAnswerText = true; answerText += roundResult.contentText; }
         if (abortController.signal.aborted) return;
         if (roundResult.usage?.promptTokens && roundResult.usage.promptTokens > 0) {
           latestPromptTokens = roundResult.usage.promptTokens;
@@ -520,14 +520,16 @@ export function createChatHandler(
           const parsedArgs = parseToolArgsObject(tc.arguments);
           sendEvent('status', {
             phase: 'tool_execution',
-            message: `Brain invoked tool "${tc.name}"...`
+            message: `Octopus invoked tool "${tc.name}"...`
           });
 
           const memoryProbeMaxTokens = memoryProbeLimitForRound({
             fitted: fittedContext, roundMessages: normalizedConversation.slice(roundMessagesStart),
             answerTokens: effectiveMaxTokens, configuredMaxTokens: APP_ENV.memoryProbeMaxTokens, calibrationScale
           });
-          const invocation = await executeModelToolCallOnServer(tc.name, parsedArgs, localDb, undefined, { memoryProbeMaxTokens });
+          const activeMessageIds = estimateSessionContextUsage(localDb, sessionId, configuredContextTokens).activeMessageIds;
+          const invocation = await executeModelToolCallOnServer(tc.name, parsedArgs, localDb, undefined, { memoryProbeMaxTokens, currentSessionId: sessionId, activeMessageIds, nextMemoryHandle });
+          nextMemoryHandle += invocation.memoryProbe?.references.length ?? 0;
           if (abortController.signal.aborted) return;
           if (tc.name === MEMORY_PROBE_TOOL_NAME) {
             const probeStats = invocation.memoryProbe;
@@ -549,6 +551,10 @@ export function createChatHandler(
         }
       }
 
+      // A first exchange is named by the same loaded model before it is released for idle unload.
+      const title = req.body.generateTitle === true && answerText.trim() ? await generateSessionTitle({ endpointUrl: targetEndpoint,
+        modelName: loadResult.modelId, userPrompt: lastUserMsg, assistantReply: answerText, signal: abortController.signal }) : null;
+      if (title) sendEvent('title', { title });
       activeStream = false;
       await endActiveInferenceStream(runtimeModelId, effectiveTtlSeconds);
       sendEvent('done', {
@@ -566,12 +572,7 @@ export function createChatHandler(
     } catch (err) {
       if (abortController.signal.aborted) return;
       const errorMessage = err instanceof Error ? err.message : String(err);
-      serverLogger.error('inference', 'chat.stream.failed', {
-        providerId: 'llamacpp',
-        modelId,
-        endpoint: targetEndpoint,
-        error: errorMessage
-      });
+      serverLogger.error('inference', 'chat.stream.failed', { providerId: 'llamacpp', modelId, endpoint: targetEndpoint, error: errorMessage });
       const payload = toAppErrorPayload(err, {
         code: 'INFERENCE_FAILED',
         feature: 'Chat inference',

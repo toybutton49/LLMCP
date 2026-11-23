@@ -1,14 +1,17 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { ArrowDown, BookmarkPlus, Cpu, X } from 'lucide-react';
+import { ArrowDown, BookmarkPlus, Cpu, Globe, Layers, Pin, Search, X, type LucideIcon } from 'lucide-react';
+import { CHAT_EMPTY_STATE_TEXT } from '../data/chatUiText';
 import { HARDWARE_DEFAULTS } from '../data/runtimeDefaults';
 import {
   WorkspaceSession,
-  WorkspaceMessage
+  WorkspaceMessage,
+  MemoryProbeRecord
 } from '../data/seedData';
 import { AVAILABLE_PLUGINS, buildCallableToolSchemas } from '../tools';
 import { estimateActiveWindowUsage } from '../utils/contextWindow';
 import { WorkspaceBranding, ToolInvocationResult, LocalProviderId, MemoryFactInput } from '../utils/workspaceTypes';
 import { estimateTokenCount } from '../utils/tokens';
+import { selectPromptDirectives } from '../utils/memory/directiveSelection';
 import { MEMORY_PROBE_TOOL_SCHEMA } from '../tools/memoryProbeSystemTool';
 import { ChatHeader } from './chat/ChatHeader';
 import { ChatMessageList } from './chat/ChatMessageList';
@@ -48,6 +51,7 @@ interface ChatViewProps {
   streamingText: string;
   streamingStatus?: string;
   liveToolResults: ToolInvocationResult[];
+  liveMemoryProbes?: MemoryProbeRecord[];
   liveMemoryCandidate?: Omit<MemoryFactInput, 'id'> | null;
   onDismissMemoryCandidate?: () => void;
   onSendMessage: DraftSender;
@@ -68,6 +72,13 @@ interface ChatViewProps {
   ttsSpeed?: number;
 }
 
+const STARTER_ICONS: Record<(typeof CHAT_EMPTY_STATE_TEXT.starters)[number]['id'], LucideIcon> = {
+  weather: Globe,
+  research: Search,
+  architecture: Layers,
+  directive: Pin
+};
+
 export const ChatView: React.FC<ChatViewProps> = ({
   branding,
   session,
@@ -81,6 +92,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   streamingText,
   streamingStatus,
   liveToolResults,
+  liveMemoryProbes = [],
   liveMemoryCandidate,
   onDismissMemoryCandidate,
   onSendMessage,
@@ -123,9 +135,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const effectiveModelId = session.modelId || activeModelId;
 
   const contextWindowUsage = useMemo(() => {
-    const pinnedMemTokens = memories
-      .filter((m) => m.isActive && m.pinned)
-      .reduce((sum, m) => sum + estimateTokenCount(`${m.key}: ${m.fact}`), 0);
+    const directiveTokens = selectPromptDirectives(memories).tokens;
     const webToolIds = session.webSearchEnabled === true ? ['web_search'] : [];
     const enabledToolIds = new Set([...webToolIds, ...(session.enabledPluginIds || [])]);
     const schemas = buildCallableToolSchemas([...enabledToolIds]);
@@ -134,7 +144,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     // so the meter reflects the active window instead of staying pegged after offload.
     const usage = estimateActiveWindowUsage(
       messages,
-      pinnedMemTokens + schemaTokens,
+      directiveTokens + schemaTokens,
       maxContextTokens
     );
     const streamTokens = isStreaming && streamingText ? estimateTokenCount(streamingText) : 0;
@@ -322,15 +332,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
           <div className="h-full flex flex-col items-center justify-center text-center p-6 max-w-xl mx-auto space-y-4">
             <img
               src={LLMCP_MARK_ASSET_PATH}
-              alt="LLMCP Octopus Logo"
+              alt={CHAT_EMPTY_STATE_TEXT.logoAlt}
               className="h-24 w-24 rounded-xl border border-zinc-800/90 object-contain"
             />
             <div className="space-y-2">
               <h2 className="text-lg font-heading font-semibold tracking-tight text-zinc-100">{session.title}</h2>
-              <p className="kicker-label text-accent">Your local AI assistant</p>
-              <p className="text-[14.5px] text-zinc-400 leading-relaxed">
-                Ask Octopus a question, draft something, or explore an idea.
-              </p>
+              <p className="kicker-label text-accent">{CHAT_EMPTY_STATE_TEXT.kicker}</p>
+              <p className="text-[0.90625rem] text-zinc-400 leading-relaxed">{CHAT_EMPTY_STATE_TEXT.intro}</p>
             </div>
 
             {!effectiveModelId && onOpenSettingsTab && (
@@ -350,23 +358,29 @@ export const ChatView: React.FC<ChatViewProps> = ({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-              {[
-                { label: 'Verify a topic online', prompt: 'Search live web sources and summarize the latest verified developments on local GGUF inference.' },
-                { label: 'Outline an architecture', prompt: 'Design a clean, modular TypeScript service architecture with explicit failure boundaries.' }
-              ].map((starter) => (
-                <button
-                  key={starter.label}
-                  type="button"
-                  onClick={() => {
-                    draftRevision.current++;
-                    setInputPrompt(starter.prompt);
-                  }}
-                  className="inline-flex items-center px-3.5 py-1.5 rounded-md border border-zinc-800 bg-zinc-900/70 hover:bg-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-300 transition-colors cursor-pointer"
-                >
-                  <span>{starter.label}</span>
-                </button>
-              ))}
+            <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1" data-testid="chat-starters">
+              {CHAT_EMPTY_STATE_TEXT.starters.map((starter) => {
+                const Icon = STARTER_ICONS[starter.id];
+                return (
+                  <button
+                    key={starter.id}
+                    type="button"
+                    onClick={() => {
+                      draftRevision.current++;
+                      setInputPrompt(starter.prompt);
+                    }}
+                    className="group flex items-start gap-3 p-3 rounded-xl border border-zinc-800 bg-zinc-900/60 hover:bg-zinc-800/80 hover:border-accent/40 text-left transition-colors cursor-pointer"
+                  >
+                    <span className="p-1.5 rounded-lg bg-accent/10 text-accent shrink-0">
+                      <Icon className="w-4 h-4" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-zinc-200 group-hover:text-zinc-50">{starter.label}</span>
+                      <span className="block text-xs text-zinc-500">{starter.hint}</span>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         ) : (
@@ -377,6 +391,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             streamingText={streamingText}
             streamingStatus={streamingStatus}
             liveToolResults={liveToolResults}
+            liveMemoryProbes={liveMemoryProbes}
             onDeleteMessage={onDeleteMessage}
             onEditMessage={onEditMessage}
             onForkSession={onForkSession}

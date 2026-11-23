@@ -1,4 +1,4 @@
-import { MemoryFactInput, WorkspaceBranding, LocalProviderId } from '../utils/workspaceTypes';
+import { MemoryFactInput, WorkspaceBranding, LocalProviderId, ToolInvocationResult } from '../utils/workspaceTypes';
 
 export interface WorkspaceSession {
   id: string;
@@ -34,6 +34,23 @@ export function stripLegacySessionFeatureFlags(session: WorkspaceSession): Works
   return clean;
 }
 
+export interface MemoryProbeRecord {
+  query: string;
+  scope: string;
+  requestedScope?: string;
+  searchedRecords: number;
+  totalIndexedRecords: number;
+  hits: number;
+  /** Handles the model saw (M1, M2...) mapped back to the stored records' cUIDs. */
+  references?: MemoryProbeReference[];
+}
+
+export interface MemoryProbeReference {
+  handle: string;
+  cuid: string;
+  title: string;
+}
+
 export interface WorkspaceMessage {
   id: string;
   sessionId?: string;
@@ -54,13 +71,11 @@ export interface WorkspaceMessage {
   tokenEstimate?: number;
   /** Set when the model stopped at the Maximum Response Tokens limit. */
   truncated?: boolean;
-  toolInvocations?: Array<{
-    pluginId: string;
-    pluginName: string;
-    inputSummary: string;
-    outputSummary: string;
-    durationMs: number;
-  }>;
+  /** Memory probes the model ran while writing this answer; such answers are indexed as recollections. */
+  memoryProbeCount?: number;
+  /** What each of those probes searched for and found, kept on the answer for transparency. */
+  memoryProbes?: MemoryProbeRecord[];
+  toolInvocations?: ToolInvocationResult[];
 }
 
 export const DEFAULT_BRANDING: WorkspaceBranding = {

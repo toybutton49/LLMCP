@@ -6,17 +6,16 @@ import { MemoryAndPromptsView } from './components/MemoryAndPromptsView';
 import { PluginsAndGatewayView } from './components/tools/PluginsAndGatewayView';
 import { SettingsView } from './components/SettingsView';
 import { UsageAnalyticsView } from './components/analytics/UsageAnalyticsView';
-import { QuickStartModal } from './components/modals/QuickStartModal';
 import { useWorkspaceState } from './hooks/useWorkspaceState';
 import { useChatController } from './hooks/useChatController';
 import { useAppHandlers } from './hooks/useAppHandlers';
 import { StatusNoticeBanner } from './components/layout/StatusNoticeBanner';
 import { RouterReadinessBanner } from './components/layout/RouterReadinessBanner';
+import { DuplicateDirectiveModal } from './components/memory/DuplicateDirectiveModal';
 
 export default function App() {
   const ws = useWorkspaceState();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [quickStartOpen, setQuickStartOpen] = useState(false);
 
   const chat = useChatController({
     activeSession: ws.activeSession,
@@ -81,7 +80,7 @@ export default function App() {
   return (
     <div
       className={`flex h-screen h-dvh w-screen overflow-hidden bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans antialiased ${
-        ws.uiDensity === 'compact' ? 'text-[13px]' : ''
+        ws.uiDensity === 'compact' ? 'text-[0.8125rem]' : ''
       }`}
     >
       <Sidebar
@@ -103,7 +102,6 @@ export default function App() {
         onCloseMobile={() => setMobileMenuOpen(false)}
         collapsed={ws.sidebarCollapsed}
         onToggleCollapse={() => ws.setSidebarCollapsed((c) => !c)}
-        onOpenQuickStart={() => setQuickStartOpen(true)}
         activeMemoryCount={ws.memories.filter((m) => m.isActive).length}
         activeProviderId="llamacpp"
         activeModelId={ws.activeSession.modelId || ws.activeModelId}
@@ -141,6 +139,9 @@ export default function App() {
           </div>
         )}
         <RouterReadinessBanner />
+        {handlers.pendingDuplicate && (
+          <DuplicateDirectiveModal pending={handlers.pendingDuplicate} onResolve={handlers.resolvePendingDuplicate} />
+        )}
 
         <main className="flex-1 flex min-h-0 overflow-hidden">
           {ws.activeTab === 'chat' && (
@@ -158,6 +159,7 @@ export default function App() {
               streamingText={chat.streamingText}
               streamingStatus={chat.streamingStatus}
               liveToolResults={chat.liveToolResults}
+              liveMemoryProbes={chat.liveMemoryProbes}
               liveMemoryCandidate={chat.liveMemoryCandidate}
               onDismissMemoryCandidate={chat.dismissMemoryCandidate}
               onSendMessage={chat.handleSendMessage}
@@ -186,7 +188,6 @@ export default function App() {
               onUpdateMemory={handlers.handleUpdateMemory}
               onToggleMemory={handlers.handleToggleMemory}
               onDeleteMemory={handlers.handleDeleteMemory}
-              onTogglePinMemory={handlers.handleTogglePinMemory}
               onImportMemories={handlers.handleImportMemories}
             />
           )}
@@ -266,11 +267,6 @@ export default function App() {
             />
           )}
         </main>
-
-        <QuickStartModal
-          isOpen={quickStartOpen}
-          onClose={() => setQuickStartOpen(false)}
-        />
       </div>
     </div>
   );

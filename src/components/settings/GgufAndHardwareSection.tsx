@@ -72,6 +72,10 @@ export function GgufAndHardwareSection({
 
   const modelsDir = settings.ggufModelsDir || RUNTIME_DEFAULTS.modelsDir;
   const selectedContext = settings.defaultContextLength || HARDWARE_DEFAULTS.contextSize;
+  const gpuLayersValue = settings.llamaGpuLayers ?? HARDWARE_DEFAULTS.gpuLayers;
+  const threadsValue = settings.llamaThreads || HARDWARE_DEFAULTS.threads;
+  const formatGpuLayers = (layers: number) =>
+    layers === HARDWARE_DEFAULTS.minGpuLayers ? 'All (full offload)' : layers === 0 ? '0 (CPU only)' : String(layers);
   const contextOptions = buildContextOptions(selectedContext);
   const cleanModelsDir = modelsDir.endsWith('/') ? modelsDir.slice(0, -1) : modelsDir;
 
@@ -188,31 +192,39 @@ export function GgufAndHardwareSection({
           </div>
 
           <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-3.5 space-y-1.5">
-            <label htmlFor="settings-gpu-layers" className="block text-xs font-medium text-zinc-300">GPU Layers (n_gpu_layers)</label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="settings-gpu-layers" className="block text-xs font-medium text-zinc-300">GPU Layers (n_gpu_layers)</label>
+              <output htmlFor="settings-gpu-layers" className="font-mono text-xs text-accent">{formatGpuLayers(gpuLayersValue)}</output>
+            </div>
             <input
               id="settings-gpu-layers"
-              type="number"
+              type="range"
               min={HARDWARE_DEFAULTS.minGpuLayers}
               max={HARDWARE_DEFAULTS.maxGpuLayers}
-              value={settings.llamaGpuLayers ?? HARDWARE_DEFAULTS.gpuLayers}
-              onChange={(e) => setSettings((prev) => ({ ...prev, llamaGpuLayers: Number.isFinite(parseInt(e.target.value, 10)) ? parseInt(e.target.value, 10) : HARDWARE_DEFAULTS.gpuLayers }))}
-              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 focus-accent"
+              step={1}
+              value={gpuLayersValue}
+              onChange={(e) => setSettings((prev) => ({ ...prev, llamaGpuLayers: Number(e.target.value) }))}
+              className="w-full accent-slider"
             />
-            <span className="text-[11px] text-zinc-500 block">{HARDWARE_DEFAULTS.minGpuLayers} = Full VRAM offload · 0 = CPU only</span>
+            <span className="text-[0.75rem] text-zinc-500 block">{HARDWARE_DEFAULTS.minGpuLayers} = Full VRAM offload · 0 = CPU only</span>
           </div>
 
           <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-3.5 space-y-1.5">
-            <label htmlFor="settings-cpu-threads" className="block text-xs font-medium text-zinc-300">CPU Threads (--threads)</label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="settings-cpu-threads" className="block text-xs font-medium text-zinc-300">CPU Threads (--threads)</label>
+              <output htmlFor="settings-cpu-threads" className="font-mono text-xs text-accent">{threadsValue}</output>
+            </div>
             <input
               id="settings-cpu-threads"
-              type="number"
+              type="range"
               min={HARDWARE_DEFAULTS.minThreads}
               max={HARDWARE_DEFAULTS.maxThreads}
-              value={settings.llamaThreads || HARDWARE_DEFAULTS.threads}
-              onChange={(e) => setSettings((prev) => ({ ...prev, llamaThreads: Math.max(HARDWARE_DEFAULTS.minThreads, parseInt(e.target.value, 10) || HARDWARE_DEFAULTS.threads) }))}
-              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 focus-accent"
+              step={1}
+              value={threadsValue}
+              onChange={(e) => setSettings((prev) => ({ ...prev, llamaThreads: Number(e.target.value) }))}
+              className="w-full accent-slider"
             />
-            <span className="text-[11px] text-zinc-500 block">Physical core threads</span>
+            <span className="text-[0.75rem] text-zinc-500 block">Physical core threads</span>
           </div>
 
           <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-3.5 space-y-2">

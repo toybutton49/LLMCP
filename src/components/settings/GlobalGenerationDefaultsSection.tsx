@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Brain, Info, SlidersHorizontal } from 'lucide-react';
+import { Info, SlidersHorizontal } from 'lucide-react';
 import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS } from '../../data/runtimeDefaults';
 import { resolveReasoningBudget } from '../../utils/reasoningBudget';
 import { TOKENS_PER_WORD_ESTIMATE } from '../../utils/tokens';
 import type { AppSettings } from './GgufAndHardwareSection';
+import { OctopusIcon } from '../layout/OctopusIcon';
 
 export interface GlobalGenerationDefaultsSectionProps {
   settings: AppSettings;
@@ -82,7 +83,7 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
           Global Generation Defaults
         </h4>
         <p className="text-xs text-zinc-400 mt-1">
-          Defaults: {HARDWARE_DEFAULTS.contextSize.toLocaleString()} context tokens, {GENERATION_DEFAULTS.thinkingBudget.toLocaleString()} reasoning tokens, and {GENERATION_DEFAULTS.maxTokens.toLocaleString()} response tokens. These values are sent with every chat request.
+          Sent with every chat request: {(settings.defaultContextLength || HARDWARE_DEFAULTS.contextSize).toLocaleString()} context tokens, {clampedThinkingBudget.toLocaleString()} reasoning tokens, and {clampedMaxOutput.toLocaleString()} response tokens. Factory defaults are {HARDWARE_DEFAULTS.contextSize.toLocaleString()}, {GENERATION_DEFAULTS.thinkingBudget.toLocaleString()}, and {GENERATION_DEFAULTS.maxTokens.toLocaleString()}.
         </p>
       </div>
 
@@ -154,9 +155,9 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
         <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-4 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <h5 className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
-              <Brain className="w-3.5 h-3.5 text-accent" /> Reasoning &amp; Output
+              <OctopusIcon className="w-3.5 h-3.5 text-accent" /> Reasoning &amp; Output
             </h5>
-            <span className="text-[11px] text-zinc-400" data-testid="effective-reasoning-budget">
+            <span className="text-[0.75rem] text-zinc-400" data-testid="effective-reasoning-budget">
               {settings.enableThinking
                 ? `Reasoning cap this turn: ${effectiveReasoningBudget.toLocaleString()} of ${clampedMaxOutput.toLocaleString()} tokens`
                 : 'Reasoning disabled'}
@@ -193,21 +194,9 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
                   activeId={activeTooltipId}
                   onToggle={setActiveTooltipId}
                 />
-                <input
-                  type="number"
-                  aria-label="Global reasoning token budget value"
-                  min={GENERATION_DEFAULTS.minThinkingBudget}
-                  max={GENERATION_DEFAULTS.maxThinkingBudget}
-                  step={1}
-                  value={clampedThinkingBudget}
-                  onChange={(event) => {
-                    const parsed = Math.round(Number(event.target.value));
-                    if (!Number.isFinite(parsed)) return;
-                    const clamped = Math.max(GENERATION_DEFAULTS.minThinkingBudget, Math.min(GENERATION_DEFAULTS.maxThinkingBudget, parsed));
-                    setSettings((previous) => ({ ...previous, thinkingBudget: clamped }));
-                  }}
-                  className="w-28 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-right font-mono text-xs text-accent focus-accent"
-                />
+                <output aria-label="Global reasoning token budget value" className="font-mono text-xs text-accent">
+                  {clampedThinkingBudget.toLocaleString()}
+                </output>
               </div>
               <input
                 type="range"
@@ -233,21 +222,9 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
                 activeId={activeTooltipId}
                 onToggle={setActiveTooltipId}
               />
-              <input
-                type="number"
-                aria-label="Global maximum response tokens value"
-                min={GENERATION_DEFAULTS.minMaxTokens}
-                max={GENERATION_DEFAULTS.maxMaxTokens}
-                step={1}
-                value={clampedMaxOutput}
-                onChange={(event) => {
-                  const parsed = Math.round(Number(event.target.value));
-                  if (!Number.isFinite(parsed)) return;
-                  const clamped = Math.max(GENERATION_DEFAULTS.minMaxTokens, Math.min(GENERATION_DEFAULTS.maxMaxTokens, parsed));
-                  setSettings((previous) => ({ ...previous, maxOutputTokens: clamped }));
-                }}
-                className="w-28 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-right font-mono text-xs text-accent focus-accent"
-              />
+              <output aria-label="Global maximum response tokens value" className="font-mono text-xs text-accent">
+                {clampedMaxOutput.toLocaleString()}
+              </output>
             </div>
             <input
               type="range"

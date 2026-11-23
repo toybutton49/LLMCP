@@ -66,7 +66,7 @@ const ParamLabelWithTooltip: React.FC<ParamLabelWithTooltipProps> = ({
       {isOpen && (
         <div
           role="tooltip"
-          className="absolute right-0 bottom-full mb-1.5 z-40 w-60 p-2.5 rounded-lg border border-zinc-700 bg-zinc-950/95 text-zinc-200 shadow-xl text-[11px] leading-snug pointer-events-none"
+          className="absolute right-0 bottom-full mb-1.5 z-40 w-60 p-2.5 rounded-lg border border-zinc-700 bg-zinc-950/95 text-zinc-200 shadow-xl text-[0.75rem] leading-snug pointer-events-none"
         >
           {tooltip}
         </div>
@@ -194,11 +194,11 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
           <div className="flex items-center gap-2">
             {embedStatus.checked && (
               embedStatus.available ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[0.6875rem] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                   <CheckCircle2 className="w-3 h-3" /> READY
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-mono bg-rose-500/10 text-rose-400 border border-rose-500/30">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[0.6875rem] font-mono bg-rose-500/10 text-rose-400 border border-rose-500/30">
                   <AlertCircle className="w-3 h-3" /> UNAVAILABLE
                 </span>
               )
@@ -257,7 +257,7 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
                 </option>
               ))}
             </select>
-            <p className="text-[11px] text-zinc-500 truncate">
+            <p className="text-[0.75rem] text-zinc-500 truncate">
               {discoveredEmbeddingFiles.length > 0
                 ? `${discoveredEmbeddingFiles.length} auto-discovered in ${modelsDirectory}`
                 : 'No Nomic embedding model discovered'}
@@ -281,23 +281,27 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
                   </option>
                 ))}
             </select>
-            <p className="text-[11px] text-zinc-500">Higher = finer detail · Lower = faster</p>
+            <p className="text-[0.75rem] text-zinc-500">Higher = finer detail · Lower = faster</p>
           </div>
 
           {/* 3. Batch Size */}
           <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
             <ParamLabelWithTooltip htmlFor="settings-embedding-batch" label="Embedding Batch Size" tooltip={`How many text tokens Nomic embeds in one pass while indexing memories. The minimum is ${MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize}.`} activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
-            <input
+            <select
               id="settings-embedding-batch"
-              type="number"
-              min={MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize}
-              max={MEMORY_EMBEDDING_DEFAULTS.maxEmbeddingBatchSize}
-              step={MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize}
               value={embeddingBatchSize}
-              onChange={(e) => onUpdateMemoryEmbeddingConfig({ embeddingBatchSize: Math.max(MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize, Number(e.target.value) || MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize) })}
+              onChange={(e) => onUpdateMemoryEmbeddingConfig({ embeddingBatchSize: Number(e.target.value) })}
               className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent"
-            />
-            <p className="text-[11px] text-zinc-500">{MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize} token minimum</p>
+            >
+              {[...new Set<number>([...MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSizeOptions, embeddingBatchSize])]
+                .sort((a, b) => a - b)
+                .map((size) => (
+                  <option key={size} value={size}>
+                    {size.toLocaleString()} tokens{size === MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize ? ' (default)' : ''}
+                  </option>
+                ))}
+            </select>
+            <p className="text-[0.75rem] text-zinc-500">{MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize} token minimum</p>
           </div>
 
           {/* 4. Hybrid Dense Weight */}
@@ -305,18 +309,15 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
             <ParamLabelWithTooltip htmlFor="settings-dense-weight" label="Search Balance" tooltip="Blend between meaning-based similarity and exact keyword matching when ranking memories." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
             <input
               id="settings-dense-weight"
-              type="number"
+              type="range"
               min={0}
               max={1}
-              step={0.05}
+              step={MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeightStep}
               value={hybridDenseWeight}
-              onChange={(e) => {
-                const parsed = parseFloat(e.target.value);
-                onUpdateMemoryEmbeddingConfig({ hybridDenseWeight: Number.isNaN(parsed) ? MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight : Math.max(0, Math.min(1, parsed)) });
-              }}
-              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent"
+              onChange={(e) => onUpdateMemoryEmbeddingConfig({ hybridDenseWeight: Number(e.target.value) })}
+              className="w-full accent-slider"
             />
-            <p className="text-[11px] text-zinc-500 tabular-nums">
+            <p className="text-[0.75rem] text-zinc-500 tabular-nums">
               {Math.round(hybridDenseWeight * 100)}% vector · {Math.round((1 - hybridDenseWeight) * 100)}% keyword
             </p>
           </div>
@@ -333,7 +334,7 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
               <option value="true">Enabled (Recommended)</option>
               <option value="false">Disabled (Raw Magnitude)</option>
             </select>
-            <p className="text-[11px] text-zinc-500">Keeps similarity scores uniform</p>
+            <p className="text-[0.75rem] text-zinc-500">Keeps similarity scores uniform</p>
           </div>
         </div>
       </div>
@@ -355,15 +356,15 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
             <ParamLabelWithTooltip htmlFor="settings-min-score" label={`Minimum Relevance (${minScore.toFixed(2)})`} tooltip="Minimum Nomic relevance score for saved memories and archived conversation turns." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
             <input
               id="settings-min-score"
-              type="number"
+              type="range"
               min={MEMORY_EMBEDDING_DEFAULTS.minAllowedScore}
               max={MEMORY_EMBEDDING_DEFAULTS.maxAllowedScore}
-              step={0.01}
+              step={MEMORY_EMBEDDING_DEFAULTS.minScoreStep}
               value={minScore}
-              onChange={(e) => onUpdateMemoryEmbeddingConfig({ minScore: Number(e.target.value) || MEMORY_EMBEDDING_DEFAULTS.minScore })}
-              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent"
+              onChange={(e) => onUpdateMemoryEmbeddingConfig({ minScore: Number(e.target.value) })}
+              className="w-full accent-slider"
             />
-            <p className="text-[11px] text-zinc-500">Prunes low-relevance noise</p>
+            <p className="text-[0.75rem] text-zinc-500">Prunes low-relevance noise</p>
           </div>
         </div>
       </div>

@@ -46,6 +46,10 @@
   --font-heading: 'Tenorite', 'Aptos Display', 'Segoe UI Variable Display', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-editorial: 'Tenorite', 'Aptos', 'Segoe UI Variable Text', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', 'SF Mono', 'Consolas', ui-monospace, monospace;
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.90625rem;
+  --text-sm--line-height: 1.5;
 }
 
 :root,
@@ -149,6 +153,19 @@ body,
   height: 100%;
 }
 
+/* Large desktop displays get slightly larger rem-based UI; phones and tablets keep the 16px root. */
+@media (min-width: 1536px) and (pointer: fine) {
+  html {
+    font-size: 106.25%;
+  }
+}
+
+@media (min-width: 1800px) and (pointer: fine) {
+  html {
+    font-size: 112.5%;
+  }
+}
+
 .mobile-safe-area-top {
   padding-top: calc(0.5rem + env(safe-area-inset-top, 0px));
 }
@@ -168,7 +185,7 @@ h1, h2, h3, h4, .font-heading {
 
 .kicker-label {
   font-family: var(--font-sans);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -176,7 +193,7 @@ h1, h2, h3, h4, .font-heading {
 
 .prose-response {
   font-family: var(--font-sans);
-  font-size: 0.90625rem;
+  font-size: 0.9375rem;
   line-height: 1.72;
   letter-spacing: -0.003em;
   font-variant-numeric: tabular-nums;
@@ -184,7 +201,7 @@ h1, h2, h3, h4, .font-heading {
 
 @media (min-width: 640px) {
   .prose-response {
-    font-size: 0.9375rem;
+    font-size: 1rem;
   }
 }
 

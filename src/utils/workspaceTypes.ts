@@ -40,7 +40,6 @@ export interface MemoryFactInput {
   category: MemoryCategory;
   promptType?: 'system' | 'user';
   isActive: boolean;
-  pinned?: boolean;
   importance?: number; // 1 to 5, default 3
   tags?: string[];
   cuidTags?: string[];
@@ -58,7 +57,6 @@ export interface MemorySearchResult {
   memory: MemoryFactInput;
   similarityScore: number;
   matchedTerms?: string[];
-  isPinned?: boolean;
 }
 
 export interface MemoryCandidateExtraction {
@@ -73,7 +71,6 @@ export interface MemoryCandidateExtraction {
 export interface MemoryStatsReport {
   total: number;
   active: number;
-  pinned: number;
   byCategory: Record<MemoryCategory, number>;
   totalTokens: number;
   avgImportance: number;
@@ -93,6 +90,8 @@ export interface ToolInvocationResult {
   pluginId: string;
   pluginName: string;
   inputSummary: string;
+  /** Raw web search query, kept separate from the display summary. */
+  query?: string;
   outputSummary: string;
   durationMs: number;
 }

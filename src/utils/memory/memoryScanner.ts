@@ -81,6 +81,24 @@ export function rateMemoryImportance(text: string): number {
   return resolveProgrammaticCategory(tokenizeWords(collapseWhitespace(text || '').toLowerCase(), 2)).importance;
 }
 
+// Subject and possessive forms only: "you told me" is about the assistant, not a fact about the user.
+const FIRST_PERSON_TOKENS = new Set(['i', 'my', 'mine', 'we', 'our', 'ours']);
+
+/**
+ * Rates an archived chat turn. A user turn that asks a question is a request: its other
+ * sentences only matter when they state something about the user, since one-off instructions
+ * ("do not search the web") are scoped to that request. Durable rules are saved as directives.
+ * A memory-recall answer only restates what the probe returned, so it adds no new information.
+ */
+export function rateTurnImportance(text: string, role: 'user' | 'assistant', memoryRecall = false): number {
+  if (role === 'assistant') return memoryRecall ? 1 : rateMemoryImportance(text);
+  const sentences = splitDirectiveSentences(text || '');
+  if (!sentences.some((sentence) => sentence.endsWith('?'))) return rateMemoryImportance(text);
+  const personal = sentences.filter((sentence) => !sentence.endsWith('?') &&
+    tokenizeWords(sentence.toLowerCase(), 1).some((token) => FIRST_PERSON_TOKENS.has(token)));
+  return personal.length > 0 ? rateMemoryImportance(personal.join(' ')) : 1;
+}
+
 function extractCoreSubjectTokens(tokens: string[]): string[] {
   const commonStructural = new Set([
     'the', 'a', 'an', 'and', 'or', 'to', 'for', 'of', 'in', 'on', 'at',
@@ -209,6 +227,14 @@ function detectMemoryConflict(
   return undefined;
 }
 
+const RULE_WORDS = new Set(['directive', 'directives', 'rule', 'rules']);
+const REFERENCE_DETERMINERS = new Set(['my', 'the', 'your', 'our', 'that', 'this', 'these', 'those']);
+
+// "Follow my directive" points at an existing rule; only rule words without a determiner declare one.
+function dropRuleReferences(tokens: string[]): string[] {
+  return tokens.filter((token, index) => !(RULE_WORDS.has(token) && index > 0 && REFERENCE_DETERMINERS.has(tokens[index - 1])));
+}
+
 export function extractDiamondMemoryCandidate(
   prompt: string,
   existingMemories: MemoryFactInput[] = []
@@ -224,14 +250,6 @@ export function extractDiamondMemoryCandidate(
   const lowerPrompt = rawClean.toLowerCase();
   const explicitMemory = lowerPrompt.includes('remember that ') ||
     lowerPrompt.includes('remember to ') || lowerPrompt.includes('keep in mind ');
-  const questionIndex = lowerPrompt.indexOf('?');
-  const questionStarters = ['what', 'when', 'where', 'which', 'who', 'why', 'how', 'can', 'could', 'would', 'should', 'does', 'do', 'did', 'is', 'are', 'will'];
-  const trailingTokens = questionIndex >= 0 ? tokenizeWords(lowerPrompt.slice(questionIndex + 1), 2) : [];
-  const trailingDirective = ['always', 'never', 'must', 'prefer', 'remember', 'directive'].some((word) => trailingTokens.includes(word));
-  if (!explicitMemory && (rawClean.endsWith('?') ||
-      (questionIndex >= 0 && questionStarters.includes(tokens[0]) && !trailingDirective))) {
-    return null;
-  }
   const queryLeadPrefixes = ['using my ', 'according to ', 'based on ', 'from my ', 'from the ', 'in my ', 'check my '];
   const hasExplicitDirectiveVerb = tokens.includes('always') || tokens.includes('never') ||
     tokens.includes('must') || tokens.includes('prefer') || explicitMemory;
@@ -239,13 +257,27 @@ export function extractDiamondMemoryCandidate(
     return null;
   }
 
-  const { category, promptType, importance, confidence } = resolveProgrammaticCategory(tokens);
+  // Words inside a question ("what project codename did I give you?") ask about memory; they do not state a rule.
+  // Alongside a question, other sentences are usually one-off instructions for that request unless they use rule language.
+  const sentences = splitDirectiveSentences(rawClean);
+  const asksQuestion = sentences.some((sentence) => sentence.endsWith('?'));
+  const statementText = explicitMemory
+    ? rawClean
+    : sentences.filter((sentence) => !sentence.endsWith('?')).join(' ');
+  const statementTokens = dropRuleReferences(tokenizeWords(statementText.toLowerCase(), 2));
+  if (statementTokens.length < 3) return null;
+  if (!explicitMemory && asksQuestion &&
+      !['always', 'never', 'must', 'prefer', 'remember', 'directive'].some((word) => statementTokens.includes(word))) {
+    return null;
+  }
+
+  const { category, promptType, importance, confidence } = resolveProgrammaticCategory(statementTokens);
   // If no directive intent tokens are present, ignore
   if (confidence < 0.8) {
     return null;
   }
 
-  const coreClause = findDirectiveCoreClause(rawClean);
+  const coreClause = findDirectiveCoreClause(statementText);
   let extractedFact = coreClause;
   while (extractedFact.endsWith('.') || extractedFact.endsWith(';') || extractedFact.endsWith('!')) {
     extractedFact = extractedFact.slice(0, -1).trim();
@@ -258,7 +290,7 @@ export function extractDiamondMemoryCandidate(
   const cuid = createCuid();
   const cuidTags: string[] = [createCuidTag('rule', category)];
 
-  for (const word of extractCoreSubjectTokens(tokens)) {
+  for (const word of extractCoreSubjectTokens(statementTokens)) {
     cuidTags.push(`tag:${word}`);
   }
 
@@ -285,7 +317,6 @@ export function extractDiamondMemoryCandidate(
     category,
     promptType,
     isActive: true,
-    pinned: category === 'constraint' || category === 'system_directive',
     importance,
     tags: cuidTags,
     source: 'extracted',

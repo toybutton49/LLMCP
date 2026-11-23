@@ -405,11 +405,20 @@ export function ensureLocalDb(): LocalDatabaseSchema {
       memoryEmbeddingConfig,
       sessions,
       messagesBySession: parsed.messagesBySession || DEFAULT_DB.messagesBySession,
-      memories: Array.isArray(parsed.memories) ? parsed.memories : DEFAULT_DB.memories
+      memories: Array.isArray(parsed.memories) ? stripRetiredMemoryFields(parsed.memories) : DEFAULT_DB.memories
     };
   } catch (error) {
     throw new Error('Failed to load local database; existing data was not reset', { cause: error });
   }
+}
+
+/** Drops fields of removed features (directive pinning) so stored memories match the current shape. */
+export function stripRetiredMemoryFields(memories: MemoryFactInput[]): MemoryFactInput[] {
+  return memories.map((memory) => {
+    if (!memory || typeof memory !== 'object' || !('pinned' in memory)) return memory;
+    const { pinned: _pinned, ...current } = memory as MemoryFactInput & { pinned?: unknown };
+    return current;
+  });
 }
 
 function createDefaultDb(): LocalDatabaseSchema {

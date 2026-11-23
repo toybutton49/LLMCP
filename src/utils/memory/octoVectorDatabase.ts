@@ -5,7 +5,7 @@ import path from 'node:path';
 import { MEMORY_EMBEDDING_DEFAULTS, MEMORY_PROBE_DEFAULTS, RUNTIME_DEFAULTS } from '../../data/runtimeDefaults';
 import { chunkMemoryText } from './memoryVectorIndex';
 import { createCuid, isCuid } from './cuid';
-import { rateMemoryImportance } from './memoryScanner';
+import { rateTurnImportance } from './memoryScanner';
 import { collapseWhitespace } from '../structuredParsers';
 
 import type { MemoryFactInput } from '../workspaceTypes';
@@ -33,6 +33,7 @@ interface LegacyRecordFields {
   dimensions?: unknown;
   fileId?: unknown;
   chunkIndex?: unknown;
+  pinned?: unknown;
 }
 
 function summarizeNeuralEmbeddings(
@@ -101,10 +102,13 @@ export class OctoVectorDatabase {
           if (!isCuid(record.cuid)) {
             throw new Error(`Vector record ${record.sourceKey} has an invalid cUID`);
           }
-          this.recordsByKey.set(record.sourceKey, record);
+          const rated = this.rateUnratedTurn(record);
+          if (rated !== record) this.dirty = true;
+          this.recordsByKey.set(record.sourceKey, rated);
         }
         if (!isCurrentVersion) this.dirty = true;
-      }    } catch (error) {
+      }
+    } catch (error) {
       this.loaded = false;
       this.loadedPath = '';
       this.recordsByKey.clear();
@@ -114,7 +118,20 @@ export class OctoVectorDatabase {
     }
   }
 
-  /** Upgrades v1/v2 records: strips the removed placeholder-vector and document fields, adds sourceActive. */
+  /**
+   * Turns archived before importance rating existed (including detached turns from deleted chats,
+   * which live syncs never revisit) are rated once so every searched record carries a ranking boost.
+   */
+  private rateUnratedTurn(record: VectorDbRecord): VectorDbRecord {
+    if (record.recordType !== 'conversation_turn' || typeof record.importance === 'number') return record;
+    const role = record.role === 'assistant' ? 'assistant' : 'user';
+    return {
+      ...record,
+      importance: rateTurnImportance(record.text, role, record.originRole === 'memory_recall')
+    };
+  }
+
+  /** Upgrades v1-v3 records: strips the removed placeholder-vector, document and pinning fields, adds sourceActive. */
   private migrateLegacyRecord(raw: unknown): VectorDbRecord | null {
     if (!raw || typeof raw !== 'object') return null;
     const rec = raw as VectorDbRecord & LegacyRecordFields;
@@ -123,7 +140,7 @@ export class OctoVectorDatabase {
     }
     // Records indexed from the removed document library have no usable source.
     if ((rec.recordType as string) === 'file_chunk') return null;
-    const { vector: _vector, model: _model, dimensions: _dimensions, fileId: _fileId, chunkIndex: _chunkIndex, ...current } = rec;
+    const { vector: _vector, model: _model, dimensions: _dimensions, fileId: _fileId, chunkIndex: _chunkIndex, pinned: _pinned, ...current } = rec;
     const now = new Date().toISOString();
     return validateVectorRecord({
       ...current,
@@ -203,11 +220,10 @@ export class OctoVectorDatabase {
         cuid,
         originRole,
         title: input.title || existing.title,
-        pinned: input.pinned ?? existing.pinned,
         importance: input.importance ?? existing.importance,
         sourceActive: true
       };
-      const changed = (['cuid', 'originRole', 'title', 'pinned', 'importance', 'sourceActive'] as const)
+      const changed = (['cuid', 'originRole', 'title', 'importance', 'sourceActive'] as const)
         .some((key) => next[key] !== existing[key]);
       if (!changed) return existing;
       const updated = { ...next, updatedAt: now };
@@ -227,7 +243,6 @@ export class OctoVectorDatabase {
       role: input.role,
       title: input.title,
       text: cleanText,
-      pinned: input.pinned,
       importance: input.importance,
       sourceActive: true,
       createdAt: existing?.createdAt || input.createdAt || now,
@@ -269,7 +284,6 @@ export class OctoVectorDatabase {
         originRole: 'persistent_rule',
         title: mem.key || 'Directive',
         text: mem.fact,
-        pinned: mem.pinned,
         importance: mem.importance,
         createdAt: mem.createdAt
       });
@@ -290,19 +304,20 @@ export class OctoVectorDatabase {
         if (flat.length < 10) continue;
 
         const role = msg.role === 'assistant' ? 'assistant' : 'user';
+        const memoryRecall = role === 'assistant' && (msg.memoryProbeCount ?? 0) > 0;
         const sourceKey = `turn:${sessionId}:${msg.id || i}`;
         const chunks = chunkMemoryText(flat, MEMORY_PROBE_DEFAULTS.maxEmbeddedRecordChars, MEMORY_PROBE_DEFAULTS.recordChunkOverlapChars);
         for (const [chunkIndex, text] of chunks.entries()) {
           const rec = this.embedAndWrite({
             sourceKey: chunkIndex === 0 ? sourceKey : `${sourceKey}:chunk:${chunkIndex}`,
             recordType: 'conversation_turn',
-            originRole: role === 'assistant' ? 'assistant_synthesis' : 'user',
+            originRole: memoryRecall ? 'memory_recall' : role === 'assistant' ? 'assistant_synthesis' : 'user',
             sessionId,
             sessionTitle: sTitle,
             role,
             title: `${sTitle} (${role === 'assistant' ? 'Assistant' : 'User'})`,
             text,
-            importance: rateMemoryImportance(text),
+            importance: rateTurnImportance(text, role, memoryRecall),
             createdAt: msg.createdAt || msg.timestamp
           });
           if (rec) {

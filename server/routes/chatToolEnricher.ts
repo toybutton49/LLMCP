@@ -58,11 +58,10 @@ export function resolveFollowUpSearchQuery(
 export function prepareChatWebGroundingRequest(
   prompt: string,
   history: Array<{ role: string; content: string }>,
-  forced: boolean,
   now: Date
 ): ChatWebGroundingRequest | null {
+  if (!prompt) return null;
   const decision = detectWebGroundingNeed(prompt, history);
-  if (!prompt || (!forced && !decision.trigger)) return null;
   const clock = getSysContextMetadata(now);
   const suggested = decision.suggestedQuery || prompt;
   const baseQuery = decision.reason === 'url_reference' || decision.reason === 'correction'
@@ -91,6 +90,7 @@ export async function executeChatWebGrounding(
     pluginId: 'web_search',
     pluginName: `Live Web Grounding (${grounding.passages.length} sources)`,
     inputSummary: `Query: "${grounding.searchQuery.slice(0, 80)}"`,
+    query: grounding.searchQuery,
     outputSummary: `Retrieved at ${request.retrievedAt} (${request.timezone}).\n${grounding.formattedContext}`,
     durationMs: grounding.durationMs
   };
@@ -161,14 +161,19 @@ export function parseToolArgsObject(rawArgs: string): Record<string, unknown> {
 }
 
 export interface MemoryProbeStats {
+  query: string;
   scope: string;
+  requestedScope?: string;
   searchedRecords: number;
   totalIndexedRecords: number;
   hits: number;
+  /** Handles the model saw (M1, M2...) mapped back to each record's cUID. */
+  references: Array<{ handle: string; cuid: string; title: string }>;
 }
 
 export function describeMemoryProbeStatus(stats: MemoryProbeStats): string {
-  const searched = `searched ${stats.searchedRecords} of ${stats.totalIndexedRecords} records (scope ${stats.scope})`;
+  const widened = stats.requestedScope ? `, widened from ${stats.requestedScope}` : '';
+  const searched = `for "${stats.query}" searched ${stats.searchedRecords} of ${stats.totalIndexedRecords} records (scope ${stats.scope}${widened})`;
   return stats.hits > 0
     ? `Memory probe ${searched} and matched ${stats.hits} relevant record(s).`
     : `Memory probe ${searched}; no records met the retrieval threshold.`;
@@ -182,11 +187,12 @@ export async function executeModelToolCallOnServer(
   args: Record<string, unknown>,
   localDb: LocalDatabaseSchema,
   runMemoryProbe: typeof probeWorkspaceMemory = probeWorkspaceMemory,
-  options: { memoryProbeMaxTokens?: number } = {}
+  options: { memoryProbeMaxTokens?: number; currentSessionId?: string; activeMessageIds?: string[]; nextMemoryHandle?: number } = {}
 ): Promise<{
   pluginId: string;
   pluginName: string;
   inputSummary: string;
+  query?: string;
   outputSummary: string;
   durationMs: number;
   memoryProbe?: MemoryProbeStats;
@@ -205,28 +211,44 @@ export async function executeModelToolCallOnServer(
     const topK = Number.isFinite(requestedTopK)
       ? Math.max(1, Math.min(MEMORY_PROBE_DEFAULTS.maxTopK, Math.round(requestedTopK)))
       : MEMORY_PROBE_DEFAULTS.topK;
-    const result = await runMemoryProbe(localDb, {
+    const probeOptions = {
       query,
-      scope: scope === 'all' ? 'memory_context' : scope,
       topK,
       minCosineScore: localDb.memoryEmbeddingConfig.minScore,
       hybridDenseWeight: localDb.memoryEmbeddingConfig.hybridDenseWeight,
-      maxTokens: Math.max(1, Math.min(APP_ENV.memoryProbeMaxTokens, options.memoryProbeMaxTokens ?? APP_ENV.memoryProbeMaxTokens))
-    });
-    const scopeNote = result.searchedRecords === 0 && scope !== 'all'
-      ? ` No records exist in scope "${scope}"; facts from earlier chats are archived conversation turns, so retry with scope "all".`
+      maxTokens: Math.max(1, Math.min(APP_ENV.memoryProbeMaxTokens, options.memoryProbeMaxTokens ?? APP_ENV.memoryProbeMaxTokens)),
+      handleStart: options.nextMemoryHandle ?? 1,
+      // Turns still in the hot window are already in the model's context; the probe returns archived memory instead.
+      ...(options.currentSessionId ? { currentSessionId: options.currentSessionId, activeMessageIds: options.activeMessageIds } : {})
+    };
+    let result = await runMemoryProbe(localDb, { ...probeOptions, scope: scope === 'all' ? 'memory_context' : scope });
+    let effectiveScope: string = scope;
+    let scopeNote = '';
+    // A narrowed scope that misses would hide archived chat turns from the model, so search all memory instead.
+    if (scope !== 'all' && result.hits.length === 0) {
+      const narrowSearched = result.searchedRecords;
+      result = await runMemoryProbe(localDb, { ...probeOptions, scope: 'memory_context' });
+      effectiveScope = 'all';
+      scopeNote = ` Scope "${scope}" matched nothing in ${narrowSearched} record(s), so the probe widened to scope "all".`;
+    }
+    const liveTurnCount = options.currentSessionId ? options.activeMessageIds?.length ?? 0 : 0;
+    const liveNote = liveTurnCount > 0
+      ? ` The ${liveTurnCount} turn(s) from the current conversation are not searched because they are already in your context; answer from them directly when they hold the fact.`
       : '';
     return {
       pluginId: MEMORY_PROBE_TOOL_NAME,
       pluginName: 'Memory Probe',
       inputSummary: `Nomic memory retrieval: "${query.slice(0, 80)}" (scope=${scope}, topK=${topK})`,
-      outputSummary: `Model: ${result.model} (${result.dimensions} dimensions). Searched ${result.searchedRecords} of ${result.totalIndexedRecords} CUID-tagged records in scope "${scope}" in ${result.durationMs}ms; matched ${result.hits.length} hit(s).${scopeNote}\n\n${result.formattedContext || (result.hits.length ? 'Matching records could not fit in the available context budget.' : 'No records met the configured retrieval threshold.')}`,
+      outputSummary: `Model: ${result.model} (${result.dimensions} dimensions).${scopeNote} Searched ${result.searchedRecords} of ${result.totalIndexedRecords} stored records in scope "${effectiveScope}" in ${result.durationMs}ms; matched ${result.hits.length} hit(s).${liveNote} Each record below is labeled with a handle (M1, M2...); cite records by handle.\n\n${result.formattedContext || (result.hits.length ? 'Matching records could not fit in the available context budget.' : 'No records met the configured retrieval threshold.')}`,
       durationMs: Math.max(1, Math.round(performance.now() - start)),
       memoryProbe: {
-        scope: String(scope),
+        query,
+        scope: effectiveScope,
+        ...(effectiveScope !== scope ? { requestedScope: String(scope) } : {}),
         searchedRecords: result.searchedRecords,
         totalIndexedRecords: result.totalIndexedRecords,
-        hits: result.hits.length
+        hits: result.hits.length,
+        references: result.references.map(({ handle, cuid, title }) => ({ handle, cuid, title }))
       }
     };
   }
@@ -281,6 +303,7 @@ export async function executeModelToolCallOnServer(
           pluginId: 'web_search',
           pluginName: 'Live Web Search & Reader',
           inputSummary: `Search: "${queryArg}"`,
+          query: queryArg,
           outputSummary: formatted ? `${formatted}${excerpts}` : 'No results returned.',
           durationMs: Math.max(1, Math.round(performance.now() - start))
         };

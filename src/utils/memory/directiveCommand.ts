@@ -53,7 +53,6 @@ export function buildDirectiveMemory(text: string, sourceSessionId?: string, key
     category: 'system_directive',
     promptType: 'system',
     isActive: true,
-    pinned: false,
     importance: DIRECTIVE_TEXT.importance,
     tags: [DIRECTIVE_TEXT.tag],
     source: 'manual',

@@ -3,6 +3,8 @@ import { evaluateArithmeticPratt, tokenizeWords } from './structuredParsers';
 import { extractDiamondMemoryCandidate } from './memory/memoryScanner';
 import type { MemoryFactInput, ToolInvocationResult } from './workspaceTypes';
 import { getSysContextMetadata } from '../tools/plugins/systemContextTool';
+import { GENERATION_DEFAULTS } from '../data/runtimeDefaults';
+import { directivePromptLine } from './memory/directiveSelection';
 
 export function mutateMemoryItem(
   memories: MemoryFactInput[],
@@ -15,7 +17,6 @@ export function mutateMemoryItem(
     const nextFact = typeof updates.fact === 'string' ? updates.fact.trim() : item.fact;
     const nextCategory = updates.category ?? item.category;
     const nextActive = typeof updates.isActive === 'boolean' ? updates.isActive : item.isActive;
-    const nextPinned = typeof updates.pinned === 'boolean' ? updates.pinned : item.pinned;
     const nextImportance = typeof updates.importance === 'number' ? updates.importance : item.importance;
     const nextTags = Array.isArray(updates.tags) ? updates.tags : item.tags;
     const nextPromptType = updates.promptType ?? item.promptType;
@@ -25,7 +26,6 @@ export function mutateMemoryItem(
       fact: nextFact || item.fact,
       category: nextCategory,
       isActive: nextActive,
-      pinned: nextPinned,
       importance: nextImportance,
       tags: nextTags,
       promptType: nextPromptType,
@@ -106,7 +106,6 @@ export function extractMemoryCandidate(
     fact: cleanedFact.slice(0, 280),
     category,
     isActive: true,
-    pinned: category === 'constraint',
     importance: category === 'constraint' ? 5 : 3
   };
 }
@@ -154,6 +153,7 @@ export function compactEvictedContext(
 
 export function composeSystemInstruction(params: {
   memories: MemoryFactInput[];
+  omittedDirectiveCount?: number;
   toolResults: ToolInvocationResult[];
   thinkingEnabled?: boolean;
   reasoningEffort?: 'low' | 'medium' | 'high';
@@ -162,6 +162,7 @@ export function composeSystemInstruction(params: {
   preparedSystemPrompt?: string;
   currentTime?: Date;
   webSearchEnabled?: boolean;
+  responseBudget?: { maxGenerationTokens: number; reasoningBudgetTokens: number };
 }): string {
   const sections: string[] = [];
   const prepared = params.preparedSystemPrompt?.trim();
@@ -193,9 +194,22 @@ export function composeSystemInstruction(params: {
     );
   }
 
+  if (params.responseBudget && params.responseBudget.maxGenerationTokens > 0) {
+    const total = Math.floor(params.responseBudget.maxGenerationTokens);
+    const reasoning = params.thinkingEnabled ? Math.max(0, Math.floor(params.responseBudget.reasoningBudgetTokens)) : 0;
+    const answerTokens = Math.max(0, total - reasoning);
+    const answerWords = Math.floor(answerTokens * GENERATION_DEFAULTS.approxWordsPerToken);
+    const reasoningLine = reasoning > 0
+      ? `Reasoning is capped at ${reasoning} tokens and counts toward that total, so keep thinking focused; at least ${answerTokens} tokens (about ${answerWords} words) remain for the visible answer. `
+      : `That is about ${answerWords} words of visible answer. `;
+    sections.push(
+      `# Response Budget\nThis reply can use at most ${total} tokens in total; anything past the limit is cut off mid-sentence. ${reasoningLine}Plan the answer to finish within the limit: when a full treatment would not fit, give a complete, condensed answer that covers the most important points, end it cleanly, and offer to continue in more detail.`
+    );
+  }
+
   if (!prepared || !prepared.includes('# On-Demand Vector Memory Retrieval')) {
     sections.push(
-      '# On-Demand Vector Memory Retrieval\nPersistent local memory is always on. Eligible chat turns are indexed automatically, but storage and later retrieval are not guaranteed. When the current context is insufficient, or the user asks about prior conversations or stored facts, call memory_probe with a focused query and scope "all". Use the returned Nomic-ranked, CUID-tagged records as evidence. Do not claim that a fact was saved or retrieved without confirmation, and do not repeat a probe when the provided context already answers the question.'
+      '# On-Demand Vector Memory Retrieval\nPersistent local memory is always on; eligible chat turns are indexed automatically. When the current context is insufficient, or the user asks about prior conversations or stored facts, call memory_probe with a focused query and scope "all". Returned records are evidence, each labeled with a handle such as M1; cite that handle and never invent record IDs. Do not claim a fact was saved or retrieved without confirmation, and do not repeat a probe when the context already answers the question.'
     );
   }
 
@@ -226,22 +240,24 @@ export function composeSystemInstruction(params: {
     );
 
     if (systemDirectives.length > 0) {
-      const sysLines = systemDirectives
-        .map((m) => `- [${m.category.toUpperCase()}] ${m.key}: ${m.fact}`)
-        .join('\n');
+      const sysLines = systemDirectives.map(directivePromptLine).join('\n');
       sections.push(
-        `# Global System Directives (All Chats)\nHonor these global system guidelines across every conversation:\n${sysLines}`
+        `# Active Directives (Saved by the User)\nThese are the directives the user saved and switched on. They are already in this prompt, so memory_probe is not needed to find them. Follow them in every reply, and when asked which directives or rules you follow, list these:\n${sysLines}`
       );
     }
 
     if (userDirectives.length > 0) {
-      const userLines = userDirectives
-        .map((m) => `- [${m.category.toUpperCase()}] ${m.key}: ${m.fact}`)
-        .join('\n');
+      const userLines = userDirectives.map(directivePromptLine).join('\n');
       sections.push(
-        `# Global User Context & Prompts (All Chats)\nIncorporate these persistent user preferences and context across all chats:\n${userLines}`
+        `# Active User Preferences & Context (Saved by the User)\nThe user saved and switched on these preferences and project facts. They are already in this prompt; apply them in every reply:\n${userLines}`
       );
     }
+  }
+
+  if (params.omittedDirectiveCount && params.omittedDirectiveCount > 0) {
+    sections.push(
+      `# Additional Directives\n${params.omittedDirectiveCount} more active directive(s) did not fit in this prompt. They still apply: call memory_probe with scope "memories" when the request touches rules or preferences not listed above.`
+    );
   }
 
   if (params.probedMemoryContext && params.probedMemoryContext.trim()) {

@@ -24,10 +24,12 @@ export const MEMORY_PROBE_TEXT = {
     { value: 'conversations', label: 'Conversation turns' }
   ],
   topKLabel: 'Results',
+  topKOption: (count: number) => `Top ${count}`,
   submit: 'Probe',
   running: 'Probing...',
   saveAsDirective: 'Save as directive',
   saved: 'Saved',
+  resultsListLabel: 'Probe results',
   noHits: (searched: number, minScore: number) =>
     `No records met the retrieval threshold (${minScore}) among ${searched} searched record(s).`,
   summary: (searched: number, total: number, hits: number, durationMs: number, model: string, dimensions: number) =>
@@ -39,4 +41,34 @@ export const MEMORY_PROBE_TEXT = {
   cosineLabel: 'cosine',
   hybridLabel: 'hybrid',
   failed: 'Memory probe failed'
+} as const;
+
+export const DIRECTIVE_SWITCH_TEXT = {
+  on: 'On',
+  off: 'Off',
+  turnOn: (key: string) => `Turn on directive "${key}" so it is added to the system prompt`,
+  turnOff: (key: string) => `Turn off directive "${key}" so it is no longer added to the system prompt`
+} as const;
+
+export const DUPLICATE_DIRECTIVE_TEXT = {
+  title: 'Similar directive already saved',
+  description: 'Nomic found saved directives that say nearly the same thing. Update one of them, or save this as a new directive anyway.',
+  newLabel: 'New directive',
+  similarity: (score: number) => `${Math.round(score * 100)}% similar`,
+  offBadge: 'Off',
+  updateExisting: 'Update this one',
+  saveAnyway: 'Save anyway',
+  cancel: 'Cancel',
+  checking: 'Checking for similar directives...',
+  updated: (key: string) => `Updated directive "${key}" instead of saving a duplicate.`,
+  checkUnavailable: (error: string) => `Saved without a duplicate check: ${error}`
+} as const;
+
+export const REINDEX_TEXT = {
+  button: 'Re-index everything',
+  running: (done: number, total: number) => `Re-indexing ${done}/${total}`,
+  done: (total: number) => `Re-indexed ${total} record(s) with Nomic.`,
+  failed: (error: string) => `Re-index failed: ${error}`,
+  busy: 'A re-index is already running.',
+  title: 'Send every directive and conversation turn back through the Nomic embedder and refresh their stored vectors.'
 } as const;

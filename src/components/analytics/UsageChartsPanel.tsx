@@ -73,7 +73,7 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
           <div className="text-xl font-bold font-mono text-zinc-900 dark:text-zinc-100">
             {analytics.totalTokens.toLocaleString()}
           </div>
-          <div className="text-[11px] text-zinc-400 mt-1">
+          <div className="text-[0.75rem] text-zinc-400 mt-1">
             Prompt: {analytics.totalPromptTokens} · Output: {analytics.totalCompletionTokens}
           </div>
         </div>
@@ -86,7 +86,7 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
           <div className="text-xl font-bold font-mono text-zinc-900 dark:text-zinc-100">
             {analytics.avgLatencyMs} ms
           </div>
-          <div className="text-[11px] text-zinc-400 mt-1">
+          <div className="text-[0.75rem] text-zinc-400 mt-1">
             Local loopback roundtrip
           </div>
         </div>
@@ -99,7 +99,7 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
           <div className="text-xl font-bold font-mono text-zinc-900 dark:text-zinc-100">
             {analytics.avgTokPerSec} tok/s
           </div>
-          <div className="text-[11px] text-zinc-400 mt-1">
+          <div className="text-[0.75rem] text-zinc-400 mt-1">
             Built-in llama.cpp throughput
           </div>
         </div>
@@ -116,7 +116,7 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
               ? `${(runtimeStatus.model.usedContextTokens ?? runtimeStatus.contextPressure?.usedTokens ?? 0).toLocaleString()} / ${runtimeStatus.model.configuredContextTokens.toLocaleString()}`
               : 'No active turn'}
           </div>
-          <div className="text-[11px] text-zinc-400 mt-1">
+          <div className="text-[0.75rem] text-zinc-400 mt-1">
             {runtimeStatus?.model.contextTrimmed || runtimeStatus?.model.pressureAdjusted
               ? `>= ${runtimeStatus.offload.thresholdPercent}% max context; oldest turns trimmed into the ${runtimeStatus.model.effectiveContextTokens.toLocaleString()}-tok window and vector-indexed`
               : `${runtimeStatus?.model.contextUsedPercent ?? runtimeStatus?.contextPressure?.usedPercent ?? 0}% of max context (threshold ${runtimeStatus?.offload.thresholdPercent ?? 90}%)`}
@@ -133,7 +133,7 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
               ? `${Math.max(...runtimeStatus.gpu.devices.map((device) => device.usedPercent))}%`
               : 'Unavailable'}
           </div>
-          <div className="text-[11px] text-zinc-400 mt-1">
+          <div className="text-[0.75rem] text-zinc-400 mt-1">
             {runtimeStatus?.gpu.available
               ? runtimeStatus.gpu.devices.map((device) =>
                   `${device.usedMiB.toLocaleString()} / ${device.totalMiB.toLocaleString()} MiB`
@@ -150,7 +150,7 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
           <div className="text-xl font-bold font-mono text-zinc-900 dark:text-zinc-100">
             {runtimeStatus?.offload.state || 'Unavailable'}
           </div>
-          <div className="text-[11px] text-zinc-400 mt-1">
+          <div className="text-[0.75rem] text-zinc-400 mt-1">
             {runtimeStatus?.offload.state === 'blocked' || runtimeStatus?.offload.state === 'error'
               ? runtimeStatus.offload.lastError
               : `${runtimeStatus?.offload.staleRecords ?? 0} pending · ${runtimeStatus?.offload.indexedRecords ?? 0} indexed`}
@@ -224,7 +224,7 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
               Turn-by-Turn {chartMetric.toUpperCase()} Histogram ({analytics.windowedTurns.length} turns displayed)
             </h3>
           </div>
-          <span className="text-[11px] font-mono text-zinc-400">
+          <span className="text-[0.75rem] font-mono text-zinc-400">
             Peak: {maxTurnVal.toLocaleString()} {chartMetric === 'latency' ? 'ms' : 'tok'}
           </span>
         </div>
@@ -258,7 +258,7 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
                           : 'bg-zinc-400 dark:bg-zinc-700 hover:bg-zinc-500'
                       }`}
                     />
-                    <div className="hidden group-hover:block absolute bottom-full mb-2 z-20 p-2 rounded-lg bg-zinc-950 text-zinc-100 text-[10px] font-mono whitespace-nowrap shadow-xl border border-zinc-800">
+                    <div className="hidden group-hover:block absolute bottom-full mb-2 z-20 p-2 rounded-lg bg-zinc-950 text-zinc-100 text-[0.6875rem] font-mono whitespace-nowrap shadow-xl border border-zinc-800">
                       <div>Turn #{turn.turnIndex} ({turn.role})</div>
                       <div>{turn.tokens} tokens · {turn.latencyMs}ms</div>
                       <div className="text-zinc-400 truncate max-w-[200px]">{turn.preview}</div>
@@ -267,7 +267,7 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
                 );
               })}
             </div>
-            <div className="flex justify-between text-[10px] font-mono text-zinc-400">
+            <div className="flex justify-between text-[0.6875rem] font-mono text-zinc-400">
               <span>Oldest in window</span>
               <span>Latest turn</span>
             </div>

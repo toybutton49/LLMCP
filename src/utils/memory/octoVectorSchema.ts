@@ -10,14 +10,14 @@ import type {
   VectorRecordType
 } from './octoVectorTypes';
 
-export const VECTOR_DB_FILE_VERSION = 3;
+export const VECTOR_DB_FILE_VERSION = 4;
 
 export const VECTOR_DB_FILE_KEYS = ['version', 'embeddingModel', 'dimensions', 'updatedAt', 'records'] as const;
 
 export const VECTOR_RECORD_KEYS = [
   'cuid', 'sourceKey', 'recordType', 'originRole', 'sessionId', 'sessionTitle', 'role', 'title', 'text',
   'embeddingVector', 'embeddingModel', 'embeddingRevision', 'embeddingHash', 'embeddingNormalized',
-  'pinned', 'importance', 'sourceActive', 'createdAt', 'updatedAt'
+  'importance', 'sourceActive', 'createdAt', 'updatedAt'
 ] as const satisfies ReadonlyArray<keyof VectorDbRecord>;
 
 type VectorRecordKey = (typeof VECTOR_RECORD_KEYS)[number];
@@ -27,7 +27,7 @@ const recordKeysAreComplete: MissingRecordKeys extends never ? true : never = tr
 void recordKeysAreComplete;
 
 const RECORD_TYPES: readonly VectorRecordType[] = ['conversation_turn', 'memory_directive'];
-const ORIGIN_ROLES: readonly VectorRecordOriginRole[] = ['persistent_rule', 'user', 'tool_verified', 'assistant_synthesis'];
+const ORIGIN_ROLES: readonly VectorRecordOriginRole[] = ['persistent_rule', 'user', 'tool_verified', 'assistant_synthesis', 'memory_recall'];
 const MESSAGE_ROLES = ['user', 'assistant', 'tool'] as const;
 
 export class VectorSchemaError extends Error {
@@ -105,7 +105,6 @@ export function validateVectorRecord(raw: unknown): VectorDbRecord {
     embeddingRevision: optionalString(record, 'embeddingRevision'),
     embeddingHash: optionalString(record, 'embeddingHash'),
     embeddingNormalized: optionalBoolean(record, 'embeddingNormalized'),
-    pinned: optionalBoolean(record, 'pinned'),
     importance: typeof importance === 'number' ? importance : undefined,
     sourceActive: record.sourceActive,
     createdAt: requiredString(record, 'createdAt'),

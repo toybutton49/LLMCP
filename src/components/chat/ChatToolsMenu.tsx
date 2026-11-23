@@ -64,7 +64,7 @@ export const ChatToolsMenu: React.FC<ChatToolsMenuProps> = ({
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
         title="Choose which optional tools this chat can call"
-        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[0.75rem] font-medium border transition-colors cursor-pointer ${
           enabledOptionalCount > 0
             ? 'border-accent/60 text-accent'
             : 'border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:text-accent'

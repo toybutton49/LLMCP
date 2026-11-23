@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Activity, Cpu, Brain, HardDrive } from 'lucide-react';
+import { Activity, Cpu, HardDrive } from 'lucide-react';
 import { LocalProviderId, WorkbenchAccentId, UiDensityId, WorkspaceBranding, MemoryEmbeddingConfig } from '../utils/workspaceTypes';
 import { deduplicateModelIds } from '../utils/modelIdResolver';
 import { DEFAULT_LLAMA_CPP_BASE_URL } from '../utils/endpointSecurity';
@@ -12,6 +12,7 @@ import { DatabaseQuerySettings } from './settings/DatabaseQuerySettings';
 import { TtsModelSettings } from './settings/TtsModelSettings';
 import { OrchestratorSettingsSection } from './orchestrator/OrchestratorSettingsSection';
 import { saveWorkspaceSettings } from '../utils/workspaceRevision';
+import { OctopusIcon } from './layout/OctopusIcon';
 
 interface SettingsPayload {
   activePort: number;
@@ -97,7 +98,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   activeChatModelId,
   defaultTemperature,
   onApplyGlobalWorkflowSettings,
-  modelTtlSeconds = 1800,
+  modelTtlSeconds = GENERATION_DEFAULTS.modelTtlSeconds,
   onUpdateModelTtl,
   memoryEmbeddingConfig,
   branding,
@@ -230,7 +231,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const categories: Array<{ id: SettingsCategory; label: string; icon: React.ReactNode }> = [
     { id: 'model', label: 'Model', icon: <Cpu className="w-4 h-4" /> },
-    { id: 'memory', label: 'Memory', icon: <Brain className="w-4 h-4" /> },
+    { id: 'memory', label: 'Memory', icon: <OctopusIcon className="w-4 h-4" /> },
     { id: 'storage', label: 'Data & Security', icon: <HardDrive className="w-4 h-4" /> },
     { id: 'diagnostics', label: 'Diagnostics', icon: <Activity className="w-4 h-4" /> }
   ];
@@ -307,7 +308,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     ttsModelId={ttsModelId}
                     ttsVoice={ttsVoice}
                     ttsSpeed={ttsSpeed}
-                    modelTtlSeconds={settingsData?.modelTtlSeconds ?? modelTtlSeconds}
                     onUpdateTtsSettings={(updates) => onUpdateTtsSettings?.(updates)}
                   />
                 }
@@ -317,7 +317,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 ttsModelId={ttsModelId}
                 ttsVoice={ttsVoice}
                 ttsSpeed={ttsSpeed}
-                modelTtlSeconds={modelTtlSeconds}
                 onUpdateTtsSettings={(updates) => onUpdateTtsSettings?.(updates)}
               />
             )}

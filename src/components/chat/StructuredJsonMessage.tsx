@@ -6,10 +6,6 @@ import {
   BookmarkPlus,
   GitBranch,
   Trash2,
-  Brain,
-  Wrench,
-  ChevronDown,
-  ChevronUp,
   Pencil,
   Send,
   X,
@@ -47,6 +43,8 @@ interface StructuredJsonMessageProps {
   ttsChunkProgress?: TtsChunkProgress | null;
   onToggleSpeak?: (msgId: string, content: string) => void;
   onDismissTtsError?: () => void;
+  /** Live progress line shown inside the bubble header while the response streams. */
+  statusText?: string;
 }
 
 const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
@@ -65,10 +63,10 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
   ttsErrorMessage = null,
   ttsChunkProgress = null,
   onToggleSpeak,
-  onDismissTtsError
+  onDismissTtsError,
+  statusText = ''
 }) => {
   const isUser = message.role === 'user';
-  const [thinkingExpanded, setThinkingExpanded] = useState(isStreaming);
   const [isEditing, setIsEditing] = useState(false);
 
   const responseEnvelope = !isUser
@@ -112,7 +110,7 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
       ? responseEnvelope.metrics.tokPerSec.toFixed(1)
       : null;
 
-  const hasTools = Boolean(message.toolInvocations && message.toolInvocations.length > 0);
+  const liveStatus = !isUser && isStreaming ? statusText.trim() : '';
 
   return (
     <div
@@ -134,7 +132,7 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <span
-            className={`px-2 py-0.5 rounded text-[11px] font-semibold tracking-wide ${
+            className={`px-2 py-0.5 rounded text-[0.75rem] font-semibold tracking-wide ${
               isUser
                 ? 'bg-accent text-zinc-950'
                 : 'bg-zinc-200/80 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200'
@@ -172,7 +170,7 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
               {(ttsStatus === 'loading' || ttsStatus === 'playing') && ttsChunkProgress && (
                 <span
                   data-testid="tts-progress-label"
-                  className="text-[11px] font-mono text-accent px-1.5 whitespace-nowrap tabular-nums"
+                  className="text-[0.75rem] font-mono text-accent px-1.5 whitespace-nowrap tabular-nums"
                 >
                   {ttsStatus === 'loading'
                     ? 'Synthesizing...'
@@ -273,6 +271,18 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
         </div>
       </div>
 
+      {liveStatus && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="assistant-live-status"
+          className="flex items-center gap-1.5 px-4 py-1.5 border-b border-stone-200 dark:border-zinc-800/90 bg-accent/5 text-[0.75rem] font-mono text-zinc-600 dark:text-zinc-300"
+        >
+          <Loader2 className="w-3 h-3 animate-spin text-accent shrink-0" />
+          <span className="truncate">{liveStatus}</span>
+        </div>
+      )}
+
       {!isUser && ttsStatus === 'error' && ttsErrorMessage && (
         <div
           role="alert"
@@ -290,53 +300,6 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
               <X className="w-3.5 h-3.5" />
             </button>
           )}
-        </div>
-      )}
-
-      {/* Collapsible Reasoning / Thinking Trace */}
-      {!isUser && (reasoningContent || (thinkingEnabled !== false && isStreaming && !cleanContent)) && (
-        <div className="border-b border-zinc-200 dark:border-zinc-800/80 bg-zinc-50/70 dark:bg-zinc-950/60 px-3.5 py-2">
-          <button
-            type="button"
-            onClick={() => setThinkingExpanded((prev) => !prev)}
-            className="flex items-center justify-between w-full text-left text-[11px] font-mono text-accent cursor-pointer"
-          >
-            <span className="flex items-center gap-1.5">
-              <Brain className={`w-3.5 h-3.5 ${isStreaming ? 'animate-pulse' : ''}`} />
-              <span>
-                {isStreaming && !cleanContent
-                  ? 'Octopus reasoning (streaming...)'
-                  : 'Octopus reasoning'}
-              </span>
-            </span>
-            {thinkingExpanded ? (
-              <ChevronUp className="w-3.5 h-3.5" />
-            ) : (
-              <ChevronDown className="w-3.5 h-3.5" />
-            )}
-          </button>
-          {thinkingExpanded && reasoningContent && (
-            <pre className="mt-2 p-2.5 rounded-lg bg-zinc-100 dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 text-[11px] font-mono text-zinc-600 dark:text-zinc-400 whitespace-pre-wrap max-h-48 overflow-y-auto leading-relaxed">
-              {reasoningContent}
-            </pre>
-          )}
-        </div>
-      )}
-
-      {/* Executed Tool Call Badges & Citations */}
-      {!isUser && hasTools && (
-        <div className="px-3.5 py-2 border-b border-zinc-200 dark:border-zinc-800/80 bg-zinc-50/40 dark:bg-zinc-950/40 flex flex-wrap items-center gap-1.5">
-          {message.toolInvocations?.map((t, i) => (
-            <span
-              key={`tool_${i}`}
-              title={`${t.inputSummary} -> ${t.outputSummary}`}
-              className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
-            >
-              <Wrench className="w-2.5 h-2.5" />
-              <span>{t.pluginName}</span>
-              <span className="opacity-70">({t.durationMs}ms)</span>
-            </span>
-          ))}
         </div>
       )}
 
@@ -410,10 +373,14 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
                 <span>{CHAT_NOTICES.responseTokenLimitReached}</span>
               </p>
             )}
-            {!isUser && !isStreaming && (
+            {!isUser && (
               <SourceVerificationDrawer
                 message={message}
-                onVerifyWithWeb={onVerifyWithWeb}
+                isStreaming={isStreaming}
+                reasoningContent={reasoningContent}
+                showReasoning={Boolean(reasoningContent) || (thinkingEnabled !== false && isStreaming && !cleanContent)}
+                reasoningStreaming={isStreaming && !cleanContent}
+                onVerifyWithWeb={isStreaming ? undefined : onVerifyWithWeb}
               />
             )}
           </div>

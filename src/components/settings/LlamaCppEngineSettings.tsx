@@ -6,11 +6,18 @@ import {
 import { GgufAndHardwareSection, DiscoveredGguf, AppSettings } from './GgufAndHardwareSection';
 import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS, RUNTIME_DEFAULTS, TELEMETRY_DEFAULTS } from '../../data/runtimeDefaults';
 import { DEFAULT_LLAMA_CPP_BASE_URL } from '../../utils/endpointSecurity';
-import { GlobalGenerationDefaultsSection } from './GlobalBrainDefaultsSection';
+import { GlobalGenerationDefaultsSection } from './GlobalGenerationDefaultsSection';
 import { useModelHardwareSettings } from './useModelHardwareSettings';
 import { persistGlobalModelSettings } from './persistGlobalModelSettings';
 
 const MAX_MODEL_UNLOAD_SECONDS = GENERATION_DEFAULTS.maxModelTtlSeconds;
+
+function formatUnloadTimeout(seconds: number): string {
+  if (seconds === 0) return 'Each response (on demand)';
+  if (seconds % 3600 === 0) return `${seconds / 3600} hour${seconds === 3600 ? '' : 's'} idle`;
+  if (seconds % 60 === 0) return `${seconds / 60} minute${seconds === 60 ? '' : 's'} idle`;
+  return `${seconds} seconds idle`;
+}
 
 interface SaveNotice {
   message: string;
@@ -401,26 +408,27 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
               Model Lifecycle
             </h4>
             <p className="text-xs text-zinc-400 leading-relaxed">
-              Set the unload timeout in seconds: 0 loads on demand and unloads after each response; 1-{MAX_MODEL_UNLOAD_SECONDS.toLocaleString()} keeps the model loaded until idle. Requires router load/unload support; unloading also affects other clients using the model.
+              Choose the unload timeout: 0 loads on demand and unloads after each response; any other choice keeps the model loaded until it has been idle that long (up to {formatUnloadTimeout(MAX_MODEL_UNLOAD_SECONDS).replace(' idle', '')}). Requires router load/unload support; unloading also affects other clients using the model.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <label htmlFor="gateway-session-ttl-input" className="flex items-center gap-2.5 text-xs text-zinc-300">
               <span>Unload after</span>
-              <input
+              <select
                 id="gateway-session-ttl-input"
                 aria-label="Model unload timeout in seconds"
                 data-testid="gateway-ttl-input"
-                type="number"
-                min={0}
-                max={MAX_MODEL_UNLOAD_SECONDS}
-                step={1}
                 value={timeoutDraft}
                 onChange={(event) => setTimeoutDraft(event.target.value)}
-                className="w-28 bg-zinc-950 border border-zinc-700/80 rounded-lg px-3 py-2 text-xs font-mono text-accent text-right focus-accent"
-              />
-              <span>seconds</span>
+                className="bg-zinc-950 border border-zinc-700/80 rounded-lg pl-3 pr-8 py-2 text-xs font-mono text-accent focus-accent"
+              >
+                {[...new Set<number>([...GENERATION_DEFAULTS.modelTtlOptions, ...(validTimeout ? [timeoutSeconds] : [])])]
+                  .sort((a, b) => a - b)
+                  .map((seconds) => (
+                    <option key={seconds} value={seconds}>{formatUnloadTimeout(seconds)}</option>
+                  ))}
+              </select>
             </label>
           </div>
         </div>
@@ -438,11 +446,11 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
               <Activity className="w-3.5 h-3.5 text-accent" /> Built-In llama.cpp Server
             </span>
             {status?.running ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.75rem] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                 <CheckCircle2 className="w-3 h-3" /> {status.managedByLlmcp ? 'Managed' : 'External'}
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-zinc-800 text-zinc-400 border border-zinc-700">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.75rem] font-medium bg-zinc-800 text-zinc-400 border border-zinc-700">
                 <AlertCircle className="w-3 h-3" /> Standby
               </span>
             )}

@@ -17,7 +17,7 @@ export interface DiscoveredGgufFile {
 
 /**
  * Scans ./models for local .gguf model weight files for the built-in
- * llama.cpp Brain, while separately indexing Octo Heart embedding models (nomic-embed-*).
+ * llama.cpp chat model, while separately indexing Octo Heart embedding models (nomic-embed-*).
  */
 export function scanLocalFilesystemModels(): {
   ggufModels: string[];

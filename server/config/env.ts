@@ -264,12 +264,12 @@ export const APP_ENV = {
       TTS_DEFAULTS.maxSpeed
     );
   },
-  get ttsIdleMs(): number {
+  get ttsIdleTtlSeconds(): number {
     return parseBoundedInt(
-      process.env.TTS_IDLE_MS,
-      TTS_DEFAULTS.idleUnloadMs,
+      process.env.TTS_IDLE_TTL_SECONDS,
+      TTS_DEFAULTS.idleTtlSeconds,
       0,
-      3600_000
+      TTS_DEFAULTS.maxIdleTtlSeconds
     );
   }
 };

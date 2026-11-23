@@ -2,7 +2,6 @@ import React, { useEffect, useRef } from 'react';
 import {
   Send,
   Square,
-  Brain,
   Globe,
   Gauge
 } from 'lucide-react';
@@ -12,6 +11,7 @@ import { DIRECTIVE_TEXT } from '../../data/memoryUiText';
 import { PluginDefinition, ReasoningEffortLevel } from '../../utils/workspaceTypes';
 import { estimateTokenCount } from '../../utils/tokens';
 import { ChatToolsMenu } from './ChatToolsMenu';
+import { OctopusIcon } from '../layout/OctopusIcon';
 
 interface ChatComposerProps {
   session: WorkspaceSession;
@@ -29,7 +29,7 @@ interface ChatComposerProps {
   maxContextTokens?: number;
 }
 
-const chipClass = (active: boolean) => `inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+const chipClass = (active: boolean) => `inline-flex items-center gap-1 px-2 py-1 rounded-md text-[0.75rem] font-medium border transition-colors cursor-pointer ${
   active
     ? 'bg-accent text-zinc-950 border-accent font-semibold'
     : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800'
@@ -98,7 +98,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               className="w-full px-1 py-1 text-base sm:text-sm bg-transparent text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none resize-none leading-relaxed max-h-56 overflow-y-auto"
             />
             {inputPrompt.trimStart().startsWith('/') && (
-              <p className="px-1 text-[11px] text-zinc-500 dark:text-zinc-400" role="note">
+              <p className="px-1 text-[0.75rem] text-zinc-500 dark:text-zinc-400" role="note">
                 {DIRECTIVE_TEXT.composerHint}
               </p>
             )}
@@ -110,9 +110,9 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               <span
                 role="status"
                 aria-label="Memory is always on"
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border border-accent bg-accent-subtle text-accent"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[0.75rem] font-medium border border-accent bg-accent-subtle text-accent"
               >
-                <Brain className="w-3 h-3" />
+                <OctopusIcon className="w-3 h-3" />
                 <span>Memory always on</span>
               </span>
 
@@ -121,7 +121,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 className="inline-flex items-center rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-800/90 px-1.5 py-0.5 gap-1"
                 title="Reasoning effort for this session"
               >
-                <span className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 pl-0.5">
+                <span className="text-[0.6875rem] font-mono text-zinc-500 dark:text-zinc-400 pl-0.5">
                   Reason:
                 </span>
                 <select
@@ -138,7 +138,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                       });
                     }
                   }}
-                  className="text-[11px] font-mono bg-transparent text-accent font-semibold focus:outline-none cursor-pointer pr-1"
+                  className="text-[0.75rem] font-mono bg-transparent text-accent font-semibold focus:outline-none cursor-pointer pr-1"
                 >
                   <option value="low" className="bg-zinc-900 text-zinc-100">
                     Low

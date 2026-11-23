@@ -5,24 +5,21 @@ import {
   Cpu,
   Lock,
   Compass,
-  Pin,
   Pencil,
   Check,
   X,
   Trash2,
-  CheckCircle2,
-  Circle,
   Tag,
   Sparkles
 } from 'lucide-react';
 import type { MemoryFactInput, MemoryCategory } from '../../utils/workspaceTypes';
+import { DIRECTIVE_SWITCH_TEXT } from '../../data/memoryUiText';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 
 interface MemoryCardProps {
   memory: MemoryFactInput;
   onUpdate: (id: string, updates: Partial<Omit<MemoryFactInput, 'id'>>) => void;
   onToggle: (id: string) => void;
-  onTogglePin: (id: string) => void;
   onDelete: (id: string) => void;
 }
 
@@ -30,7 +27,6 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
   memory,
   onUpdate,
   onToggle,
-  onTogglePin,
   onDelete
 }) => {
   const [isEditing, setIsEditing] = useState(false);
@@ -197,19 +193,13 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
             {memory.key}
           </span>
           <span
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium border ${badge.classes}`}
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.6875rem] font-medium border ${badge.classes}`}
           >
             {badge.icon}
             <span>{badge.label}</span>
           </span>
-          {memory.pinned && (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-accent/20 text-accent border border-accent/30">
-              <Pin className="w-2.5 h-2.5 fill-current" />
-              <span>Pinned</span>
-            </span>
-          )}
           {typeof memory.importance === 'number' && memory.importance >= 4 && (
-            <span className="text-[10px] text-zinc-400 font-mono">
+            <span className="text-[0.6875rem] text-zinc-400 font-mono">
               [P{memory.importance}]
             </span>
           )}
@@ -218,27 +208,27 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={() => onTogglePin(memory.id)}
-            title={memory.pinned ? 'Unpin directive' : 'Pin directive (Always inject)'}
-            className={`p-1 rounded cursor-pointer transition-colors ${
-              memory.pinned ? 'text-accent' : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <Pin className={`w-3.5 h-3.5 ${memory.pinned ? 'fill-current' : ''}`} />
-          </button>
-          <button
-            type="button"
+            role="switch"
+            aria-checked={memory.isActive}
             onClick={() => onToggle(memory.id)}
-            title={memory.isActive ? 'Deactivate directive' : 'Activate directive'}
-            className={`p-1 rounded cursor-pointer transition-colors ${
-              memory.isActive ? 'text-accent' : 'text-zinc-400'
-            }`}
+            title={memory.isActive ? DIRECTIVE_SWITCH_TEXT.turnOff(memory.key) : DIRECTIVE_SWITCH_TEXT.turnOn(memory.key)}
+            aria-label={memory.isActive ? DIRECTIVE_SWITCH_TEXT.turnOff(memory.key) : DIRECTIVE_SWITCH_TEXT.turnOn(memory.key)}
+            className="inline-flex items-center gap-1.5 px-1 py-0.5 rounded-full cursor-pointer group/switch focus-visible:outline-2 focus-visible:outline-accent"
           >
-            {memory.isActive ? (
-              <CheckCircle2 className="w-3.5 h-3.5" />
-            ) : (
-              <Circle className="w-3.5 h-3.5" />
-            )}
+            <span
+              className={`relative inline-flex h-4 w-7 shrink-0 rounded-full transition-colors ${
+                memory.isActive ? 'bg-accent' : 'bg-zinc-300 dark:bg-zinc-700'
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-transform ${
+                  memory.isActive ? 'translate-x-3.5' : 'translate-x-0.5'
+                }`}
+              />
+            </span>
+            <span className={`text-[0.6875rem] font-semibold w-5 text-left ${memory.isActive ? 'text-accent' : 'text-zinc-400'}`}>
+              {memory.isActive ? DIRECTIVE_SWITCH_TEXT.on : DIRECTIVE_SWITCH_TEXT.off}
+            </span>
           </button>
           <button
             type="button"
@@ -264,12 +254,12 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
       </p>
 
       {(Boolean(memory.tags?.length) || (memory.accessCount ?? 0) > 0) && (
-        <div className="mt-2.5 pt-2 border-t border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between text-[11px] text-zinc-400">
+        <div className="mt-2.5 pt-2 border-t border-zinc-100 dark:border-zinc-800/80 flex items-center justify-between text-[0.75rem] text-zinc-400">
           <div className="flex items-center gap-1.5 flex-wrap">
             {(memory.tags || []).map((tag, idx) => (
               <span
                 key={idx}
-                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800/70 text-zinc-500 dark:text-zinc-400 text-[10px]"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800/70 text-zinc-500 dark:text-zinc-400 text-[0.6875rem]"
               >
                 <Tag className="w-2.5 h-2.5" />
                 <span>#{tag}</span>
@@ -277,7 +267,7 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
             ))}
           </div>
           {typeof memory.accessCount === 'number' && memory.accessCount > 0 && (
-            <span className="font-mono text-[10px] text-zinc-400">
+            <span className="font-mono text-[0.6875rem] text-zinc-400">
               Probed {memory.accessCount}x
             </span>
           )}

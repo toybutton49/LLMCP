@@ -8,8 +8,18 @@ import type { OctoVectorDatabase } from '../../src/utils/memory/octoVectorDataba
 import type { VectorDbRecord } from '../../src/utils/memory/octoVectorTypes';
 import { filterSupersededConversationChunks, isConversationSourceActive } from '../../src/utils/memory/octoVectorRecords';
 
-import { embeddingRetrieval, resolveEmbeddingModel } from './embeddingRetrieval';
+import { embeddingRetrieval, resolveEmbeddingModel, type EmbeddingModel } from './embeddingRetrieval';
+import { neuralEmbeddingIsCurrent, resolveEmbeddingBatchSize, resolveEmbeddingDimensions } from './embeddingConfig';
 import { estimateSessionContextUsage, type ContextPressureSnapshot } from './runtimeTelemetry';
+
+export interface ReindexStatus {
+  state: 'idle' | 'running' | 'done' | 'error';
+  done: number;
+  total: number;
+  startedAt?: string;
+  finishedAt?: string;
+  error?: string;
+}
 
 export interface ContextOffloadStatus {
   state: 'idle' | 'indexing' | 'blocked' | 'error';
@@ -26,25 +36,11 @@ interface ContextOffloadDependencies {
   resolveModel: typeof resolveEmbeddingModel;
 }
 
-function neuralEmbeddingIsCurrent(
-  record: VectorDbRecord,
-  model: { fileName: string; revision: string },
-  normalized: boolean,
-  dimensions: number
-): boolean {
-  const hash = getNeuralEmbeddingHash(record);
-  return record.embeddingModel === model.fileName &&
-    record.embeddingRevision === model.revision &&
-    record.embeddingHash === hash &&
-    record.embeddingNormalized === normalized &&
-    Array.isArray(record.embeddingVector) &&
-    record.embeddingVector.length === dimensions;
-}
-
 export class ContextOffloadManager {
   private running = false;
   private nextAttemptAt = 0;
   private continuationTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly dependencies: ContextOffloadDependencies;
   private readonly statusListeners = new Set<(status: ContextOffloadStatus) => void>();
   private status: ContextOffloadStatus = {
@@ -54,6 +50,7 @@ export class ContextOffloadManager {
     indexedRecords: 0,
     lastUpdatedAt: new Date().toISOString()
   };
+  private reindexStatus: ReindexStatus = { state: 'idle', done: 0, total: 0 };
 
   constructor(
     private readonly getLocalDb: () => LocalDatabaseSchema,
@@ -68,6 +65,10 @@ export class ContextOffloadManager {
 
   public getStatus(): ContextOffloadStatus {
     return { ...this.status };
+  }
+
+  public getReindexStatus(): ReindexStatus {
+    return { ...this.reindexStatus };
   }
 
   public subscribeStatus(listener: (status: ContextOffloadStatus) => void): () => void {
@@ -85,11 +86,34 @@ export class ContextOffloadManager {
       return;
     }
     if (this.running || Date.now() < this.nextAttemptAt) return;
-    void this.indexNextBatch();
+    void this.indexNextBatch('pressure');
   }
 
-  private async indexNextBatch(): Promise<void> {
-    if (this.running) return;
+  /**
+   * Keeps the shelves stocked: embeds every active directive and every turn that has left the
+   * hot context window as soon as it exists, so memory_probe ranks cached vectors instead of
+   * waiting on Nomic mid-answer. Hot turns are left alone until they are trimmed.
+   */
+  public async indexPending(): Promise<void> {
+    for (;;) {
+      const remaining = await this.indexNextBatch('pending');
+      if (remaining <= 0) return;
+    }
+  }
+
+  /** Debounced indexPending for callers that fire on every workspace save. */
+  public schedulePendingIndex(delayMs: number = MEMORY_EMBEDDING_DEFAULTS.pendingIndexDelayMs): void {
+    if (this.pendingTimer) clearTimeout(this.pendingTimer);
+    this.pendingTimer = setTimeout(() => {
+      this.pendingTimer = null;
+      void this.indexPending();
+    }, delayMs);
+    this.pendingTimer.unref?.();
+  }
+
+  /** Embeds one batch and returns how many records still need vectors (0 when done, blocked or failed). */
+  private async indexNextBatch(mode: 'pressure' | 'pending'): Promise<number> {
+    if (this.running) return 0;
     if (this.continuationTimer) {
       clearTimeout(this.continuationTimer);
       this.continuationTimer = null;
@@ -100,6 +124,7 @@ export class ContextOffloadManager {
       this.dependencies.vectorDb.syncFromStores({
         messagesBySession: localDb.messagesBySession,
         sessions: localDb.sessions,
+        ...(mode === 'pending' ? { memories: localDb.memories } : {}),
         persist: true
       });
 
@@ -121,8 +146,8 @@ export class ContextOffloadManager {
 
       const staleConversationRecords = filterSupersededConversationChunks(this.dependencies.vectorDb.getAllRecords())
         .filter((record) =>
-          record.recordType === 'conversation_turn' &&
-          !isConversationSourceActive(record.sourceKey, activeKeys)
+          (record.recordType === 'conversation_turn' && !isConversationSourceActive(record.sourceKey, activeKeys)) ||
+          (mode === 'pending' && record.recordType === 'memory_directive' && record.sourceActive)
         )
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
       const model = this.dependencies.resolveModel(localDb.memoryEmbeddingConfig.embeddingModel || '');
@@ -131,16 +156,10 @@ export class ContextOffloadManager {
         this.nextAttemptAt = Date.now() + APP_ENV.offloadRetryDelayMs;
         this.setStatus({ state: 'blocked', staleRecords: staleConversationRecords.length, lastError: error });
         serverLogger.error('context', 'Context-length pressure offload blocked', new Error(error));
-        return;
+        return 0;
       }
 
-      const dimensions = Math.max(
-        MEMORY_EMBEDDING_DEFAULTS.minEmbeddingDimensions,
-        Math.min(
-          MEMORY_EMBEDDING_DEFAULTS.maxEmbeddingDimensions,
-          Number(localDb.memoryEmbeddingConfig.embeddingDimensions) || MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions
-        )
-      );
+      const dimensions = resolveEmbeddingDimensions(localDb.memoryEmbeddingConfig);
       const records = staleConversationRecords.filter((record) =>
         !neuralEmbeddingIsCurrent(
           record,
@@ -153,43 +172,13 @@ export class ContextOffloadManager {
       if (batch.length === 0) {
         this.nextAttemptAt = 0;
         this.setStatus({ state: 'idle', staleRecords: 0, lastError: undefined });
-        return;
+        return 0;
       }
 
       this.setStatus({ state: 'indexing', staleRecords: records.length, lastError: undefined });
-      const vectors = await this.dependencies.embeddings.indexDocuments({
-        documents: batch.map((record) => ({
-          id: record.cuid,
-          title: record.title,
-          category: record.originRole,
-          content: record.text
-        })),
-        dimensions,
-        batchSize: Math.max(
-          MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize,
-          Math.min(
-            MEMORY_EMBEDDING_DEFAULTS.maxEmbeddingBatchSize,
-            Number(localDb.memoryEmbeddingConfig.embeddingBatchSize) || MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize
-          )
-        ),
-        normalize: localDb.memoryEmbeddingConfig.normalizeEmbeddings !== false
-      }, model);
-      const recordByCuid = new Map(batch.map((record) => [record.cuid, record]));
-      const updatedCount = this.dependencies.vectorDb.updateNeuralEmbeddings(
-        model.fileName,
-        model.revision,
-        vectors.flatMap((entry) => {
-          const record = recordByCuid.get(entry.docId);
-          return record ? [{
-            sourceKey: record.sourceKey,
-            vector: entry.vector,
-            expectedHash: getNeuralEmbeddingHash(record)
-          }] : [];
-        }),
-        localDb.memoryEmbeddingConfig.normalizeEmbeddings !== false
-      );
+      const { updated: updatedCount } = await this.embedRecords(batch, model, localDb);
       if (updatedCount === 0) {
-        throw new Error(`Nomic returned no persisted embeddings for a batch of ${batch.length} stale conversation turns.`);
+        throw new Error(`Nomic returned no persisted embeddings for a batch of ${batch.length} stale memory records.`);
       }
       this.nextAttemptAt = 0;
       const remaining = Math.max(0, records.length - updatedCount);
@@ -199,26 +188,133 @@ export class ContextOffloadManager {
         indexedRecords: this.status.indexedRecords + updatedCount,
         lastError: undefined
       });
-      serverLogger.info('context', 'Context-length pressure archived-message indexing completed', {
+      serverLogger.info('context', mode === 'pressure' ? 'Context-length pressure archived-message indexing completed' : 'Pending memory indexing completed', {
         indexedRecords: updatedCount,
         remainingStaleRecords: remaining,
         model: model.fileName
       });
-      if (remaining > 0 && !this.continuationTimer) {
+      if (mode === 'pressure' && remaining > 0 && !this.continuationTimer) {
         this.continuationTimer = setTimeout(() => {
           this.continuationTimer = null;
-          void this.indexNextBatch();
+          void this.indexNextBatch('pressure');
         }, 50);
         this.continuationTimer.unref?.();
       }
+      return remaining;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.nextAttemptAt = Date.now() + APP_ENV.offloadRetryDelayMs;
       this.setStatus({ state: 'error', staleRecords: this.status.staleRecords, lastError: message });
-      serverLogger.error('context', 'Context-length pressure archived-message indexing failed', error);
+      serverLogger.error('context', 'Memory indexing failed', error);
+      return 0;
     } finally {
       this.running = false;
     }
+  }
+
+  /**
+   * Starts a full re-index in the background: every directive and every conversation turn,
+   * hot or archived, goes back through Nomic. Returns the starting progress, or null when a
+   * re-index is already running.
+   */
+  public startReindexAll(): ReindexStatus | null {
+    if (this.reindexStatus.state === 'running') return null;
+    const localDb = this.getLocalDb();
+    const total = this.collectReindexRecords(localDb).length;
+    this.reindexStatus = { state: 'running', done: 0, total, startedAt: new Date().toISOString() };
+    void this.runReindex();
+    return this.getReindexStatus();
+  }
+
+  /** Re-embeds everything and resolves when finished. */
+  public async reindexAll(): Promise<ReindexStatus> {
+    if (this.reindexStatus.state !== 'running') {
+      const started = this.startReindexAll();
+      if (!started) return this.getReindexStatus();
+    }
+    while (this.reindexStatus.state === 'running') {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    return this.getReindexStatus();
+  }
+
+  private collectReindexRecords(localDb: LocalDatabaseSchema): VectorDbRecord[] {
+    this.dependencies.vectorDb.syncFromStores({
+      messagesBySession: localDb.messagesBySession,
+      sessions: localDb.sessions,
+      memories: localDb.memories,
+      persist: true
+    });
+    return filterSupersededConversationChunks(this.dependencies.vectorDb.getAllRecords())
+      .filter((record) => record.recordType === 'conversation_turn' || record.sourceActive)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  private async runReindex(): Promise<void> {
+    // Wait for any in-flight pending/pressure batch so two jobs never drive Nomic at once.
+    while (this.running) await new Promise((resolve) => setTimeout(resolve, 25));
+    this.running = true;
+    try {
+      const localDb = this.getLocalDb();
+      const records = this.collectReindexRecords(localDb);
+      const model = this.dependencies.resolveModel(localDb.memoryEmbeddingConfig.embeddingModel || '');
+      if (!model) {
+        throw new Error(`Required Nomic embedding model is missing or not selected in ${APP_ENV.modelsDir}: "${localDb.memoryEmbeddingConfig.embeddingModel || ''}".`);
+      }
+      let done = 0;
+      this.reindexStatus = { ...this.reindexStatus, total: records.length, done };
+      for (let start = 0; start < records.length; start += APP_ENV.offloadBatchSize) {
+        const batch = records.slice(start, start + APP_ENV.offloadBatchSize);
+        const { returned } = await this.embedRecords(batch, model, localDb);
+        if (returned === 0) throw new Error(`Nomic returned no embeddings for a batch of ${batch.length} records.`);
+        done += batch.length;
+        this.reindexStatus = { ...this.reindexStatus, done };
+      }
+      this.reindexStatus = { ...this.reindexStatus, state: 'done', finishedAt: new Date().toISOString() };
+      this.setStatus({ state: 'idle', staleRecords: 0, lastError: undefined });
+      serverLogger.info('context', 'memory.reindex.completed', { records: records.length, model: model.fileName });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.reindexStatus = { ...this.reindexStatus, state: 'error', error: message, finishedAt: new Date().toISOString() };
+      serverLogger.error('context', 'Memory re-index failed', error);
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /** Embeds records through Nomic and stores their vectors; returns vectors returned and records changed. */
+  private async embedRecords(
+    batch: VectorDbRecord[],
+    model: EmbeddingModel,
+    localDb: LocalDatabaseSchema
+  ): Promise<{ returned: number; updated: number }> {
+    const normalize = localDb.memoryEmbeddingConfig.normalizeEmbeddings !== false;
+    const vectors = await this.dependencies.embeddings.indexDocuments({
+      documents: batch.map((record) => ({
+        id: record.cuid,
+        title: record.title,
+        category: record.originRole,
+        content: record.text
+      })),
+      dimensions: resolveEmbeddingDimensions(localDb.memoryEmbeddingConfig),
+      batchSize: resolveEmbeddingBatchSize(localDb.memoryEmbeddingConfig),
+      normalize
+    }, model);
+    const recordByCuid = new Map(batch.map((record) => [record.cuid, record]));
+    const updated = this.dependencies.vectorDb.updateNeuralEmbeddings(
+      model.fileName,
+      model.revision,
+      vectors.flatMap((entry) => {
+        const record = recordByCuid.get(entry.docId);
+        return record ? [{
+          sourceKey: record.sourceKey,
+          vector: entry.vector,
+          expectedHash: getNeuralEmbeddingHash(record)
+        }] : [];
+      }),
+      normalize
+    );
+    return { returned: vectors.length, updated };
   }
 
   private setStatus(next: Partial<ContextOffloadStatus>): void {

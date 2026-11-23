@@ -1,12 +1,13 @@
 import React from 'react';
 import {
-  MessageSquare, Brain, Wrench, BarChart2, Settings,
-  Plus, Pencil, Check, Trash2, Search, X, PanelLeftClose, PanelLeftOpen, HelpCircle
+  MessageSquare, Wrench, BarChart2, Settings,
+  Plus, Pencil, Check, Trash2, Search, X, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
 import { WorkspaceSession } from '../../data/seedData';
 import { LocalProviderId, WorkbenchAccentId, WorkspaceBranding } from '../../utils/workspaceTypes';
 import { LlmcpLogo } from './LlmcpLogo';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
+import { OctopusIcon } from './OctopusIcon';
 
 export type WorkspaceTab = 'chat' | 'memory' | 'tools' | 'plugins' | 'analytics' | 'gateway';
 
@@ -33,7 +34,6 @@ export interface SidebarProps {
   activeModelId: string;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
-  onOpenQuickStart?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -53,8 +53,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeMemoryCount,
   activeModelId,
   collapsed = false,
-  onToggleCollapse,
-  onOpenQuickStart
+  onToggleCollapse
 }) => {
   const [sessionToDelete, setSessionToDelete] = React.useState<WorkspaceSession | null>(null);
   const [renamingSessionId, setRenamingSessionId] = React.useState<string | null>(null);
@@ -76,7 +75,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       id: 'memory',
       label: 'Memory',
-      icon: Brain,
+      icon: OctopusIcon,
       badgeCount: activeMemoryCount,
       description: 'Global directives & AI roles'
     },
@@ -133,7 +132,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               data-testid="sidebar-collapse-toggle"
               title={collapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className="hidden lg:inline-flex p-1.5 rounded-md text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              className="hidden lg:inline-flex p-1.5 rounded-md text-zinc-500 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
             >
               {collapsed ? (
                 <PanelLeftOpen className="w-4 h-4" />
@@ -146,7 +145,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             onClick={onCloseMobile}
             aria-label="Close navigation menu"
-            className="lg:hidden p-1.5 rounded-md text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
+            className="lg:hidden p-1.5 rounded-md text-zinc-500 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
           >
             <X className="w-4 h-4" />
           </button>
@@ -176,20 +175,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="p-2 space-y-0.5 border-b border-zinc-200 dark:border-zinc-800/80">
         {!collapsed && (
           <div className="px-2 py-1 flex items-center justify-between">
-            <span className="kicker-label text-zinc-400 dark:text-zinc-500">
+            <span className="kicker-label text-zinc-500 dark:text-zinc-400">
               Workspaces
             </span>
-            {onOpenQuickStart && (
-              <button
-                type="button"
-                onClick={onOpenQuickStart}
-                className="inline-flex items-center gap-1 text-[10px] font-medium text-accent hover:underline cursor-pointer"
-                title="Open Quick Start Guide"
-              >
-                <HelpCircle className="w-3 h-3" />
-                <span>Guide</span>
-              </button>
-            )}
           </div>
         )}
         {navItems.map((item) => {
@@ -210,7 +198,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               } py-2 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                 isActive
                   ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-zinc-900 hover:text-zinc-900 dark:hover:text-zinc-200'
+                  : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-900 hover:text-zinc-900 dark:hover:text-zinc-200'
               }`}
             >
               <span className="flex items-center gap-2.5 truncate">
@@ -218,17 +206,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   className={`w-4 h-4 shrink-0 ${
                     isActive
                       ? 'text-accent'
-                      : 'text-zinc-400 dark:text-zinc-500'
+                      : 'text-zinc-500 dark:text-zinc-400'
                   }`}
                 />
                 <span className={`truncate ${collapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
               </span>
               {typeof item.badgeCount === 'number' && !collapsed && (
                 <span
-                  className={`text-[11px] tabular-nums px-1.5 py-0.5 rounded ${
+                  className={`text-[0.75rem] tabular-nums px-1.5 py-0.5 rounded ${
                     isActive
                       ? 'bg-zinc-800 text-zinc-200 dark:bg-zinc-200 dark:text-zinc-800'
-                      : 'bg-zinc-200/70 dark:bg-zinc-800/80 text-zinc-600 dark:text-zinc-400'
+                      : 'bg-zinc-200/70 dark:bg-zinc-800/80 text-zinc-600 dark:text-zinc-300'
                   }`}
                 >
                   {item.badgeCount}
@@ -246,7 +234,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         }`}
       >
         <div className="flex items-center justify-between mb-2 px-1">
-          <span className="kicker-label text-zinc-400 dark:text-zinc-500">
+          <span className="kicker-label text-zinc-500 dark:text-zinc-400">
             Conversations ({sessions.length})
           </span>
           <button
@@ -256,7 +244,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onSelectTab('chat');
               onCloseMobile();
             }}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:opacity-80 transition-opacity cursor-pointer"
+            className="inline-flex items-center gap-1 text-[0.75rem] font-medium text-accent hover:opacity-80 transition-opacity cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>New Chat</span>
@@ -288,9 +276,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Scrollable Session List */}
-        <div className="flex-1 overflow-y-auto space-y-1 pr-0.5">
+        <div className="flex-1 overflow-y-auto [scrollbar-gutter:stable] space-y-1 pr-0.5">
           {filteredSessions.length === 0 ? (
-            <div className="text-center py-6 px-2 text-xs text-zinc-400 dark:text-zinc-500">
+            <div className="text-center py-6 px-2 text-xs text-zinc-500 dark:text-zinc-400">
               No matching chats.
             </div>
           ) : (
@@ -306,10 +294,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onSelectTab('chat');
                     onCloseMobile();
                   }}
-                  className={`group flex items-center justify-between px-2.5 py-2 rounded-md cursor-pointer transition-colors ${
+                  className={`group relative flex items-center justify-between px-2.5 py-2 rounded-md cursor-pointer transition-colors ${
                     isSelected
                       ? 'bg-zinc-200/80 dark:bg-zinc-800/90 text-zinc-900 dark:text-zinc-100'
-                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/40 dark:hover:bg-zinc-900/60 hover:text-zinc-900 dark:hover:text-zinc-200'
+                      : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/40 dark:hover:bg-zinc-900/60 hover:text-zinc-900 dark:hover:text-zinc-200'
                   }`}
                 >
                   {isRenaming ? (
@@ -352,15 +340,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </div>
                   ) : (
                     <>
-                      <div className="min-w-0 flex-1 pr-2">
+                      <div className="min-w-0 flex-1">
                         <div className="text-xs font-medium truncate">{session.title}</div>
-                        <div className="flex items-center gap-1.5 mt-0.5 text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
-                          <span className="truncate">{session.modelId || activeModelId || 'GGUF Brain'}</span>
-                          <span>·</span>
-                          <span>{session.messageCount} msgs</span>
+                        <div className="flex items-center gap-1.5 mt-0.5 min-w-0 text-[0.75rem] tabular-nums text-zinc-500 dark:text-zinc-400">
+                          <span className="truncate min-w-0">{session.modelId || activeModelId || 'GGUF model'}</span>
+                          <span className="shrink-0">·</span>
+                          <span className="whitespace-nowrap shrink-0">{session.messageCount} msgs</span>
                         </div>
                       </div>
-                      <div className="flex items-center gap-0.5 shrink-0">
+                      <div className="absolute right-1.5 top-1/2 -translate-y-1/2 hidden group-hover:flex group-focus-within:flex items-center gap-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 shadow-xs pointer-coarse:static pointer-coarse:flex pointer-coarse:translate-y-0 pointer-coarse:bg-transparent pointer-coarse:shadow-none pointer-coarse:shrink-0">
                         {onRenameSession && (
                           <button
                             type="button"
@@ -371,7 +359,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             }}
                             title="Rename conversation"
                             aria-label={`Rename conversation ${session.title}`}
-                            className="opacity-0 group-hover:opacity-100 p-1 rounded text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-300/40 dark:hover:bg-zinc-700/50 transition-all cursor-pointer"
+                            className="p-1 rounded text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-300/40 dark:hover:bg-zinc-700/50 transition-all cursor-pointer"
                           >
                             <Pencil className="w-3 h-3" />
                           </button>
@@ -384,7 +372,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           }}
                           title="Delete conversation"
                           aria-label={`Delete conversation ${session.title}`}
-                          className="opacity-0 group-hover:opacity-100 p-1 rounded text-zinc-400 hover:text-rose-500 hover:bg-zinc-300/40 dark:hover:bg-zinc-700/50 transition-all cursor-pointer"
+                          className="p-1 rounded text-zinc-400 hover:text-rose-500 hover:bg-zinc-300/40 dark:hover:bg-zinc-700/50 transition-all cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -401,7 +389,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Spacer when collapsed on desktop */}
       {collapsed && <div className="hidden lg:block flex-1" />}
 
-      {/* Footer: Active Brain Engine Status & Settings Link */}
+      {/* Footer: Active Engine Status & Settings Link */}
       <div className="p-2.5 border-t border-zinc-200 dark:border-zinc-800/80 bg-zinc-100/60 dark:bg-zinc-900/40 space-y-1.5">
         {!collapsed ? (
           <div className="flex items-center justify-between px-1 text-xs gap-2">
@@ -414,7 +402,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               onClick={() => onSelectTab('gateway')}
-              className="text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:underline cursor-pointer"
+              className="text-zinc-500 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 hover:underline cursor-pointer"
               title="Open Settings"
             >
               Config
@@ -426,7 +414,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={() => onSelectTab('gateway')}
               title="Open Settings"
-              className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              className="p-1.5 rounded-md text-zinc-500 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
             >
               <Settings className="w-4 h-4" />
             </button>

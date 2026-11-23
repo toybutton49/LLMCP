@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { MemoryFactInput, ToolInvocationResult } from '../utils/workspaceTypes';
 import type { VectorProbeHit, VectorProbeSummary } from '../utils/memory/octoVectorTypes';
+import type { MemoryProbeRecord } from '../data/seedData';
 
 export function useChatStreamingState() {
   const [isStreaming, setIsStreaming] = useState(false);
@@ -8,6 +9,7 @@ export function useChatStreamingState() {
   const [streamingText, setStreamingText] = useState('');
   const [streamingStatus, setStreamingStatus] = useState('');
   const [liveToolResults, setLiveToolResults] = useState<ToolInvocationResult[]>([]);
+  const [liveMemoryProbes, setLiveMemoryProbes] = useState<MemoryProbeRecord[]>([]);
   const [liveMemoryHits, setLiveMemoryHits] = useState<VectorProbeHit[]>([]);
   const [liveMemoryProbeSummary, setLiveMemoryProbeSummary] = useState<VectorProbeSummary | null>(null);
   const [liveMemorySessionId, setLiveMemorySessionId] = useState<string | null>(null);
@@ -33,6 +35,8 @@ export function useChatStreamingState() {
     setStreamingStatus,
     liveToolResults,
     setLiveToolResults,
+    liveMemoryProbes,
+    setLiveMemoryProbes,
     liveMemoryHits,
     setLiveMemoryHits,
     liveMemoryProbeSummary,

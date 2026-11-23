@@ -1,9 +1,38 @@
 import { GENERATION_DEFAULTS } from '../data/runtimeDefaults';
 import type { WorkspaceSession, WorkspaceMessage } from '../data/seedData';
 import type { MemoryFactInput } from '../utils/workspaceTypes';
-import type { OrchestrateTurnResult } from '../orchestrators';
+import type { OrchestrateTurnOptions, OrchestrateTurnResult } from '../orchestrators';
 import type { StatusNoticeKind } from './useStatusNotices';
 import type { ProgrammaticPromptEnvelope } from '../utils/structuredChatEnvelope';
+
+/** Turn options for a chat send; the user's directives travel with every turn so switched-on ones reach the system prompt. */
+export function buildOrchestrateTurnOptions(params: {
+  rawPrompt: string;
+  session: WorkspaceSession;
+  enabledPluginIds: string[];
+  messages: WorkspaceMessage[];
+  memories: MemoryFactInput[];
+  maxContextTokens: number;
+  temperature?: number;
+  topP?: number;
+  maxTokens?: number;
+  repeatPenalty?: number;
+  activeModelId: string;
+}): OrchestrateTurnOptions {
+  return {
+    rawPrompt: params.rawPrompt,
+    session: { ...params.session, enabledPluginIds: params.enabledPluginIds },
+    messages: params.messages,
+    memories: params.memories,
+    maxContextTokens: params.maxContextTokens,
+    temperature: params.temperature,
+    topP: params.topP,
+    maxTokens: params.maxTokens,
+    repeatPenalty: params.repeatPenalty,
+    activeProviderId: 'llamacpp',
+    activeModelId: params.activeModelId
+  };
+}
 
 export function buildChatContextPayload(turn: OrchestrateTurnResult) {
   const history = turn.assembledContext.normalizedHistory;
@@ -31,6 +60,8 @@ export function buildChatStreamRequestBody(params: {
   ttlSeconds: number;
   enabledPluginIds: string[];
   forceWebGrounding: boolean;
+  /** Set on a chat's first send so the server names the chat from the first exchange. */
+  generateTitle?: boolean;
 }) {
   const { session, contextPayload } = params;
   const enabledPluginIds = [...new Set(params.enabledPluginIds)];
@@ -55,7 +86,8 @@ export function buildChatStreamRequestBody(params: {
     thinkingEnabled: session.thinkingEnabled ?? params.thinkingEnabled ?? GENERATION_DEFAULTS.thinkingEnabled,
     reasoningEffort: session.reasoningEffort ?? params.reasoningEffort ?? GENERATION_DEFAULTS.reasoningEffort,
     webSearchEnabled: session.webSearchEnabled === true,
-    ...(params.forceWebGrounding ? { forceWebGrounding: true } : {})
+    ...(params.forceWebGrounding ? { forceWebGrounding: true } : {}),
+    ...(params.generateTitle ? { generateTitle: true } : {})
   };
 }
 

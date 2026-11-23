@@ -109,7 +109,7 @@ export const ChatToolsTab: React.FC<ChatToolsTabProps> = ({
                         {tool.name}
                       </h3>
                       <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                        {tool.category} · <span className="font-mono text-[11px]">{tool.id}</span>
+                        {tool.category} · <span className="font-mono text-[0.75rem]">{tool.id}</span>
                       </span>
                     </div>
                   </div>

@@ -21,6 +21,7 @@ import {
   normalizeUiState,
   resetLocalDbToFreshInstall,
   saveLocalDb,
+  stripRetiredMemoryFields,
   verifyPassphrase
 } from '../../server-db';
 import {
@@ -39,7 +40,8 @@ export function registerWorkspaceRoutes(
   app: Express,
   getLocalDb: () => LocalDatabaseSchema,
   setLocalDb: (next: LocalDatabaseSchema) => void,
-  port: number
+  port: number,
+  onWorkspaceSaved: () => void = () => {}
 ): void {
   registerMemoryProbeRoute(app, getLocalDb);
   registerNativeAndQueryRoutes(app, getLocalDb);
@@ -225,7 +227,7 @@ export function registerWorkspaceRoutes(
       });
     }
     if (Array.isArray(incoming.memories)) {
-      localDb.memories = incoming.memories;
+      localDb.memories = stripRetiredMemoryFields(incoming.memories);
     }
     saveLocalDb(localDb);
     const { current: revision } = bumpWorkspaceRevision();
@@ -250,6 +252,7 @@ export function registerWorkspaceRoutes(
         activeSid
       ).contextPressure
     );
+    onWorkspaceSaved();
     res.json({ ok: true, savedAt: new Date().toISOString(), revision });
   });
 

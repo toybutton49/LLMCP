@@ -2,7 +2,8 @@ export type VectorRecordOriginRole =
   | 'persistent_rule'
   | 'user'
   | 'tool_verified'
-  | 'assistant_synthesis';
+  | 'assistant_synthesis'
+  | 'memory_recall';
 
 export type VectorRecordType = 'conversation_turn' | 'memory_directive';
 
@@ -21,7 +22,6 @@ export interface VectorDbRecord {
   embeddingRevision?: string;
   embeddingHash?: string;
   embeddingNormalized?: boolean;
-  pinned?: boolean;
   importance?: number;
   /** False once the source chat or memory is deleted or deactivated; the record itself is never removed. */
   sourceActive: boolean;
@@ -49,7 +49,6 @@ export interface VectorProbeHit {
   sessionTitle?: string;
   cosineScore: number;
   hybridScore: number;
-  pinned?: boolean;
   createdAt: string;
 }
 
@@ -71,6 +70,16 @@ export interface VectorProbeOptions {
   activeSourceKeys?: string[];
   scope?: 'all' | 'memories' | 'conversations' | 'memory_context';
   maxTokens?: number;
+  /** First short record handle (M1, M2...) to assign, so handles stay unique across probes in one turn. */
+  handleStart?: number;
+}
+
+export interface VectorProbeReference {
+  handle: string;
+  cuid: string;
+  title: string;
+  recordType: VectorRecordType;
+  cosineScore: number;
 }
 
 export interface VectorProbeResult {
@@ -83,6 +92,8 @@ export interface VectorProbeResult {
   searchedRecords: number;
   hits: VectorProbeHit[];
   formattedContext: string;
+  /** Maps each handle shown to the model back to the stored record's cUID. */
+  references: VectorProbeReference[];
   estimatedTokens: number;
   durationMs: number;
 }
@@ -97,7 +108,6 @@ export interface EmbedWriteInput {
   sessionId?: string;
   sessionTitle?: string;
   role?: 'user' | 'assistant' | 'tool';
-  pinned?: boolean;
   importance?: number;
   createdAt?: string;
 }

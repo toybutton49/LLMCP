@@ -98,7 +98,7 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
   const getStatusBadge = (status: string) => {
     if (status === 'success' || status === 'healthy' || status === 'operational') {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.6875rem] font-mono font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
           <CheckCircle2 className="w-3 h-3" />
           <span>Operational</span>
         </span>
@@ -106,13 +106,13 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
     }
     if (status === 'pending') {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-zinc-500/10 text-zinc-500 dark:text-zinc-400 border border-zinc-500/30">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.6875rem] font-mono font-medium bg-zinc-500/10 text-zinc-500 dark:text-zinc-400 border border-zinc-500/30">
           <span>Not run</span>
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-accent-subtle text-accent border border-accent">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.6875rem] font-mono font-medium bg-accent-subtle text-accent border border-accent">
         <AlertTriangle className="w-3 h-3" />
         <span>{status === 'error' || status === 'offline' ? 'Failed' : 'Warning'}</span>
       </span>
@@ -182,7 +182,7 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
           {traces.length > 1 && (
             <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1">
               <div className="flex items-center gap-2">
-                <span className="text-[11px] font-mono text-zinc-400 shrink-0">Recent Traces:</span>
+                <span className="text-[0.75rem] font-mono text-zinc-400 shrink-0">Recent Traces:</span>
                 {traces.slice(0, 6).map((t, idx) => {
                   const isSelected = displayedTrace?.id === t.id;
                   const label = (typeof t.prompt === 'string' && t.prompt.startsWith('[Tool Execution]'))
@@ -207,7 +207,7 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
               <button
                 type="button"
                 onClick={() => setIsConfirmClearOpen(true)}
-                className="text-[11px] font-mono text-zinc-400 hover:text-rose-400 shrink-0 transition-colors cursor-pointer"
+                className="text-[0.75rem] font-mono text-zinc-400 hover:text-rose-400 shrink-0 transition-colors cursor-pointer"
               >
                 Clear History
               </button>
@@ -245,8 +245,8 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
                 <div className="text-zinc-500 truncate max-w-xl">
                   <span className="font-semibold text-zinc-700 dark:text-zinc-300">Target:</span> {displayedTrace.prompt || 'Turn execution'}
                 </div>
-                <div className="text-zinc-400 text-[11px]">
-                  Tools: <span className="text-accent font-bold">{displayedTrace.toolsExecuted ?? 0}</span> | Tokens: <span className="text-accent font-bold">{displayedTrace.tokenBreakdown?.totalTokens ?? 0}</span>
+                <div className="text-zinc-400 text-[0.75rem]">
+                  Tools run: <span className="text-accent font-bold">{displayedTrace.toolsExecuted ?? 0}</span> | Tokens: <span className="text-accent font-bold">{displayedTrace.tokenBreakdown?.totalTokens ?? 0}</span>
                 </div>
               </div>
 
@@ -257,7 +257,7 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
                     className="p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex items-center justify-between text-xs"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-5 h-5 rounded-full bg-accent-subtle text-accent flex items-center justify-center font-mono font-bold text-[10px] shrink-0">
+                      <span className="w-5 h-5 rounded-full bg-accent-subtle text-accent flex items-center justify-center font-mono font-bold text-[0.6875rem] shrink-0">
                         {i + 1}
                       </span>
                       <div className="min-w-0">
@@ -267,7 +267,7 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
                           </span>
                           {getStatusBadge(st.status)}
                         </div>
-                        <span className="text-zinc-400 text-[11px] block truncate mt-0.5">{st.summary}</span>
+                        <span className="text-zinc-400 text-[0.75rem] block truncate mt-0.5">{st.summary}</span>
                       </div>
                     </div>
                     <span className="font-mono text-zinc-500 shrink-0 ml-2">
@@ -314,7 +314,7 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
             <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 space-y-3">
               <div className="flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 pb-2">
                 <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100">Diagnostic Report</span>
-                <span className="text-[11px] font-mono text-zinc-500">
+                <span className="text-[0.75rem] font-mono text-zinc-500">
                   {diagnosticReport.health.toUpperCase()} · {diagnosticReport.latencyBaselineMs} ms
                 </span>
               </div>
@@ -322,9 +322,9 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs font-mono">
                 {Object.entries(diagnosticReport.modules).map(([name, module]) => (
                   <div key={name} className="p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
-                    <div className="text-[10px] text-zinc-500 uppercase">{name} Arm</div>
+                    <div className="text-[0.6875rem] text-zinc-500 uppercase">{name} Arm</div>
                     <div className="mt-1">{getStatusBadge(module.status)}</div>
-                    <div className="mt-2 text-[10px] leading-relaxed text-zinc-500">{module.details || 'No detail reported.'}</div>
+                    <div className="mt-2 text-[0.6875rem] leading-relaxed text-zinc-500">{module.details || 'No detail reported.'}</div>
                   </div>
                 ))}
               </div>
@@ -336,7 +336,7 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
                 ) : runtimeCheck ? (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                     <div className="rounded-lg bg-zinc-50 dark:bg-zinc-950 p-2.5">
-                      <div className="text-[10px] text-zinc-500 uppercase">GPU telemetry</div>
+                      <div className="text-[0.6875rem] text-zinc-500 uppercase">GPU telemetry</div>
                       <div className="font-semibold mt-1">
                         {runtimeCheck.gpu.available
                           ? runtimeCheck.gpu.devices.map((device) =>
@@ -344,10 +344,10 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
                             ).join(' · ')
                           : 'Unavailable'}
                       </div>
-                      {!runtimeCheck.gpu.available && <div className="text-[10px] text-zinc-500 mt-1">{runtimeCheck.gpu.error}</div>}
+                      {!runtimeCheck.gpu.available && <div className="text-[0.6875rem] text-zinc-500 mt-1">{runtimeCheck.gpu.error}</div>}
                     </div>
                     <div className="rounded-lg bg-zinc-50 dark:bg-zinc-950 p-2.5">
-                      <div className="text-[10px] text-zinc-500 uppercase">Chat model</div>
+                      <div className="text-[0.6875rem] text-zinc-500 uppercase">Chat model</div>
                       <div className="font-semibold mt-1">
                         {!runtimeCheck.models
                           ? 'Not checked'
@@ -355,26 +355,26 @@ export const OrchestratorSettingsSection: React.FC<OrchestratorSettingsSectionPr
                             ? runtimeCheck.model.loadedId || 'Available, not loaded'
                             : 'Missing'}
                       </div>
-                      <div className="text-[10px] text-zinc-500 mt-1">
+                      <div className="text-[0.6875rem] text-zinc-500 mt-1">
                         {runtimeCheck.models?.chat.error ||
                           `Prompt budget: ${runtimeCheck.model.effectiveContextTokens.toLocaleString()} / ${runtimeCheck.model.configuredContextTokens.toLocaleString()} tokens${runtimeCheck.model.pressureAdjusted ? ' (>= 90% max context compacted)' : ''}`}
                       </div>
                     </div>
                     <div className="rounded-lg bg-zinc-50 dark:bg-zinc-950 p-2.5">
-                      <div className="text-[10px] text-zinc-500 uppercase">Nomic embeddings</div>
+                      <div className="text-[0.6875rem] text-zinc-500 uppercase">Nomic embeddings</div>
                       <div className="font-semibold mt-1">
                         {!runtimeCheck.models
                           ? 'Not checked'
                           : runtimeCheck.models.embedding.available ? 'Model file available' : 'Missing'}
                       </div>
-                      <div className="text-[10px] text-zinc-500 mt-1">
+                      <div className="text-[0.6875rem] text-zinc-500 mt-1">
                         {runtimeCheck.models?.embedding.error || runtimeCheck.models?.embedding.selected || 'Model checks were not included.'}
                       </div>
                     </div>
                     <div className="rounded-lg bg-zinc-50 dark:bg-zinc-950 p-2.5">
-                      <div className="text-[10px] text-zinc-500 uppercase">Stale-turn indexing</div>
+                      <div className="text-[0.6875rem] text-zinc-500 uppercase">Stale-turn indexing</div>
                       <div className="font-semibold mt-1">{runtimeCheck.offload.state}</div>
-                      <div className="text-[10px] text-zinc-500 mt-1">
+                      <div className="text-[0.6875rem] text-zinc-500 mt-1">
                         {runtimeCheck.offload.lastError || `${runtimeCheck.offload.staleRecords} pending · ${runtimeCheck.offload.indexedRecords} indexed`}
                       </div>
                     </div>

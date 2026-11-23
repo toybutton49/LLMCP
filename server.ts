@@ -23,6 +23,7 @@ import { startGpuTelemetryMonitor } from './server/llamacpp/gpuTelemetry';
 import { subscribeContextPressure } from './server/llamacpp/runtimeTelemetry';
 import { registerRuntimeRoutes } from './server/routes/runtimeRoutes';
 import { registerTtsRoutes } from './server/routes/ttsRoutes';
+import { registerMemoryMaintenanceRoutes } from './server/routes/memoryMaintenanceRoutes';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -158,13 +159,15 @@ async function initializeServer(
     memories: localDb.memories,
     sessions: localDb.sessions
   });
+  contextOffloadManager.schedulePendingIndex();
 
   // 0. Structured Runtime Telemetry & Error Reporting Routes (/api/logs)
   registerServerLogRoutes(app);
   registerRuntimeRoutes(app, getLocalDb, contextOffloadManager);
 
   // 1. Workspace, Settings, Memory, GGUF Native Engine, and Encrypted Snapshot Routes
-  registerWorkspaceRoutes(app, getLocalDb, setLocalDb, PORT);
+  registerWorkspaceRoutes(app, getLocalDb, setLocalDb, PORT, () => contextOffloadManager.schedulePendingIndex());
+  registerMemoryMaintenanceRoutes(app, getLocalDb, { offload: contextOffloadManager });
 
   // 2. Web, Sandbox, and built-in tool routes
   registerWebAndAgentToolRoutes(app, getLocalDb);
@@ -228,7 +231,7 @@ async function initializeServer(
   console.log(
     `${localDb.engineSettings.branding?.appName || 'LLMCP'} running on ${networkUrls.loopbackUrl}${
       extraEndpoints.length > 0 ? ` (${extraEndpoints.join(' · ')})` : ''
-    } (Brain: Built-In llama.cpp Core @ ${localDb.engineSettings.llamaCppBaseUrl} · Models: ${APP_ENV.modelsDir})`
+    } (Octopus: built-in llama.cpp core @ ${localDb.engineSettings.llamaCppBaseUrl} · Models: ${APP_ENV.modelsDir})`
   );
   void ensureLlamaRouter(localDb.engineSettings.llamaCppBaseUrl).catch((error: unknown) => {
     serverLogger.error('system', 'llama.cpp startup failed; use the runtime banner to retry.', error);

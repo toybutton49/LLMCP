@@ -32,6 +32,8 @@ export interface CreateMessageOptions {
   tokenCount?: number;
   toolInvocations?: WorkspaceMessage['toolInvocations'];
   truncated?: boolean;
+  memoryProbeCount?: number;
+  memoryProbes?: WorkspaceMessage['memoryProbes'];
 }
 
 /**
@@ -338,6 +340,8 @@ export class ChatOrchestrator {
       tokenCount: options.tokenCount ?? estimateTokenCount(options.content),
       toolInvocations: options.toolInvocations,
       ...(options.truncated ? { truncated: true } : {}),
+      ...(options.memoryProbeCount ? { memoryProbeCount: options.memoryProbeCount } : {}),
+      ...(options.memoryProbes && options.memoryProbes.length > 0 ? { memoryProbes: options.memoryProbes } : {}),
       createdAt: new Date().toISOString()
     };
   }

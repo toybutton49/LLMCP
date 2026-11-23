@@ -122,7 +122,7 @@ export function renderInlineTokens(text: string): React.ReactNode[] {
         flushPlain(i);
         nodes.push(React.createElement('code', {
           key: keyCounter++,
-          className: 'px-1.5 py-0.5 mx-0.5 text-[12px] font-mono rounded-md bg-stone-200/75 dark:bg-zinc-800/90 text-accent border border-stone-300/70 dark:border-zinc-700/70'
+          className: 'px-1.5 py-0.5 mx-0.5 text-[0.75rem] font-mono rounded-md bg-stone-200/75 dark:bg-zinc-800/90 text-accent border border-stone-300/70 dark:border-zinc-700/70'
         }, text.slice(i + 1, closeTick)));
         i = closeTick + 1;
         plainStart = i;
@@ -198,7 +198,7 @@ export function renderInlineTokens(text: string): React.ReactNode[] {
           flushPlain(i);
           nodes.push(React.createElement('span', {
             key: keyCounter++,
-            className: 'inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded text-[11px] font-mono font-medium bg-stone-200/75 dark:bg-zinc-800/85 text-zinc-700 dark:text-zinc-300 border border-stone-300/70 dark:border-zinc-700/80 align-baseline leading-none'
+            className: 'inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded text-[0.75rem] font-mono font-medium bg-stone-200/75 dark:bg-zinc-800/85 text-zinc-700 dark:text-zinc-300 border border-stone-300/70 dark:border-zinc-700/80 align-baseline leading-none'
           }, label.trim()));
           i = closeBracket + 1;
           plainStart = i;
@@ -222,7 +222,7 @@ export function renderInlineTokens(text: string): React.ReactNode[] {
         href: rawUrl,
         target: '_blank',
         rel: 'noreferrer',
-        className: 'text-accent underline decoration-current/40 underline-offset-2 hover:opacity-80 font-mono text-[11.5px] transition-opacity'
+        className: 'text-accent underline decoration-current/40 underline-offset-2 hover:opacity-80 font-mono text-[0.71875rem] transition-opacity'
       }, rawUrl));
       i = urlEnd;
       plainStart = i;

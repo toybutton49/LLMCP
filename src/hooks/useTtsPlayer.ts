@@ -120,7 +120,12 @@ export function useTtsPlayer(options: UseTtsPlayerOptions = {}) {
       cleanupAudioElement();
 
       const cleaned = prepareTextForSpeech(rawMarkdown);
-      const chunks = splitSpeechChunks(cleaned);
+      const chunks = splitSpeechChunks(
+        cleaned,
+        undefined,
+        undefined,
+        overrides?.speed ?? optionsRef.current.speed
+      );
       if (chunks.length === 0) {
         activeMessageIdRef.current = messageId;
         statusRef.current = 'error';
@@ -147,7 +152,7 @@ export function useTtsPlayer(options: UseTtsPlayerOptions = {}) {
       setErrorMessage(null);
       setChunkProgress({ current: 1, total: chunks.length });
 
-      const fetchChunkBlob = async (chunkText: string, hasMoreChunks: boolean): Promise<Blob> => {
+      const fetchChunkBlob = async (chunkText: string): Promise<Blob> => {
         const response = await fetch('/api/tts/speak', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -156,8 +161,7 @@ export function useTtsPlayer(options: UseTtsPlayerOptions = {}) {
             text: chunkText,
             modelId: resolvedModelId || undefined,
             voice: resolvedVoice || undefined,
-            speed: resolvedSpeed,
-            hasMoreChunks
+            speed: resolvedSpeed
           })
         });
         if (!response.ok) {
@@ -219,10 +223,7 @@ export function useTtsPlayer(options: UseTtsPlayerOptions = {}) {
 
       try {
         let nextBlobReady = false;
-        let nextBlobPromise: Promise<Blob> | null = fetchChunkBlob(
-          chunks[0],
-          chunks.length > 1
-        ).then((blob) => {
+        let nextBlobPromise: Promise<Blob> | null = fetchChunkBlob(chunks[0]).then((blob) => {
           nextBlobReady = true;
           return blob;
         });
@@ -248,10 +249,7 @@ export function useTtsPlayer(options: UseTtsPlayerOptions = {}) {
 
           if (i + 1 < chunks.length) {
             nextBlobReady = false;
-            nextBlobPromise = fetchChunkBlob(
-              chunks[i + 1],
-              i + 2 < chunks.length
-            ).then((blob) => {
+            nextBlobPromise = fetchChunkBlob(chunks[i + 1]).then((blob) => {
               nextBlobReady = true;
               return blob;
             });

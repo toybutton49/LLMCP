@@ -163,7 +163,7 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
               <div className="text-lg font-bold font-mono text-zinc-900 dark:text-zinc-100 mt-1">
                 {analytics.totalPromptTokens.toLocaleString()}
               </div>
-              <div className="text-[10px] text-zinc-400 mt-0.5">User messages</div>
+              <div className="text-[0.6875rem] text-zinc-400 mt-0.5">User messages</div>
             </div>
 
             <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50/70 dark:bg-zinc-900/60">
@@ -174,7 +174,7 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
               <div className="text-lg font-bold font-mono text-zinc-900 dark:text-zinc-100 mt-1">
                 {analytics.totalCompletionTokens.toLocaleString()}
               </div>
-              <div className="text-[10px] text-zinc-400 mt-0.5">
+              <div className="text-[0.6875rem] text-zinc-400 mt-0.5">
                 {analytics.avgTokPerSec} tok/sec avg
               </div>
             </div>
@@ -187,7 +187,7 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
               <div className="text-lg font-bold font-mono text-zinc-900 dark:text-zinc-100 mt-1">
                 {analytics.totalSessionTokens.toLocaleString()}
               </div>
-              <div className="text-[10px] text-zinc-400 mt-0.5">
+              <div className="text-[0.6875rem] text-zinc-400 mt-0.5">
                 {analytics.activeWindowTokens.toLocaleString()} in active window ({analytics.totalUsedPct}% of {maxContextTokens.toLocaleString()})
               </div>
             </div>
@@ -200,7 +200,7 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
               <div className="text-lg font-bold font-mono text-zinc-900 dark:text-zinc-100 mt-1">
                 {analytics.avgLatencyMs} ms
               </div>
-              <div className="text-[10px] text-zinc-400 mt-0.5">
+              <div className="text-[0.6875rem] text-zinc-400 mt-0.5">
                 Loopback streaming
               </div>
             </div>
@@ -214,7 +214,7 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
               </span>
               <div className="flex items-center gap-2 font-mono">
                 <span
-                  className={`px-2 py-0.5 rounded text-[10px] border ${
+                  className={`px-2 py-0.5 rounded text-[0.6875rem] border ${
                     analytics.totalUsedPct >= TELEMETRY_DEFAULTS.contextPressureThresholdPercent
                       ? 'bg-rose-500/15 text-rose-400 border-rose-500/30 font-semibold'
                       : analytics.contextTrimmed
@@ -248,7 +248,7 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 text-[11px] text-zinc-600 dark:text-zinc-400 pt-1">
+            <div className="flex flex-wrap items-center gap-4 text-[0.75rem] text-zinc-600 dark:text-zinc-400 pt-1">
               <div className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-sky-500" />
                 <span>User Input: {analytics.totalPromptTokens} tokens</span>
@@ -269,7 +269,7 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
               <span className="font-semibold text-zinc-900 dark:text-zinc-100">
                 Turn-by-Turn Token Volume ({analytics.turnData.length} messages)
               </span>
-              <span className="text-[11px] font-mono text-zinc-400">
+              <span className="text-[0.75rem] font-mono text-zinc-400">
                 Max single turn: {maxTurnTokens} tok
               </span>
             </div>
@@ -286,7 +286,7 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
 
                   return (
                     <div key={turn.index} className="flex items-center gap-3">
-                      <div className="w-14 font-mono text-[10px] text-zinc-400 shrink-0">
+                      <div className="w-14 font-mono text-[0.6875rem] text-zinc-400 shrink-0">
                         Turn {turn.index} ({isUser ? 'User' : 'AI'})
                       </div>
                       <div className="flex-1 h-5 rounded bg-zinc-100 dark:bg-zinc-800/80 overflow-hidden flex items-center px-2">
@@ -297,11 +297,11 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
                           } transition-all duration-300`}
                         />
                       </div>
-                      <div className="w-20 font-mono text-[11px] text-right text-zinc-700 dark:text-zinc-300 shrink-0">
+                      <div className="w-20 font-mono text-[0.75rem] text-right text-zinc-700 dark:text-zinc-300 shrink-0">
                         {turn.tokens} tok
                       </div>
                       {turn.latencyMs > 0 && (
-                        <div className="w-16 font-mono text-[10px] text-right text-zinc-400 shrink-0">
+                        <div className="w-16 font-mono text-[0.6875rem] text-right text-zinc-400 shrink-0">
                           {turn.latencyMs} ms
                         </div>
                       )}
@@ -315,7 +315,7 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
 
         {/* Footer */}
         <div className="px-6 py-3 border-t border-zinc-200 dark:border-zinc-800 bg-stone-50/80 dark:bg-zinc-950 flex items-center justify-between">
-          <span className="text-[11px] text-zinc-500 font-mono">
+          <span className="text-[0.75rem] text-zinc-500 font-mono">
             Estimated token calculation (1 word ~ {TOKENS_PER_WORD_ESTIMATE} tokens)
           </span>
           <button

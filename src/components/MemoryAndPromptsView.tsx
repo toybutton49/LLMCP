@@ -1,9 +1,9 @@
 import React from 'react';
-import { Brain } from 'lucide-react';
 import { MemoryFactInput } from '../utils/workspaceTypes';
 import { estimateTokenCount } from '../utils/tokens';
 import { MemoriesPanel } from './memory/MemoriesPanel';
 import { MemoryProbePanel } from './memory/MemoryProbePanel';
+import { OctopusIcon } from './layout/OctopusIcon';
 
 interface MemoryAndPromptsViewProps {
   memories: MemoryFactInput[];
@@ -11,7 +11,6 @@ interface MemoryAndPromptsViewProps {
   onUpdateMemory: (id: string, updates: Partial<Omit<MemoryFactInput, 'id'>>) => void;
   onToggleMemory: (id: string) => void;
   onDeleteMemory: (id: string) => void;
-  onTogglePinMemory?: (id: string) => void;
   onImportMemories?: (imported: MemoryFactInput[]) => void;
 }
 
@@ -21,7 +20,6 @@ export const MemoryAndPromptsView: React.FC<MemoryAndPromptsViewProps> = ({
   onUpdateMemory,
   onToggleMemory,
   onDeleteMemory,
-  onTogglePinMemory,
   onImportMemories
 }) => {
   const totalActiveTokens = memories
@@ -35,7 +33,7 @@ export const MemoryAndPromptsView: React.FC<MemoryAndPromptsViewProps> = ({
           <div className="flex items-center gap-3">
             <div>
               <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
-                <Brain className="w-5 h-5 text-accent" />
+                <OctopusIcon className="w-5 h-5 text-accent" />
                 <span>Global Memory &amp; Directives</span>
               </h1>
               <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1">
@@ -59,7 +57,6 @@ export const MemoryAndPromptsView: React.FC<MemoryAndPromptsViewProps> = ({
           onUpdateMemory={onUpdateMemory}
           onToggleMemory={onToggleMemory}
           onDeleteMemory={onDeleteMemory}
-          onTogglePinMemory={onTogglePinMemory}
           onImportMemories={onImportMemories}
         />
       </div>

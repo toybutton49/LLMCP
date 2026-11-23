@@ -65,7 +65,7 @@ export interface OrchestrateTurnResult {
 }
 
 /**
- * Central Octopus Brain (LLMCPOrchestrator):
+ * Central Octopus Core (LLMCPOrchestrator):
  * Coordinates 9 specialized Arm Orchestrators where each Arm is the Single Source of Truth
  * for its domain (Chat, Intake, Memory, Context Window, Tools,
  * Built-In llama.cpp Inference, Usage Analytics, Storage/Fresh-Install, and Structured Logging).
@@ -131,14 +131,14 @@ export class LLMCPOrchestrator {
 
   /**
    * Returns the Octopus Architecture Topology:
-   * - Octopus Brain (Main Application Orchestrator + Built-In llama.cpp Reasoning Core)
+   * - Octopus Core (Main Application Orchestrator + Built-In llama.cpp Reasoning Core)
    * - Embedding & Context Retrieval (required local model; missing model is an error)
-   * - 9 Tentacle Brains (Feature Orchestrators) + Endpoint Suction Cups that execute the work.
+   * - 9 Tentacle Arms (Feature Orchestrators) + Endpoint Suction Cups that execute the work.
    */
   public getOctopusTopology(): OctopusTopologyReport {
     return {
-      centralBrain: {
-        name: 'LLMCPOrchestrator + llama.cpp (Octopus Main Brain)',
+      centralOctopus: {
+        name: 'LLMCPOrchestrator + llama.cpp (Octopus Main Core)',
         version: '7.0.0-octopus',
         architecture: 'Octopus Single-Source-of-Truth',
         inferenceEngine: 'llama.cpp (Built-In GGUF Loopback)',

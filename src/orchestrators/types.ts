@@ -151,7 +151,7 @@ export interface OctopusHeartDescriptor {
 }
 
 export interface OctopusTopologyReport {
-  centralBrain: {
+  centralOctopus: {
     name: string;
     version: string;
     architecture: 'Octopus Single-Source-of-Truth';

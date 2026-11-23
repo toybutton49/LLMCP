@@ -291,11 +291,18 @@ export function prepareTextForSpeech(rawMarkdown: string): string {
 
 export function splitSpeechChunks(
   cleanText: string,
-  maxChunkChars: number = TTS_DEFAULTS.chunkTargetChars
+  maxChunkChars: number = TTS_DEFAULTS.chunkTargetChars,
+  firstChunkChars: number = TTS_DEFAULTS.firstChunkChars,
+  speed: number = TTS_DEFAULTS.speed
 ): string[] {
   const normalized = collapseSpaces(cleanText);
+  // Faster speech finishes each chunk sooner, so later chunks may grow less before synthesis falls behind.
+  const growthFactor = Math.max(1, TTS_DEFAULTS.chunkGrowthFactor / Math.max(1, clampTtsSpeed(speed)));
   if (!normalized) return [];
-  const target = Math.max(80, Math.min(600, Math.round(maxChunkChars)));
+  const maxTarget = Math.max(80, Math.min(600, Math.round(maxChunkChars)));
+  const minTarget = Math.min(maxTarget, TTS_DEFAULTS.minChunkChars);
+  const firstTarget = Math.max(minTarget, Math.min(maxTarget, Math.round(firstChunkChars)));
+  let target = firstTarget;
 
   const sentences: string[] = [];
   let start = 0;
@@ -316,26 +323,31 @@ export function splitSpeechChunks(
 
   const chunks: string[] = [];
   let current = '';
+  const pushChunk = (chunk: string) => {
+    chunks.push(chunk);
+    target = Math.min(maxTarget, Math.floor(Math.max(chunk.length, minTarget) * growthFactor));
+  };
 
   const pushOversized = (text: string) => {
     const words = text.split(' ').filter(Boolean);
     let buf = '';
     for (const word of words) {
       const candidate = buf ? `${buf} ${word}` : word;
-      if (candidate.length > target && buf) {
-        chunks.push(buf);
+      if (candidate.length > maxTarget && buf) {
+        pushChunk(buf);
         buf = word;
       } else {
         buf = candidate;
       }
     }
-    if (buf) chunks.push(buf);
+    if (buf) pushChunk(buf);
   };
 
   for (const sentence of sentences) {
-    if (sentence.length > target) {
+    // Growth caps how many sentences merge; a single sentence is only wrapped above the hard cap.
+    if (sentence.length > maxTarget) {
       if (current) {
-        chunks.push(current);
+        pushChunk(current);
         current = '';
       }
       pushOversized(sentence);
@@ -343,7 +355,7 @@ export function splitSpeechChunks(
     }
     const candidate = current ? `${current} ${sentence}` : sentence;
     if (candidate.length > target && current) {
-      chunks.push(current);
+      pushChunk(current);
       current = sentence;
     } else {
       current = candidate;

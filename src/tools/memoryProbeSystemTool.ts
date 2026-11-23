@@ -14,7 +14,7 @@ export const MEMORY_PROBE_TOOL_SCHEMA: CallableToolSchema = {
       },
       scope: {
         type: 'STRING',
-        description: 'Optional. "all" (default) searches everything; "memories" searches only saved memory rules; "conversations" searches only archived chat turns. Use "all" unless one source is specifically needed.'
+        description: 'Optional. "all" (default) searches everything; "memories" searches only saved directives, never chat history; "conversations" searches only archived chat turns. Prefer "all".'
       },
       topK: {
         type: 'NUMBER',

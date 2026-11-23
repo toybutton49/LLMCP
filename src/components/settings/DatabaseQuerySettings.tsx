@@ -152,12 +152,12 @@ export const DatabaseQuerySettings: React.FC = () => {
 
       {result && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between text-[11px] font-mono text-zinc-500 dark:text-zinc-400 px-1">
+          <div className="flex items-center justify-between text-[0.75rem] font-mono text-zinc-500 dark:text-zinc-400 px-1">
             <span>Collection: <strong className="text-accent">{result.collection}</strong> · Matched {result.matchedCount} of {result.totalCount} record(s)</span>
             <span>Query execution: {result.executionMs}ms</span>
           </div>
           {viewMode === 'json' ? (
-            <pre className="p-4 rounded-xl bg-zinc-950 text-zinc-200 border border-zinc-800 text-[11px] font-mono overflow-x-auto max-h-96 leading-relaxed">
+            <pre className="p-4 rounded-xl bg-zinc-950 text-zinc-200 border border-zinc-800 text-[0.75rem] font-mono overflow-x-auto max-h-96 leading-relaxed">
               {JSON.stringify(result.records, null, 2)}
             </pre>
           ) : (
@@ -176,7 +176,7 @@ export const DatabaseQuerySettings: React.FC = () => {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">{summary.title}</span>
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-accent/10 text-accent shrink-0">{summary.badge}</span>
+                          <span className="px-1.5 py-0.5 rounded text-[0.6875rem] font-mono bg-accent/10 text-accent shrink-0">{summary.badge}</span>
                         </div>
                         <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1 line-clamp-2">{summary.snippet}</p>
                       </div>
@@ -193,7 +193,7 @@ export const DatabaseQuerySettings: React.FC = () => {
                       </div>
                     </div>
                     {expanded && (
-                      <pre className="p-3 rounded-lg bg-zinc-900 border border-zinc-800 text-[11px] font-mono text-zinc-300 overflow-x-auto max-h-60 leading-relaxed">
+                      <pre className="p-3 rounded-lg bg-zinc-900 border border-zinc-800 text-[0.75rem] font-mono text-zinc-300 overflow-x-auto max-h-60 leading-relaxed">
                         {JSON.stringify(record, null, 2)}
                       </pre>
                     )}

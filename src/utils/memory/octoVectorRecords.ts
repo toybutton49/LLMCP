@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { VectorDbRecord, VectorRecordOriginRole, VectorRecordType } from './octoVectorTypes';
 
+// Origin weights break ties between similar records; they must not override a clearly better
+// semantic match, or archived answers lose to the questions that asked for them. Memory recall
+// answers restate earlier records (and any mistakes in them), so they rank below the originals.
 export const ORIGIN_SCORE_MULTIPLIERS: Record<VectorRecordOriginRole, number> = {
   persistent_rule: 1.25,
-  user: 1.15,
-  tool_verified: 1.10,
-  assistant_synthesis: 0.70
+  user: 1.10,
+  tool_verified: 1.05,
+  assistant_synthesis: 0.95,
+  memory_recall: 0.85
 };
 
 export function isPrunedOrAbortedTurnText(rawText: string): boolean {

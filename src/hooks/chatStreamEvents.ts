@@ -1,5 +1,5 @@
-
 import type { OrchestrateTurnResult } from '../orchestrators';
+import type { MemoryProbeRecord } from '../data/seedData';
 
 type TurnTrace = OrchestrateTurnResult['trace'];
 
@@ -41,4 +41,28 @@ export function parseChatStreamEvent(eventText: string): Record<string, any> | n
   } catch {
     return null;
   }
+}
+
+/** Reads the structured memory probe stats a status event carries; anything malformed is ignored. */
+export function readMemoryProbeRecord(value: unknown): MemoryProbeRecord | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  const count = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+  if (typeof v.query !== 'string' || typeof v.scope !== 'string') return null;
+  if (!count(v.searchedRecords) || !count(v.totalIndexedRecords) || !count(v.hits)) return null;
+  const references = (Array.isArray(v.references) ? v.references : []).flatMap((entry) => {
+    const r = entry as Record<string, unknown> | null;
+    return r && typeof r.handle === 'string' && typeof r.cuid === 'string' && typeof r.title === 'string'
+      ? [{ handle: r.handle, cuid: r.cuid, title: r.title }]
+      : [];
+  });
+  return {
+    query: v.query,
+    scope: v.scope,
+    ...(typeof v.requestedScope === 'string' ? { requestedScope: v.requestedScope } : {}),
+    searchedRecords: v.searchedRecords as number,
+    totalIndexedRecords: v.totalIndexedRecords as number,
+    hits: v.hits as number,
+    ...(references.length > 0 ? { references } : {})
+  };
 }

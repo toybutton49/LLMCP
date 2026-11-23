@@ -2,6 +2,7 @@
 export * from './cuid';
 export * from './memoryScanner';
 export * from './memoryStats';
+export * from './directiveSelection';
 export type * from './octoVectorTypes';
 
 

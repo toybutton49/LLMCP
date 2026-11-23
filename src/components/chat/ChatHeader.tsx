@@ -103,7 +103,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           </div>
         ) : (
           <div className="flex items-center gap-2 group min-w-0">
-            <h1 className="font-heading text-[15px] font-semibold tracking-tight text-zinc-900 dark:text-stone-100 truncate">
+            <h1 className="font-heading text-[0.9375rem] font-semibold tracking-tight text-zinc-900 dark:text-stone-100 truncate">
               {session.title}
             </h1>
             <button
