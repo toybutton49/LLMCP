@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -69,15 +69,81 @@ function removeStaleRouterDirectories(): void {
   }
 }
 
+export async function stopRouterChildProcess(
+  processToStop: ChildProcess | null,
+  graceMs = 2500,
+  totalTimeoutMs = 5000
+): Promise<void> {
+  if (!processToStop || processToStop.pid === undefined || processToStop.exitCode !== null || processToStop.signalCode !== null) {
+    return;
+  }
+  const pid = processToStop.pid;
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(forceTimer);
+      clearTimeout(failTimer);
+      if (err) reject(err);
+      else resolve();
+    };
+    const failTimer = setTimeout(
+      () => finish(new Error(`Could not stop llama.cpp router process ${pid} within ${totalTimeoutMs}ms.`)),
+      totalTimeoutMs
+    );
+    const forceTimer = setTimeout(() => {
+      if (process.platform === 'win32') {
+        execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
+      } else {
+        try { processToStop.kill('SIGKILL'); } catch { /* process already exited */ }
+      }
+    }, graceMs);
+    processToStop.once('close', () => finish());
+    try {
+      if (!processToStop.kill() && (processToStop.exitCode !== null || processToStop.signalCode !== null)) {
+        finish();
+      }
+    } catch {
+      finish();
+    }
+  });
+}
+
+function clearPresetDirectory(directory: string | null): void {
+  if (!directory) return;
+  try {
+    fs.rmSync(directory, { recursive: true, force: true });
+  } catch {
+    // Ignore cleanup race
+  }
+}
+
 export function stopManagedRouter(): void {
   const processToStop = child;
+  const dir = presetDirectory;
   child = null;
-  processToStop?.kill();
-  if (presetDirectory) {
-    fs.rmSync(presetDirectory, { recursive: true, force: true });
-    presetDirectory = null;
-  }
+  presetDirectory = null;
   activePreset = '';
+  try {
+    processToStop?.kill();
+  } catch {
+    // Process may have already exited.
+  }
+  clearPresetDirectory(dir);
+}
+
+export async function stopManagedRouterAsync(graceMs = 2500, totalTimeoutMs = 5000): Promise<void> {
+  const processToStop = child;
+  const dir = presetDirectory;
+  child = null;
+  presetDirectory = null;
+  activePreset = '';
+  try {
+    await stopRouterChildProcess(processToStop, graceMs, totalTimeoutMs);
+  } finally {
+    clearPresetDirectory(dir);
+  }
 }
 
 export function hasManagedRouter(): boolean {
@@ -124,8 +190,13 @@ export function buildRouterPreset(options?: {
   const lines = ['version = 1'];
   for (const model of models) {
     const modelPath = path.resolve(WORKSPACE_ROOT, model.relativePath);
-    if ([model.id, modelPath].some((value) => value.includes('\n') || value.includes('\r')) ||
-        model.id.includes(']')) {
+    if (
+      !model.id.trim() ||
+      [model.id, modelPath].some((value) => value.includes('\n') || value.includes('\r') || value.includes('\0')) ||
+      model.id.includes('[') ||
+      model.id.includes(']') ||
+      model.id.includes('=')
+    ) {
       throw new Error(`Cannot use model with unsafe preset name: ${model.fileName}`);
     }
     const modelConfig = configs[model.id] || Object.entries(configs)
@@ -141,11 +212,13 @@ export function buildRouterPreset(options?: {
 
 async function probe(baseUrl: string): Promise<'ready' | 'empty' | 'occupied' | 'absent'> {
   try {
-    const response = await fetch(`${baseUrl}/v1/models`, { redirect: 'error', signal: AbortSignal.timeout(3000) });
+    const [response, health] = await Promise.all([
+      fetch(`${baseUrl}/v1/models`, { redirect: 'error', signal: AbortSignal.timeout(3000) }),
+      fetch(`${baseUrl}/health`, { redirect: 'error', signal: AbortSignal.timeout(3000) })
+    ]);
     if (!response.ok) return 'occupied';
     const json: unknown = await response.json();
     if (!json || typeof json !== 'object' || !('data' in json) || !Array.isArray(json.data)) return 'occupied';
-    const health = await fetch(`${baseUrl}/health`, { redirect: 'error', signal: AbortSignal.timeout(3000) });
     return health.ok ? (json.data.length ? 'ready' : 'empty') : 'occupied';
   } catch (error) {
     if (error instanceof TypeError && error.cause && typeof error.cause === 'object' &&
@@ -185,7 +258,7 @@ export async function ensureLlamaRouter(
           setLlamaRouterStatus({ state: 'ready', baseUrl, managed: true });
           return;
         }
-        stopManagedRouter();
+        await stopManagedRouterAsync();
         for (let i = 0; i < 50 && await probe(baseUrl) !== 'absent'; i++) {
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
@@ -231,8 +304,6 @@ export async function ensureLlamaRouter(
       if (!cleanupRegistered) {
         cleanupRegistered = true;
         process.once('exit', stopManagedRouter);
-        process.once('SIGINT', () => { stopManagedRouter(); process.exit(0); });
-        process.once('SIGTERM', () => { stopManagedRouter(); process.exit(0); });
       }
       for (let i = 0; i < 100; i++) {
         await new Promise((resolve) => setTimeout(resolve, 100));
@@ -243,7 +314,7 @@ export async function ensureLlamaRouter(
           return;
         }
       }
-      stopManagedRouter();
+      await stopManagedRouterAsync();
       throw new Error(`llama.cpp router did not become ready at ${baseUrl}: ${details}`);
     } catch (error) {
       setLlamaRouterStatus({
@@ -310,7 +381,7 @@ export async function loadRouterModel(baseUrl: string, modelId: string, requireM
   }
   const deadline = Date.now() + 180000;
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise((resolve) => setTimeout(resolve, 150));
     model = await findModel();
     if (model?.status?.value === 'loaded') return id;
     if (!model || model.status?.value === 'unloaded' || model.status?.value === 'error') {

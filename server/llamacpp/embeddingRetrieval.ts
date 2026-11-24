@@ -277,12 +277,19 @@ export class EmbeddingRetrieval {
         });
       };
       let index = this.cache?.key === key ? this.cache.chunks : null;
+      const precomputedIds = new Set<string>();
+      for (const chunk of chunks) {
+        const saved = options.precomputedVectors?.[chunk.docId];
+        if (saved && saved.length === options.dimensions &&
+            saved.every((value) => Number.isFinite(value)) && saved.some((value) => value !== 0)) {
+          precomputedIds.add(chunk.docId);
+        }
+      }
       if (!index) {
         const missing: MemoryIndexChunk[] = [];
         for (const chunk of chunks) {
           const saved = options.precomputedVectors?.[chunk.docId];
-          if (saved && saved.length === options.dimensions &&
-              saved.every((value) => Number.isFinite(value)) && saved.some((value) => value !== 0)) {
+          if (saved && precomputedIds.has(chunk.docId)) {
             chunk.vector = options.normalize ? normalizeVector(saved) : saved.slice();
           } else {
             missing.push(chunk);
@@ -305,9 +312,12 @@ export class EmbeddingRetrieval {
         index = chunks;
         this.cache = { key, chunks };
       }
-      options.onIndexedVectors?.(index
-        .filter((chunk) => chunk.chunkIndex === 0)
-        .map((chunk) => ({ docId: chunk.docId, vector: chunk.vector })));
+      const uncachedVectors = index
+        .filter((chunk) => chunk.chunkIndex === 0 && (!options.precomputedVectors || !precomputedIds.has(chunk.docId)))
+        .map((chunk) => ({ docId: chunk.docId, vector: chunk.vector }));
+      if (uncachedVectors.length > 0) {
+        options.onIndexedVectors?.(uncachedVectors);
+      }
       if (options.indexOnly) {
         succeeded = true;
         return [];

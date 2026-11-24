@@ -70,8 +70,22 @@ export function registerTtsRoutes(
         ? Math.min(body.ttlSeconds, APP_ENV.ttsIdleTtlSeconds)
         : APP_ENV.ttsIdleTtlSeconds;
 
+    const abortController = new AbortController();
+    const onResponseClose = () => {
+      if (!res.writableEnded) abortController.abort();
+    };
+    res.on('close', onResponseClose);
+
     try {
-      const result = await synthesizeSpeechWav({ text, voice, speed, modelId, ttlSeconds });
+      const result = await synthesizeSpeechWav({
+        text,
+        voice,
+        speed,
+        modelId,
+        ttlSeconds,
+        signal: abortController.signal
+      });
+      if (abortController.signal.aborted || res.writableEnded) return;
       serverLogger.info('inference', 'tts.speak.complete', {
         modelId: result.modelId,
         voice: result.voice,
@@ -90,6 +104,7 @@ export function registerTtsRoutes(
       res.setHeader('X-TTS-TTL-Seconds', String(result.ttlSeconds));
       res.send(result.wavBuffer);
     } catch (error) {
+      if (abortController.signal.aborted || res.writableEnded) return;
       serverLogger.error('inference', 'tts.speak.failed', error);
       res.status(503).json(
         toAppErrorPayload(error, {
@@ -98,6 +113,8 @@ export function registerTtsRoutes(
           action: 'Verify the local Kokoro-82M ONNX model is present in ./models and retry.'
         })
       );
+    } finally {
+      res.off('close', onResponseClose);
     }
   });
 }

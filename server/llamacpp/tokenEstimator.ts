@@ -1,6 +1,7 @@
 // Dynamic per-model prompt token calibration grounded in llama.cpp /tokenize and usage feedback.
 import { estimateTokenCount } from '../../src/utils/tokens';
 import { getModelComparisonStem } from '../../src/utils/modelIdResolver';
+import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
 
 export interface TokenCalibrationState {
   ratio: number;
@@ -87,7 +88,13 @@ export async function calibratePromptTokensWithServer(params: {
   const existing = getPromptTokenCalibration(params.modelId);
   if (existing.samples > 0) return existing;
 
-  const trimmed = String(params.sampleText || '').trim();
+  const rawTrimmed = String(params.sampleText || '').trim();
+  const maxSampleChars = GENERATION_DEFAULTS.calibrationSampleMaxChars;
+  let trimmed = rawTrimmed;
+  if (trimmed.length > maxSampleChars) {
+    const breakIdx = trimmed.lastIndexOf(' ', maxSampleChars);
+    trimmed = trimmed.slice(0, breakIdx > Math.floor(maxSampleChars * 0.5) ? breakIdx : maxSampleChars).trim();
+  }
   const heuristicTokens = estimateTokenCount(trimmed);
   if (!trimmed || heuristicTokens < MIN_CALIBRATION_TOKENS) {
     return existing;

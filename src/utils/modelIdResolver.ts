@@ -183,3 +183,16 @@ export function resolveCanonicalModelId(
   return deduped.length > 0 ? '' : raw;
 }
 
+export function isMatchingModelId(modelId: string, candidateId: string | null | undefined): boolean {
+  if (!modelId || !candidateId) return false;
+  const cleanTarget = modelId.trim().toLowerCase();
+  const cleanCandidate = candidateId.trim().toLowerCase();
+  if (!cleanTarget || !cleanCandidate) return false;
+  if (cleanTarget === cleanCandidate) return true;
+  const stemTarget = getModelComparisonStem(modelId);
+  const stemCandidate = getModelComparisonStem(candidateId);
+  if (stemTarget && stemCandidate && stemTarget === stemCandidate) return true;
+  const baseTarget = cleanTarget.endsWith('.gguf') ? cleanTarget.slice(0, -5) : cleanTarget;
+  const baseCandidate = cleanCandidate.endsWith('.gguf') ? cleanCandidate.slice(0, -5) : cleanCandidate;
+  return baseTarget === baseCandidate;
+}

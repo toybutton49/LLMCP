@@ -48,7 +48,8 @@ export const GENERATION_DEFAULTS = {
   maxToolRounds: 4,
   safetyReserveTokens: 500,
   minGenerationTokens: 64,
-  minHistoryWindowTokens: 512
+  minHistoryWindowTokens: 512,
+  calibrationSampleMaxChars: 4000
 } as const;
 
 export const HARDWARE_DEFAULTS = {

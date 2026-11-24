@@ -140,9 +140,28 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
     [messages]
   );
 
-  const liveExtracted = orchestrator.chatOrchestrator.extractThinkingAndContent(streamingText);
+  const liveExtracted = useMemo(
+    () => orchestrator.chatOrchestrator.extractThinkingAndContent(streamingText),
+    [streamingText]
+  );
   const liveThinking = liveExtracted.reasoningContent || '';
   const liveCleanContent = liveExtracted.cleanContent;
+  const streamingCreatedAt = useMemo(
+    () => (isStreaming ? new Date().toISOString() : ''),
+    [isStreaming]
+  );
+  const liveStreamingMessage = useMemo<WorkspaceMessage>(
+    () => ({
+      id: 'live-streaming-msg',
+      role: 'assistant',
+      content: liveCleanContent,
+      reasoningContent: liveThinking,
+      createdAt: streamingCreatedAt,
+      modelId: 'Built-in server',
+      memoryProbes: liveMemoryProbes
+    }),
+    [liveCleanContent, liveThinking, streamingCreatedAt, liveMemoryProbes]
+  );
 
   return (
     <div className="space-y-4">
@@ -174,15 +193,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
       {/* Streaming In-Progress Assistant Bubble in Structured JSON format */}
       {isStreaming && (
         <StructuredJsonMessage
-          message={{
-            id: 'live-streaming-msg',
-            role: 'assistant',
-            content: liveCleanContent,
-            reasoningContent: liveThinking,
-            createdAt: new Date().toISOString(),
-            modelId: 'Built-in server',
-            memoryProbes: liveMemoryProbes
-          }}
+          message={liveStreamingMessage}
           isStreaming={true}
           statusText={streamingStatus}
           thinkingEnabled={thinkingEnabled}

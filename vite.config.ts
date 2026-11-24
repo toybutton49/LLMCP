@@ -114,11 +114,7 @@ export default defineConfig(() => {
       },
     },
     server: {
-      allowedHosts: [
-        '.ts.net',
-        '.local',
-        os.hostname().toLowerCase(),
-      ].filter(Boolean),
+      allowedHosts: true,
       // Keep user data (chats, vector DB, uploads, model files) out of the static file server.
       fs: {
         deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.local-data/**', '**/.test-data/**', '**/models/**', '**/*.gguf'],

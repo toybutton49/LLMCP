@@ -56,29 +56,59 @@ export function scanLocalFilesystemModels(): {
     return tagParts.join('_').toUpperCase();
   };
 
-  const scanDirRecursive = (dirPath: string, rootDir: string, depth: number) => {
+  const resolveRealPathWithin = (realRoot: string, targetPath: string): string | null => {
+    try {
+      const resolved = fs.realpathSync(targetPath);
+      if (resolved === realRoot || resolved.startsWith(realRoot + path.sep)) {
+        return resolved;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  let realPrimaryDir = primaryDir;
+  try {
+    realPrimaryDir = fs.realpathSync(primaryDir);
+  } catch {
+    realPrimaryDir = path.resolve(primaryDir);
+  }
+  const visitedRealDirs = new Set<string>();
+
+  const scanDirRecursive = (dirPath: string, depth: number) => {
     if (depth > 2 || !fs.existsSync(dirPath)) return;
+    const realDir = resolveRealPathWithin(realPrimaryDir, dirPath);
+    if (!realDir || visitedRealDirs.has(realDir)) return;
+    visitedRealDirs.add(realDir);
+
     let entries: fs.Dirent[] = [];
     try {
-      entries = fs.readdirSync(dirPath, { withFileTypes: true });
+      entries = fs.readdirSync(realDir, { withFileTypes: true });
     } catch {
       return;
     }
 
     for (const ent of entries) {
-      const fullPath = path.join(dirPath, ent.name);
-      if (ent.isFile() && ent.name.toLowerCase().endsWith('.gguf')) {
+      const fullPath = path.join(realDir, ent.name);
+      const isGgufCandidate = ent.name.toLowerCase().endsWith('.gguf');
+      if (isGgufCandidate && (ent.isFile() || ent.isSymbolicLink())) {
+        const realFile = resolveRealPathWithin(realPrimaryDir, fullPath);
+        if (!realFile) continue;
+        let fileStat: fs.Stats;
+        try {
+          fileStat = fs.statSync(realFile);
+        } catch {
+          continue;
+        }
+        if (!fileStat.isFile()) continue;
+
         const lowerName = ent.name.toLowerCase();
         if (seenFileNames.has(lowerName)) continue;
         seenFileNames.add(lowerName);
 
         const baseFile = ent.name.slice(0, -5);
-        let sizeBytes = 0;
-        try {
-          sizeBytes = fs.statSync(fullPath).size;
-        } catch {
-          // Ignore stat error
-        }
+        const sizeBytes = fileStat.size;
         const relFromWorkspace = path.relative(WORKSPACE_ROOT, fullPath).split(path.sep).join('/');
         const entryRecord: DiscoveredGgufFile = {
           id: baseFile,
@@ -89,7 +119,7 @@ export function scanLocalFilesystemModels(): {
         };
 
         // GGUF metadata decides projector/embedding/chat; filenames only classify files with unreadable headers.
-        const role = classifyGgufRole(fullPath);
+        const role = classifyGgufRole(realFile);
         if (role === 'projector') {
           nonChatIds.push(baseFile);
         } else if (role === 'embedding') {
@@ -104,13 +134,13 @@ export function scanLocalFilesystemModels(): {
           if (!lowerName.includes('mmproj')) embeddingFiles.push(entryRecord);
         }
       } else if (ent.isDirectory() && !ent.name.startsWith('.')) {
-        scanDirRecursive(fullPath, rootDir, depth + 1);
+        scanDirRecursive(fullPath, depth + 1);
       }
     }
   };
 
   try {
-    scanDirRecursive(primaryDir, primaryDir, 0);
+    scanDirRecursive(primaryDir, 0);
   } catch {
     // Ignore read errors
   }

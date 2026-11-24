@@ -67,6 +67,71 @@ export interface LocalDatabaseSchema {
 
 const DEFAULT_DB_REL = path.join(...RUNTIME_DEFAULTS.localDbPath.split('/'));
 
+function isInsideDirectory(root: string, candidate: string): boolean {
+  const normalizedRoot = path.resolve(root);
+  const normalizedCandidate = path.resolve(candidate);
+  return normalizedCandidate.startsWith(normalizedRoot + path.sep);
+}
+
+function resolveNearestExistingRealPath(targetPath: string): string | null {
+  let cursor = path.resolve(targetPath);
+  while (true) {
+    if (fs.existsSync(cursor)) {
+      try {
+        return fs.realpathSync(cursor);
+      } catch {
+        return null;
+      }
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) return null;
+    cursor = parent;
+  }
+}
+
+export function validateWorkspaceDatabasePath(
+  rawPath: unknown,
+  targetWorkspaceRoot?: string
+): { valid: boolean; relativePath?: string; resolvedPath?: string; error?: string } {
+  if (typeof rawPath !== 'string') {
+    return { valid: false, error: 'Database file path must be a string.' };
+  }
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.includes('\0') || trimmed.includes('\\')) {
+    return { valid: false, error: 'Database file path must be a relative POSIX path inside the workspace.' };
+  }
+  if (path.isAbsolute(trimmed) || trimmed.startsWith('/') || (trimmed.length >= 2 && trimmed[1] === ':')) {
+    return { valid: false, error: 'Absolute database file paths are not allowed.' };
+  }
+  const segments = trimmed.split('/');
+  if (segments.some((seg, idx) => seg === '..' || (seg === '' && idx > 0) || (seg === '.' && idx > 0))) {
+    return { valid: false, error: 'Database file path must not contain parent directory traversal.' };
+  }
+  if (!trimmed.toLowerCase().endsWith('.json')) {
+    return { valid: false, error: 'Database file path must end with .json.' };
+  }
+
+  const root = targetWorkspaceRoot ? path.resolve(targetWorkspaceRoot) : WORKSPACE_ROOT;
+  const resolved = path.resolve(root, trimmed);
+  if (!isInsideDirectory(root, resolved)) {
+    return { valid: false, error: 'Database file path escapes workspace root.' };
+  }
+
+  let realRoot = root;
+  try {
+    realRoot = fs.realpathSync(root);
+  } catch {
+    realRoot = root;
+  }
+  const realNearest = resolveNearestExistingRealPath(resolved);
+  if (realNearest && realNearest !== realRoot && !isInsideDirectory(realRoot, realNearest)) {
+    return { valid: false, error: 'Database file path escapes workspace root via symlink.' };
+  }
+
+  const relativePath = path.relative(root, resolved).split(path.sep).join('/');
+  return { valid: true, relativePath, resolvedPath: resolved };
+}
+
 function resolveSafeLocalDbPath(
   targetWorkspaceRoot?: string
 ): { dataDir: string; dbFile: string; relativePath: string } {
@@ -74,28 +139,27 @@ function resolveSafeLocalDbPath(
   const rawEnv = targetWorkspaceRoot
     ? RUNTIME_DEFAULTS.localDbPath
     : (process.env.LOCAL_DB_PATH?.trim() || APP_ENV.localDbPath);
-  if (rawEnv && !rawEnv.includes('..') && rawEnv.endsWith('.json')) {
-    const candidate = path.resolve(root, rawEnv);
-    if (candidate.startsWith(root + path.sep)) {
-      const locationFile = `${candidate}.location.json`;
-      if (!targetWorkspaceRoot && fs.existsSync(locationFile)) {
-        const location: unknown = JSON.parse(fs.readFileSync(locationFile, 'utf-8'));
-        const selected = location && typeof location === 'object' && 'databaseFilePath' in location
-          ? location.databaseFilePath : undefined;
-        if (typeof selected !== 'string' || selected.includes('..') || !selected.endsWith('.json') ||
-            !path.resolve(root, selected).startsWith(root + path.sep)) {
-          throw new Error(`Invalid database location file: ${locationFile}`);
-        }
-        const dbFile = path.resolve(root, selected);
-        if (!fs.existsSync(dbFile)) throw new Error(`Selected database does not exist: ${dbFile}`);
-        return { dataDir: path.dirname(dbFile), dbFile, relativePath: path.relative(root, dbFile).split('\\').join('/') };
+  const envCheck = validateWorkspaceDatabasePath(rawEnv, root);
+  if (envCheck.valid && envCheck.resolvedPath && envCheck.relativePath) {
+    const candidate = envCheck.resolvedPath;
+    const locationFile = `${candidate}.location.json`;
+    if (!targetWorkspaceRoot && fs.existsSync(locationFile)) {
+      const location: unknown = JSON.parse(fs.readFileSync(locationFile, 'utf-8'));
+      const selected = location && typeof location === 'object' && 'databaseFilePath' in location
+        ? location.databaseFilePath : undefined;
+      const selectedCheck = validateWorkspaceDatabasePath(selected, root);
+      if (!selectedCheck.valid || !selectedCheck.resolvedPath || !selectedCheck.relativePath) {
+        throw new Error(`Invalid database location file: ${locationFile}`);
       }
-      return {
-        dataDir: path.dirname(candidate),
-        dbFile: candidate,
-        relativePath: path.relative(root, candidate).split('\\').join('/')
-      };
+      const dbFile = selectedCheck.resolvedPath;
+      if (!fs.existsSync(dbFile)) throw new Error(`Selected database does not exist: ${dbFile}`);
+      return { dataDir: path.dirname(dbFile), dbFile, relativePath: selectedCheck.relativePath };
     }
+    return {
+      dataDir: path.dirname(candidate),
+      dbFile: candidate,
+      relativePath: envCheck.relativePath
+    };
   }
   const fallbackFile = path.resolve(root, DEFAULT_DB_REL);
   return {
@@ -234,12 +298,22 @@ export function normalizeBranding(raw?: Partial<WorkspaceBranding>): WorkspaceBr
   };
 }
 
+let nextTempWriteId = 0;
+
+function cleanupTempFile(tmpFile: string): void {
+  try {
+    if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+  } catch {
+    // Ignore cleanup error
+  }
+}
+
 function atomicWriteDbFile(dbFile: string, dataDir: string, payload: LocalDatabaseSchema): void {
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   }
   const serialized = JSON.stringify({ ...payload, schemaVersion: 9 }, null, 2);
-  const tmpFile = `${dbFile}.${process.pid}.${Date.now()}.tmp`;
+  const tmpFile = `${dbFile}.${process.pid}.${Date.now()}.${++nextTempWriteId}.tmp`;
   const bakFile = dbFile.endsWith('.json')
     ? `${dbFile.slice(0, -5)}.bak.json`
     : `${dbFile}.bak.json`;
@@ -252,19 +326,18 @@ function atomicWriteDbFile(dbFile: string, dataDir: string, payload: LocalDataba
     }
   }
 
-  fs.writeFileSync(tmpFile, serialized, {
-    encoding: 'utf-8',
-    mode: 0o600
-  });
   try {
-    fs.renameSync(tmpFile, dbFile);
-  } catch {
-    fs.writeFileSync(dbFile, serialized, { encoding: 'utf-8', mode: 0o600 });
+    fs.writeFileSync(tmpFile, serialized, {
+      encoding: 'utf-8',
+      mode: 0o600
+    });
     try {
-      if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+      fs.renameSync(tmpFile, dbFile);
     } catch {
-      // Ignore cleanup error
+      fs.writeFileSync(dbFile, serialized, { encoding: 'utf-8', mode: 0o600 });
     }
+  } finally {
+    cleanupTempFile(tmpFile);
   }
 }
 
@@ -308,11 +381,10 @@ export function ensureLocalDb(): LocalDatabaseSchema {
       customGgufModels
     );
 
+    const dbPathCheck = validateWorkspaceDatabasePath(rawEngine.databaseFilePath);
     const databaseFilePath =
-      typeof rawEngine.databaseFilePath === 'string' &&
-      rawEngine.databaseFilePath.trim().endsWith('.json') &&
-      !rawEngine.databaseFilePath.includes('..')
-        ? rawEngine.databaseFilePath.trim()
+      dbPathCheck.valid && dbPathCheck.relativePath
+        ? dbPathCheck.relativePath
         : APP_ENV.localDbPath;
 
     const memoryEmbeddingConfig = migrateMemoryEmbeddingConfig(parsed as Record<string, unknown>);
@@ -449,19 +521,29 @@ export function saveLocalDb(nextState: LocalDatabaseSchema): void {
   try {
     const current = resolveSafeLocalDbPath();
     const customDbRel = nextState.engineSettings?.databaseFilePath?.trim();
-    const target = customDbRel ? path.resolve(WORKSPACE_ROOT, customDbRel) : current.dbFile;
-    if (!target.startsWith(WORKSPACE_ROOT + path.sep) || !target.endsWith('.json') || customDbRel?.includes('..')) {
-      throw new Error('Database file path must be a JSON file inside the workspace.');
+    let target = current.dbFile;
+    let normalizedRel = current.relativePath;
+    if (customDbRel) {
+      const check = validateWorkspaceDatabasePath(customDbRel);
+      if (!check.valid || !check.resolvedPath || !check.relativePath) {
+        throw new Error(check.error || 'Database file path must be a JSON file inside the workspace.');
+      }
+      target = check.resolvedPath;
+      normalizedRel = check.relativePath;
     }
-    nextState.engineSettings.databaseFilePath = path.relative(WORKSPACE_ROOT, target).split('\\').join('/');
+    nextState.engineSettings.databaseFilePath = normalizedRel;
     atomicWriteDbFile(target, path.dirname(target), nextState);
     if (target !== current.dbFile) {
       const bootstrap = path.resolve(WORKSPACE_ROOT, process.env.LOCAL_DB_PATH?.trim() || RUNTIME_DEFAULTS.localDbPath);
       const locationFile = `${bootstrap}.location.json`;
       fs.mkdirSync(path.dirname(locationFile), { recursive: true, mode: 0o700 });
-      const tmp = `${locationFile}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ databaseFilePath: nextState.engineSettings.databaseFilePath }), { mode: 0o600 });
-      try { fs.renameSync(tmp, locationFile); } finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
+      const tmp = `${locationFile}.${process.pid}.${Date.now()}.${++nextTempWriteId}.tmp`;
+      try {
+        fs.writeFileSync(tmp, JSON.stringify({ databaseFilePath: nextState.engineSettings.databaseFilePath }), { mode: 0o600 });
+        fs.renameSync(tmp, locationFile);
+      } finally {
+        cleanupTempFile(tmp);
+      }
     }
 
   } catch (err) {

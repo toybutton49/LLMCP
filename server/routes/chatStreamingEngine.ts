@@ -41,9 +41,9 @@ export {
 import {
   extractInlineGgufToolCalls,
   detectRawJsonToolCalls,
-  stripRawJsonToolCalls,
-  isTopLevelJsonComplete
+  stripRawJsonToolCalls
 } from './chatToolDetector';
+import { InlineToolStreamFilter, stripInlineXmlToolBlocks } from './inlineToolStreamFilter';
 import { resolveReasoningBudget } from '../../src/utils/reasoningBudget';
 
 const TOKEN_LIMIT_WITHOUT_ANSWER =
@@ -56,6 +56,21 @@ function checkFinishReason(reason: string | null | undefined): boolean {
   if (!reason || reason === 'stop' || reason === 'tool_calls' || reason === 'function_call') return false;
   if (reason === 'length') return true;
   throw new Error(`Inference stopped without completing its answer: ${reason}.`);
+}
+
+function waitWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Promise<StreamTurnResult> {
@@ -97,11 +112,17 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
       body: requestBody
     });
     if (streamRes.status !== 503) break;
-    await new Promise((r) => setTimeout(r, 500));
+    if (attempt < 23) {
+      await streamRes.body?.cancel().catch(() => undefined);
+      await waitWithAbort(500, abortSignal);
+    }
   }
 
   if (!streamRes || !streamRes.ok || !streamRes.body) {
-    if (abortSignal.aborted) throw new DOMException('Inference was cancelled.', 'AbortError');
+    if (abortSignal.aborted) {
+      await streamRes?.body?.cancel().catch(() => undefined);
+      throw new DOMException('Inference was cancelled.', 'AbortError');
+    }
     if (!streamRes) throw new Error('Inference endpoint returned no response.');
     let detail = '';
     try {
@@ -188,13 +209,12 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
   const decoder = new TextDecoder();
   let sseBuffer = '';
   let inReasoningBlock = false;
-  let inInlineToolBlock = false;
-  let pendingContentBuffer = '';
   let streamedAny = false;
   let receivedDone = false;
   let truncated = false;
   let streamUsage: { promptTokens?: number; completionTokens?: number } | undefined;
   const toolCallMap = new Map<number, { id: string; name: string; arguments: string }>();
+  const toolFilter = new InlineToolStreamFilter(allowTools, allowedToolNames, onChunk);
 
   const closeReasoningIfNeeded = () => {
     if (inReasoningBlock) {
@@ -205,36 +225,7 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
     }
   };
 
-  const isToolTagPrefix = (text: string): boolean => {
-    const lower = text.toLowerCase();
-    return '<tool_call>'.startsWith(lower) || '<function='.startsWith(lower);
-  };
-
-  const isRawJsonToolCandidate = (text: string): { isCandidate: boolean; shouldFlush: boolean } => {
-    const trimmed = text.trimStart();
-    if (!trimmed) return { isCandidate: false, shouldFlush: false };
-    if (!trimmed.startsWith('{') && !trimmed.startsWith('```json') && !trimmed.startsWith('[{')) {
-      return { isCandidate: false, shouldFlush: true };
-    }
-    const sample = trimmed.slice(0, 140).toLowerCase();
-    if (sample.length < 35) return { isCandidate: true, shouldFlush: false };
-    const hasKey = sample.includes('"name"') || sample.includes('"function"') || sample.includes('"tool"');
-    if (!hasKey) return { isCandidate: false, shouldFlush: true };
-    if (allowedToolNames.size > 0) {
-      let match = false;
-      for (const t of allowedToolNames) {
-        if (sample.includes(`"${t}"`) || sample.includes(`'${t}'`)) {
-          match = true;
-          break;
-        }
-      }
-      if (!match && (sample.includes('",') || sample.includes('"}') || sample.includes('\n'))) {
-        return { isCandidate: false, shouldFlush: true };
-      }
-    }
-    return { isCandidate: true, shouldFlush: false };
-  };
-
+  let streamEndedCleanly = false;
   try {
     while (true) {
       const { value, done } = await reader.read();
@@ -323,74 +314,23 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
             accumulatedText += delta.content;
             contentText += delta.content;
             streamedAny = true;
-
-            if (!inInlineToolBlock) {
-              pendingContentBuffer += delta.content;
-
-              if (allowTools) {
-                const lowerPending = pendingContentBuffer.toLowerCase();
-                const toolCallPos = lowerPending.indexOf('<tool_call>');
-                const funcCallPos = lowerPending.indexOf('<function=');
-                const firstToolPos =
-                  toolCallPos !== -1 && funcCallPos !== -1
-                    ? Math.min(toolCallPos, funcCallPos)
-                    : toolCallPos !== -1
-                      ? toolCallPos
-                      : funcCallPos;
-
-                if (firstToolPos !== -1) {
-                  const safeLeading = pendingContentBuffer.slice(0, firstToolPos);
-                  if (safeLeading) onChunk(safeLeading);
-                  pendingContentBuffer = '';
-                  inInlineToolBlock = true;
-                  continue;
-                }
-
-                const lastBracket = pendingContentBuffer.lastIndexOf('<');
-                if (
-                  lastBracket !== -1 &&
-                  isToolTagPrefix(pendingContentBuffer.slice(lastBracket))
-                ) {
-                  const safeBefore = pendingContentBuffer.slice(0, lastBracket);
-                  if (safeBefore) onChunk(safeBefore);
-                  pendingContentBuffer = pendingContentBuffer.slice(lastBracket);
-                  continue;
-                }
-
-                const rawCalls = detectRawJsonToolCalls(pendingContentBuffer, allowedToolNames);
-                if (rawCalls.length > 0) {
-                  const safeLeading = stripRawJsonToolCalls(pendingContentBuffer, allowedToolNames);
-                  if (safeLeading) onChunk(safeLeading);
-                  pendingContentBuffer = '';
-                  inInlineToolBlock = true;
-                  continue;
-                }
-
-                const braceIdx = pendingContentBuffer.indexOf('{');
-                if (braceIdx > 0) {
-                  onChunk(pendingContentBuffer.slice(0, braceIdx));
-                  pendingContentBuffer = pendingContentBuffer.slice(braceIdx);
-                }
-
-                const candidate = isRawJsonToolCandidate(pendingContentBuffer);
-                if (candidate.shouldFlush || (!candidate.isCandidate && pendingContentBuffer.length > 0)) {
-                  onChunk(pendingContentBuffer);
-                  pendingContentBuffer = '';
-                } else if (isTopLevelJsonComplete(pendingContentBuffer)) {
-                  onChunk(pendingContentBuffer);
-                  pendingContentBuffer = '';
-                }
-              } else {
-                onChunk(pendingContentBuffer);
-                pendingContentBuffer = '';
-              }
-            }
+            toolFilter.push(delta.content);
           }
       }
-      if (receivedDone) { await reader.cancel(); break; }
-      if (done) break;
+      if (receivedDone) {
+        await reader.cancel().catch(() => undefined);
+        streamEndedCleanly = true;
+        break;
+      }
+      if (done) {
+        streamEndedCleanly = true;
+        break;
+      }
     }
   } finally {
+    if (!streamEndedCleanly) {
+      await reader.cancel().catch(() => undefined);
+    }
     reader.releaseLock();
   }
 
@@ -414,21 +354,10 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
           : rawJsonCalls)
     : [];
 
-  if (!inInlineToolBlock && pendingContentBuffer) {
-    if (allowTools && finalToolCalls.length > 0) {
-      const safeLeading = stripRawJsonToolCalls(pendingContentBuffer, allowedToolNames);
-      if (safeLeading) onChunk(safeLeading);
-    } else {
-      onChunk(pendingContentBuffer);
-    }
-    pendingContentBuffer = '';
-  }
+  const stillInInlineToolBlock = toolFilter.isInXmlToolBlock();
+  toolFilter.flush(finalToolCalls.length);
 
-  let cleanedContent = contentText;
-  for (const marker of ['<tool_call>', '<function=']) {
-    const idx = cleanedContent.toLowerCase().indexOf(marker);
-    if (idx !== -1) cleanedContent = cleanedContent.slice(0, idx);
-  }
+  let cleanedContent = stripInlineXmlToolBlocks(contentText);
   if (finalToolCalls.length > 0 && structuredCalls.length === 0 && inlineCalls.length === 0) {
     cleanedContent = stripRawJsonToolCalls(cleanedContent, allowedToolNames);
   }
@@ -439,7 +368,7 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
       cleanedContent.slice(0, thinkOpen) + cleanedContent.slice(thinkClose + '</think>'.length);
   }
   const cleanContentText = cleanedContent.trim();
-  if (truncated && (finalToolCalls.length > 0 || inInlineToolBlock)) throw new Error(TOKEN_LIMIT_DURING_TOOL_CALL);
+  if (truncated && (finalToolCalls.length > 0 || stillInInlineToolBlock)) throw new Error(TOKEN_LIMIT_DURING_TOOL_CALL);
   if (truncated && !cleanContentText) throw new Error(TOKEN_LIMIT_WITHOUT_ANSWER);
 
   return {

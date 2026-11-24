@@ -9,6 +9,7 @@ import {
   createNetworkAccessMiddleware,
   listReachableNetworkUrls
 } from './server/config/networkAccess';
+import { createVaultLockMiddleware } from './server/config/vaultLock';
 import { RUNTIME_DEFAULTS } from './src/data/runtimeDefaults';
 import { serverLogger, registerServerLogRoutes } from './server/config/logger';
 import { ensureLocalDb } from './server-db';
@@ -16,11 +17,14 @@ import { registerWebAndAgentToolRoutes } from './server-tools';
 import { registerWorkspaceRoutes } from './server/routes/workspaceRoutes';
 import { registerChatRoutes } from './server/routes/chatRoutes';
 import { octoVectorDb } from './src/utils/memory/octoVectorDatabase';
-import { ensureLlamaRouter } from './server/llamacpp/llamaRouter';
+import { ensureLlamaRouter, stopManagedRouterAsync } from './server/llamacpp/llamaRouter';
 import { registerApiNotFound } from './server/config/apiNotFound';
 import { ContextOffloadManager } from './server/llamacpp/contextOffloadManager';
 import { startGpuTelemetryMonitor } from './server/llamacpp/gpuTelemetry';
 import { subscribeContextPressure } from './server/llamacpp/runtimeTelemetry';
+import { embeddingRetrieval } from './server/llamacpp/embeddingRetrieval';
+import { unloadTtsEngine } from './server/tts/kokoroTtsEngine';
+import { createGracefulShutdownHandler } from './server/config/gracefulShutdown';
 import { registerRuntimeRoutes } from './server/routes/runtimeRoutes';
 import { registerTtsRoutes } from './server/routes/ttsRoutes';
 import { registerMemoryMaintenanceRoutes } from './server/routes/memoryMaintenanceRoutes';
@@ -38,14 +42,6 @@ process.on('unhandledRejection', (reason) => {
 
 process.on('exit', (code) => {
   console.log('[server] process.exit called with code:', code);
-});
-
-process.on('SIGINT', () => {
-  console.log('[server] received SIGINT');
-});
-
-process.on('SIGTERM', () => {
-  console.log('[server] received SIGTERM');
 });
 
 process.on('beforeExit', (code) => {
@@ -73,6 +69,44 @@ async function startServer() {
     next();
   });
   const server = http.createServer(app);
+  const cleanupTasks: Array<() => void | Promise<void>> = [];
+  const handleShutdownSignal = createGracefulShutdownHandler({
+    onBeforeClose: () => {
+      ready = false;
+    },
+    closeServer: () => {
+      server.closeIdleConnections?.();
+      return new Promise<void>((resolve) => {
+        if (!server.listening) {
+          resolve();
+          return;
+        }
+        server.close(() => resolve());
+      });
+    },
+    cleanupTasks,
+    onError: (err) => {
+      console.error('[server] Error during graceful shutdown:', err);
+    },
+    onExit: (code) => {
+      process.exit(code);
+    }
+  });
+  const onSigInt = () => {
+    console.log('[server] received SIGINT, shutting down...');
+    void handleShutdownSignal('SIGINT');
+  };
+  const onSigTerm = () => {
+    console.log('[server] received SIGTERM, shutting down...');
+    void handleShutdownSignal('SIGTERM');
+  };
+  process.once('SIGINT', onSigInt);
+  process.once('SIGTERM', onSigTerm);
+  server.once('close', () => {
+    process.removeListener('SIGINT', onSigInt);
+    process.removeListener('SIGTERM', onSigTerm);
+  });
+
   const bindHost = APP_ENV.bindHost;
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -83,7 +117,7 @@ async function startServer() {
   });
 
   try {
-    await initializeServer(app, server, initialDb, PORT, bindHost);
+    await initializeServer(app, server, initialDb, PORT, bindHost, cleanupTasks);
     ready = true;
   } catch (error) {
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -96,7 +130,8 @@ async function initializeServer(
   server: http.Server,
   initialDb: ReturnType<typeof ensureLocalDb>,
   PORT: number,
-  bindHost: string
+  bindHost: string,
+  cleanupTasks: Array<() => void | Promise<void>>
 ) {
   // Security, Network Access (Loopback + LAN + Tailscale), & Origin Guard Headers
   app.use(createNetworkAccessMiddleware());
@@ -141,7 +176,16 @@ async function initializeServer(
     contextOffloadManager.onContextPressure(snapshot)
   );
   const stopGpuMonitor = startGpuTelemetryMonitor(APP_ENV.gpuSampleIntervalMs);
+  cleanupTasks.push(
+    () => contextOffloadManager.dispose(),
+    () => unsubscribeContextPressure(),
+    () => stopGpuMonitor(),
+    () => unloadTtsEngine(true),
+    () => embeddingRetrieval.close(),
+    () => stopManagedRouterAsync()
+  );
   server.once('close', () => {
+    contextOffloadManager.dispose();
     unsubscribeContextPressure();
     stopGpuMonitor();
   });
@@ -160,6 +204,8 @@ async function initializeServer(
     sessions: localDb.sessions
   });
   contextOffloadManager.schedulePendingIndex();
+
+  app.use('/api', createVaultLockMiddleware(getLocalDb));
 
   // 0. Structured Runtime Telemetry & Error Reporting Routes (/api/logs)
   registerServerLogRoutes(app);
@@ -189,6 +235,7 @@ async function initializeServer(
       },
       appType: 'spa'
     });
+    cleanupTasks.push(() => vite.close());
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(__dirname, 'dist');

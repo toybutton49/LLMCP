@@ -8,20 +8,15 @@ import { scanLocalFilesystemModels } from '../../server-db';
 import { beginActiveInferenceStream, endActiveInferenceStream, executeLlamaCppLoadWithTtl, refreshActiveTtlTimer } from '../llamacpp/llamaCppTtl';
 import { toLlamaCppTools } from '../llamacpp/llamaCppEngine';
 import {
-  estimateSessionContextUsage, getContextBudgetForUsage, markActiveContextCompleted, publishContextPressure, recordActiveContext
+  estimateSessionContextUsage, markActiveContextCompleted, publishContextPressure
 } from '../llamacpp/runtimeTelemetry';
-import { canAffordContextSummary, fitConversationToContext, memoryProbeLimitForRound } from '../llamacpp/contextBudget';
-import {
-  applyTokenCalibration, calibratePromptTokensWithServer, getPromptTokenCalibration, recordPromptTokenCalibration
-} from '../llamacpp/tokenEstimator';
+import { memoryProbeLimitForRound } from '../llamacpp/contextBudget';
+import { recordPromptTokenCalibration } from '../llamacpp/tokenEstimator';
 import { ACTIVE_CONTEXT_MESSAGES } from '../../src/utils/contextWindow';
-import { compactEvictedContext, composeSystemInstruction, normalizeConversationHistory, stripThinkingTags } from '../../src/utils/promptAndMutations';
-import { estimateTokenCount } from '../../src/utils/tokens';
-import { ReasoningEffortLevel } from '../../src/utils/workspaceTypes';
+import { stripThinkingTags } from '../../src/utils/promptAndMutations';
 import { buildCallableToolSchemas } from '../../src/tools';
 import { sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
-import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS } from '../../src/data/runtimeDefaults';
-import { probeWorkspaceMemory } from '../llamacpp/octoMemoryRetrieval';
+import { HARDWARE_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { requireEmbeddingModel } from '../llamacpp/embeddingRetrieval';
 import { MEMORY_PROBE_TOOL_NAME, MEMORY_PROBE_TOOL_SCHEMA } from '../../src/tools/memoryProbeSystemTool';
 import type { CallableToolSchema } from '../../src/tools/types';
@@ -29,12 +24,16 @@ import {
   performBuiltInWebGrounding, prepareChatWebGroundingRequest, executeChatWebGrounding, parseToolArgsObject,
   extractInlineModelToolCalls, executeModelToolCallOnServer, describeMemoryProbeStatus
 } from './chatToolEnricher';
-import { resolveReasoningBudget } from '../../src/utils/reasoningBudget';
 import { streamOpenAiCompletion } from './chatStreamingEngine';
 import { generateSessionTitle } from '../llamacpp/sessionTitleGenerator';
 import { AppError, toAppErrorPayload } from '../../src/utils/appErrors';
 import { parseChatPromptRequestForHttp } from './chatPromptRequest';
-import { pruneChatHistory } from './chatHistoryPruning';
+import { appendRoundAnswerText, collectRetainedMessageIds, normalizeConversationWithSourceIds, pruneChatHistory } from './chatHistoryPruning';
+import {
+  buildRoundUnifiedSystemPrompt,
+  normalizeChatGenerationParams,
+  prepareFittedChatRound
+} from './chatRequestHelpers';
 import type { ContextOffloadManager, ContextOffloadStatus } from '../llamacpp/contextOffloadManager';
 interface ChatStreamResponse {
   readonly writableEnded: boolean;
@@ -67,51 +66,17 @@ export function createChatHandler(
     const parsedRequest = parseChatPromptRequestForHttp(req.body, res);
     if (!parsedRequest) return;
     const { sessionId, modelId, messages, enabledPluginIds } = parsedRequest;
-    const {
-      preparedSystemPrompt = '',
-      temperature, topP, maxTokens, repeatPenalty,
-      thinkingBudget, thinkingEnabled, reasoningEffort, ttlSeconds, forceWebGrounding = false, webSearchEnabled
-    } = req.body;
-
-    const savedWebSearch = localDb.sessions.find((s) => s.id === sessionId)?.webSearchEnabled;
-    const allowWebSearch = typeof webSearchEnabled === 'boolean' ? webSearchEnabled : savedWebSearch === true;
+    const { preparedSystemPrompt = '', forceWebGrounding = false } = req.body;
     const modelsDir = APP_ENV.modelsDir;
     const discoveredGgufs = scanLocalFilesystemModels().ggufFiles;
-    const effectiveTemp =
-      typeof temperature === 'number' && Number.isFinite(temperature)
-        ? Math.max(GENERATION_DEFAULTS.minTemperature, Math.min(GENERATION_DEFAULTS.maxTemperature, temperature))
-        : localDb.engineSettings.defaultTemperature;
-    const effectiveTopP =
-      typeof topP === 'number' && Number.isFinite(topP)
-        ? Math.max(GENERATION_DEFAULTS.minTopP, Math.min(GENERATION_DEFAULTS.maxTopP, topP))
-        : localDb.engineSettings.topP;
-    const effectiveMaxTokens =
-      typeof maxTokens === 'number' && Number.isFinite(maxTokens)
-        ? Math.max(GENERATION_DEFAULTS.minMaxTokens, Math.min(GENERATION_DEFAULTS.maxMaxTokens, Math.round(maxTokens)))
-        : localDb.engineSettings.maxTokens;
-    const effectiveRepeatPenalty =
-      typeof repeatPenalty === 'number' && Number.isFinite(repeatPenalty)
-        ? Math.max(GENERATION_DEFAULTS.minRepeatPenalty, Math.min(GENERATION_DEFAULTS.maxRepeatPenalty, repeatPenalty))
-        : localDb.engineSettings.repeatPenalty;
-    const effectiveThinkingBudget =
-      typeof thinkingBudget === 'number' && Number.isFinite(thinkingBudget)
-        ? Math.max(GENERATION_DEFAULTS.minThinkingBudget, Math.min(GENERATION_DEFAULTS.maxThinkingBudget, Math.round(thinkingBudget)))
-        : localDb.engineSettings.thinkingBudget ?? GENERATION_DEFAULTS.thinkingBudget;
+    const gen = normalizeChatGenerationParams(req.body as Record<string, unknown>, localDb, sessionId);
+    const {
+      allowWebSearch, temperature: effectiveTemp, topP: effectiveTopP, maxTokens: effectiveMaxTokens,
+      repeatPenalty: effectiveRepeatPenalty, thinkingBudget: effectiveThinkingBudget,
+      thinkingEnabled: effectiveThinkingEnabled, reasoningEffort: effectiveReasoningEffort,
+      ttlSeconds: effectiveTtlSeconds
+    } = gen;
 
-    const effectiveThinkingEnabled =
-      typeof thinkingEnabled === 'boolean'
-        ? thinkingEnabled
-        : Boolean(localDb.engineSettings.thinkingEnabled);
-    const rawEffort = String(
-      reasoningEffort || localDb.engineSettings.reasoningEffort || GENERATION_DEFAULTS.reasoningEffort
-    ).toLowerCase();
-    const effectiveReasoningEffort: ReasoningEffortLevel =
-      rawEffort === 'low' || rawEffort === 'high' ? rawEffort : GENERATION_DEFAULTS.reasoningEffort;
-
-    const ttl = Number(ttlSeconds ?? localDb.engineSettings.modelTtlSeconds ?? APP_ENV.modelTtlSeconds);
-    const effectiveTtlSeconds = Number.isFinite(ttl)
-      ? Math.max(0, Math.min(GENERATION_DEFAULTS.maxModelTtlSeconds, Math.round(ttl)))
-      : APP_ENV.modelTtlSeconds;
     serverLogger.info('inference', 'chat.stream.start', {
       providerId: 'llamacpp',
       modelId: modelId || '(none)',
@@ -257,19 +222,19 @@ export function createChatHandler(
     if (abortController.signal.aborted) return;
 
     // Rule 8: Never duplicate tool outputs in system prompt when role: 'tool' messages are in conversation
-    const buildCurrentUnifiedPrompt = (includeSystemTools: boolean, compactedSummary = '', generationTokens = effectiveMaxTokens) =>
-      composeSystemInstruction({
+    const buildCurrentUnifiedPrompt = (
+      includeSystemTools: boolean,
+      compactedSummary = '',
+      generationTokens = effectiveMaxTokens
+    ) =>
+      buildRoundUnifiedSystemPrompt({
         preparedSystemPrompt: typeof preparedSystemPrompt === 'string' ? preparedSystemPrompt : '',
-        memories: [],
-        toolResults: includeSystemTools ? toolInvocations : [],
-        compactedContextSummary: compactedSummary,
-        thinkingEnabled: effectiveThinkingEnabled,
-        reasoningEffort: effectiveReasoningEffort,
-        currentTime: new Date(startMs),
-        webSearchEnabled: allowWebSearch,
-        responseBudget: { maxGenerationTokens: generationTokens, reasoningBudgetTokens: resolveReasoningBudget({
-          thinkingEnabled: effectiveThinkingEnabled, reasoningEffort: effectiveReasoningEffort,
-          thinkingBudget: effectiveThinkingBudget, maxTokens: generationTokens }) }
+        toolInvocations,
+        includeSystemTools,
+        compactedSummary,
+        generationTokens,
+        gen,
+        startMs
       });
 
     let activeStream = false;
@@ -300,11 +265,8 @@ export function createChatHandler(
       const openAiTools = toLlamaCppTools(callableTools);
       const allowedTools = new Set(callableTools.map((tool) => tool.name));
 
-      const normalizedConversation: Array<Record<string, unknown>> =
-        normalizeConversationHistory(prunedMessages, Math.max(1, prunedMessages.length)).map((m) => ({
-          role: m.role,
-          content: m.content
-        }));
+      const { messages: normalizedTurns, sourceIdsByTurn, hasIncomingIds } = normalizeConversationWithSourceIds(prunedMessages, Math.max(1, prunedMessages.length));
+      const normalizedConversation: Array<Record<string, unknown>> = normalizedTurns;
 
       const MAX_TOOL_ROUNDS = APP_ENV.maxToolRounds;
       const executedCallSignatures = new Set<string>();
@@ -317,98 +279,35 @@ export function createChatHandler(
 
       for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
         const toolsAllowed = round < MAX_TOOL_ROUNDS && openAiTools.length > 0;
-        let unifiedSystemPrompt = buildCurrentUnifiedPrompt(!hasAppendedRoleToolMessages);
         const activeToolSchemas = toolsAllowed ? openAiTools : [];
-        if (round === 0 && getPromptTokenCalibration(runtimeModelId).samples === 0) {
-          const sampleText = [
-            unifiedSystemPrompt,
-            ...normalizedConversation.map((m) =>
-              typeof m.content === 'string' ? m.content : JSON.stringify(m)
-            )
-          ]
-            .filter(Boolean)
-            .join('\n');
-          await calibratePromptTokensWithServer({
-            baseUrl: llamaCppBase,
-            modelId: runtimeModelId,
-            sampleText,
-            abortSignal: abortController.signal
-          });
-          if (abortController.signal.aborted) return;
-        }
-        const calibrationScale = getPromptTokenCalibration(runtimeModelId).ratio;
-        const rawEstimatedTokens =
-          estimateTokenCount(unifiedSystemPrompt) +
-          estimateTokenCount(JSON.stringify(activeToolSchemas)) +
-          normalizedConversation.reduce((sum, message) => sum + estimateTokenCount(JSON.stringify(message)), 0);
-        const rawContextTokens = applyTokenCalibration(rawEstimatedTokens, runtimeModelId);
-        const contextBudget = getContextBudgetForUsage(
-          configuredContextTokens,
-          rawContextTokens,
-          undefined,
-          undefined,
-          sessionId
-        );
-        publishContextPressure(contextBudget.contextPressure);
-        if (contextBudget.pressureAdjusted && !notifiedContextPressure) {
-          notifiedContextPressure = true;
-          sendEvent('status', {
-            phase: 'context_pressure',
-            message: `Context length reached ${contextBudget.contextPressure.usedPercent}% of ${configuredContextTokens} max tokens (>= ${contextBudget.contextPressure.thresholdPercent}%); active prompt budget compacted to ${contextBudget.effectiveTokens} tokens.`
-          });
-        }
-        let fittedContext = fitConversationToContext(
-          normalizedConversation,
-          unifiedSystemPrompt,
-          activeToolSchemas,
-          effectiveMaxTokens,
-          contextBudget.effectiveTokens,
-          calibrationScale
-        );
-        let compactedSummaryUsed = '';
-        if (
-          !unifiedSystemPrompt.includes('Preserved Context Summary') &&
-          (prePrunedMessages.length > 0 || fittedContext.evictedMessages.length > 0)
-        ) {
-          const evictedTextTurns = [
-            ...prePrunedMessages,
-            ...fittedContext.evictedMessages
-              .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-              .map((m) => ({ role: String(m.role), content: String(m.content) }))
-          ];
-          const summaryCandidate = compactEvictedContext(evictedTextTurns, 600);
-          const summaryCost = applyTokenCalibration(estimateTokenCount(summaryCandidate), runtimeModelId);
-          if (canAffordContextSummary({ fitted: fittedContext, summaryTokens: summaryCandidate ? summaryCost : 0, answerTokens: effectiveMaxTokens })) {
-            const withSummaryPrompt = buildCurrentUnifiedPrompt(!hasAppendedRoleToolMessages, summaryCandidate);
-            const refitted = fitConversationToContext(
-              normalizedConversation,
-              withSummaryPrompt,
-              activeToolSchemas,
-              effectiveMaxTokens,
-              contextBudget.effectiveTokens,
-              calibrationScale
-            );
-            unifiedSystemPrompt = withSummaryPrompt;
-            fittedContext = refitted;
-            compactedSummaryUsed = summaryCandidate;
-          }
-        }
-        if (fittedContext.maxGenerationTokens !== effectiveMaxTokens) {
-          // Context pressure shrank the reply budget, so the model is told the limit that is actually sent.
-          unifiedSystemPrompt = buildCurrentUnifiedPrompt(!hasAppendedRoleToolMessages, compactedSummaryUsed, fittedContext.maxGenerationTokens);
-          fittedContext = fitConversationToContext(normalizedConversation, unifiedSystemPrompt, activeToolSchemas,
-            fittedContext.maxGenerationTokens, contextBudget.effectiveTokens, calibrationScale);
-        }
-        recordActiveContext({
+        const preparedRound = await prepareFittedChatRound({
+          round,
           sessionId,
-          modelId: runtimeModelId,
-          usedTokens: fittedContext.usedTokens,
-          rawUsedTokens: rawContextTokens,
-          maxContextTokens: configuredContextTokens,
-          usedPercent: contextBudget.contextPressure.usedPercent,
-          budgetTokens: contextBudget.effectiveTokens,
-          pressureAdjusted: contextBudget.pressureAdjusted
+          runtimeModelId,
+          llamaCppBase,
+          configuredContextTokens,
+          normalizedConversation,
+          prePrunedMessages,
+          activeToolSchemas,
+          hasAppendedRoleToolMessages,
+          notifiedContextPressure,
+          gen,
+          buildPrompt: buildCurrentUnifiedPrompt,
+          abortSignal: abortController.signal,
+          sendContextPressureNotice: (message) => {
+            sendEvent('status', { phase: 'context_pressure', message });
+          }
         });
+        if (!preparedRound) return;
+        const {
+          unifiedSystemPrompt,
+          fittedContext,
+          contextBudget,
+          rawContextTokens,
+          calibrationScale,
+          notifiedContextPressure: updatedNotified
+        } = preparedRound;
+        notifiedContextPressure = updatedNotified;
         serverLogger.info('context', 'chat.round.budget', {
           sessionId, round, prunedMessages: fittedContext.prunedCount, usedTokens: fittedContext.usedTokens,
           budgetTokens: contextBudget.effectiveTokens, maxGenerationTokens: fittedContext.maxGenerationTokens,
@@ -444,7 +343,10 @@ export function createChatHandler(
             sendEvent('chunk', { text });
           }
         });
-        if (roundResult.contentText.trim()) { earlierRoundShowedAnswerText = true; answerText += roundResult.contentText; }
+        if (roundResult.contentText.trim()) {
+          earlierRoundShowedAnswerText = true;
+          answerText = appendRoundAnswerText(answerText, roundResult.contentText);
+        }
         if (abortController.signal.aborted) return;
         if (roundResult.usage?.promptTokens && roundResult.usage.promptTokens > 0) {
           latestPromptTokens = roundResult.usage.promptTokens;
@@ -453,15 +355,9 @@ export function createChatHandler(
             Math.max(1, Math.round(fittedContext.usedTokens / calibrationScale)),
             roundResult.usage.promptTokens
           );
-          recordActiveContext({
-            sessionId,
-            modelId: runtimeModelId,
-            usedTokens: roundResult.usage.promptTokens,
-            rawUsedTokens: Math.max(rawContextTokens, roundResult.usage.promptTokens),
-            maxContextTokens: configuredContextTokens,
-            usedPercent: Math.round((roundResult.usage.promptTokens / configuredContextTokens) * 1000) / 10,
-            budgetTokens: contextBudget.effectiveTokens,
-            pressureAdjusted: contextBudget.pressureAdjusted
+          publishContextPressure({
+            ...contextBudget.contextPressure,
+            usedPercent: Math.round((roundResult.usage.promptTokens / configuredContextTokens) * 1000) / 10
           });
         }
         if (roundResult.usage?.completionTokens && roundResult.usage.completionTokens > 0) {
@@ -523,11 +419,9 @@ export function createChatHandler(
             message: `Octopus invoked tool "${tc.name}"...`
           });
 
-          const memoryProbeMaxTokens = memoryProbeLimitForRound({
-            fitted: fittedContext, roundMessages: normalizedConversation.slice(roundMessagesStart),
-            answerTokens: effectiveMaxTokens, configuredMaxTokens: APP_ENV.memoryProbeMaxTokens, calibrationScale
-          });
-          const activeMessageIds = estimateSessionContextUsage(localDb, sessionId, configuredContextTokens).activeMessageIds;
+          const memoryProbeMaxTokens = memoryProbeLimitForRound({ fitted: fittedContext, roundMessages: normalizedConversation.slice(roundMessagesStart),
+            answerTokens: effectiveMaxTokens, configuredMaxTokens: APP_ENV.memoryProbeMaxTokens, calibrationScale });
+          const activeMessageIds = hasIncomingIds ? collectRetainedMessageIds(fittedContext.messages, sourceIdsByTurn) : estimateSessionContextUsage(localDb, sessionId, configuredContextTokens).activeMessageIds;
           const invocation = await executeModelToolCallOnServer(tc.name, parsedArgs, localDb, undefined, { memoryProbeMaxTokens, currentSessionId: sessionId, activeMessageIds, nextMemoryHandle });
           nextMemoryHandle += invocation.memoryProbe?.references.length ?? 0;
           if (abortController.signal.aborted) return;

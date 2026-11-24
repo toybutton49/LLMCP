@@ -1,6 +1,6 @@
 // Built-In llama.cpp Model Time-To-Live (TTL) & Subprocess Lifecycle Controller
 // Manages on-demand .gguf model loading from ./models and idle auto-unload.
-import { exec, execFile } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
@@ -12,7 +12,6 @@ import { DEFAULT_LLAMA_CPP_MODEL_CONFIG, normalizeModelConfigs } from '../db/mod
 import { acquireInferenceLock } from './inferenceLock';
 import { ensureLlamaRouter, hasManagedRouter, loadRouterModel, unloadRouterModel } from './llamaRouter';
 
-const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 export function getLlamaServerPort(baseUrl = APP_ENV.llamaCppBaseUrl): number {
   const url = new URL(baseUrl);
@@ -36,7 +35,14 @@ let activeIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingIdleUnload: AbortController | null = null;
 let pendingStreamTtlSeconds: number | null = null;
 let cachedLlamaBinary: { bin: string; subcommand: string[] } | null = null;
+let inFlightBinaryProbe: Promise<{ bin: string; subcommand: string[] } | null> | null = null;
 let activeInferenceStreamsCount: number = 0;
+let activeUnloadPromise: Promise<void> | null = null;
+
+export function clearLlamaBinaryCache(): void {
+  cachedLlamaBinary = null;
+  inFlightBinaryProbe = null;
+}
 function cancelIdleUnload(): void {
   if (activeIdleTimer) clearTimeout(activeIdleTimer);
   activeIdleTimer = null;
@@ -77,9 +83,29 @@ export function getActiveLoadedContextSize(): number {
 export async function unloadActiveLlamaServer(force: boolean = false): Promise<void> {
   if (!force && activeInferenceStreamsCount > 0) return;
   cancelIdleUnload();
-  if (activeLoadedModelId && activeRouterBaseUrl) await activeRouterUnload(activeRouterBaseUrl, activeLoadedModelId);
-  activeLoadedModelId = null;
-  activeRouterBaseUrl = null;
+  if (activeUnloadPromise) return activeUnloadPromise;
+  const modelToUnload = activeLoadedModelId;
+  const baseUrl = activeRouterBaseUrl;
+  const unloadFn = activeRouterUnload;
+  if (!modelToUnload || !baseUrl) {
+    activeLoadedModelId = null;
+    activeRouterBaseUrl = null;
+    return;
+  }
+  let run: Promise<void> | null = null;
+  run = (async () => {
+    try {
+      await unloadFn(baseUrl, modelToUnload);
+      if (activeLoadedModelId === modelToUnload && activeRouterBaseUrl === baseUrl) {
+        activeLoadedModelId = null;
+        activeRouterBaseUrl = null;
+      }
+    } finally {
+      if (activeUnloadPromise === run) activeUnloadPromise = null;
+    }
+  })();
+  activeUnloadPromise = run;
+  return run;
 }
 
 export function getActiveLoadedLlamaModel(): string | null {
@@ -126,38 +152,57 @@ export function resolveModelFileOnDisk(rawModelId: string): {
   return null;
 }
 
-export async function resolveLlamaServerBinary(): Promise<{
+export async function resolveLlamaServerBinary(
+  probeRunner?: (command: string, args: string[], timeoutMs: number) => Promise<void>
+): Promise<{
   bin: string;
   subcommand: string[];
 } | null> {
   if (cachedLlamaBinary) return cachedLlamaBinary;
-  const winAppsLlama = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'llama.exe');
-  if (winAppsLlama && fs.existsSync(winAppsLlama)) {
-    try {
-      await execFileAsync(winAppsLlama, ['version'], { timeout: 3000, windowsHide: true });
-      cachedLlamaBinary = { bin: winAppsLlama, subcommand: ['serve'] };
-      return cachedLlamaBinary;
-    } catch {
-      // The WindowsApps alias can exist even when the app is not installed.
+  if (inFlightBinaryProbe) return inFlightBinaryProbe;
+
+  const runProbe = async () => {
+    const winAppsLlama = path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'llama.exe');
+    const checks: Array<Promise<{ bin: string; subcommand: string[] } | null>> = [];
+
+    if (winAppsLlama && fs.existsSync(winAppsLlama)) {
+      checks.push(
+        (probeRunner
+          ? probeRunner(winAppsLlama, ['version'], 3000)
+          : execFileAsync(winAppsLlama, ['version'], { timeout: 3000, windowsHide: true }).then(() => undefined)
+        )
+          .then(() => ({ bin: winAppsLlama, subcommand: ['serve'] }))
+          .catch(() => null)
+      );
     }
-  }
-  try {
-    await execAsync('llama-server --version', { timeout: 1500, windowsHide: true });
-    cachedLlamaBinary = { bin: 'llama-server', subcommand: [] };
-    return cachedLlamaBinary;
-  } catch {}
-  try {
-    await execAsync('llamacpp --version', { timeout: 1500, windowsHide: true });
-    cachedLlamaBinary = { bin: 'llamacpp', subcommand: [] };
-    return cachedLlamaBinary;
-  } catch {}
-  try {
-    await execAsync('llama version', { timeout: 1500, windowsHide: true });
-    cachedLlamaBinary = { bin: 'llama', subcommand: ['serve'] };
-    return cachedLlamaBinary;
-  } catch {
-    return null;
-  }
+
+    const candidates: Array<{ bin: string; args: string[]; subcommand: string[] }> = [
+      { bin: 'llama-server', args: ['--version'], subcommand: [] },
+      { bin: 'llamacpp', args: ['--version'], subcommand: [] },
+      { bin: 'llama', args: ['version'], subcommand: ['serve'] }
+    ];
+
+    for (const candidate of candidates) {
+      checks.push(
+        (probeRunner
+          ? probeRunner(candidate.bin, candidate.args, 1500)
+          : execFileAsync(candidate.bin, candidate.args, { timeout: 1500, windowsHide: true }).then(() => undefined)
+        )
+          .then(() => ({ bin: candidate.bin, subcommand: candidate.subcommand }))
+          .catch(() => null)
+      );
+    }
+
+    const results = await Promise.all(checks);
+    const resolved = results.find((entry): entry is { bin: string; subcommand: string[] } => entry !== null) ?? null;
+    if (resolved) cachedLlamaBinary = resolved;
+    return resolved;
+  };
+
+  inFlightBinaryProbe = runProbe().finally(() => {
+    inFlightBinaryProbe = null;
+  });
+  return inFlightBinaryProbe;
 }
 
 /**

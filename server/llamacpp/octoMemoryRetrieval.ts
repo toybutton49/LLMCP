@@ -66,17 +66,29 @@ function excerptForQuery(text: string, query: string, maxTokens: number): string
   const wordTerms = words.map((word) => tokenizeWords(word.toLowerCase(), 2).filter((term) => queryTerms.has(term)));
   const maxChars = Math.max(1, Math.floor(maxTokens * (text.length / Math.max(1, estimateTokenCount(text)))));
   let best = { start: 0, end: 0, score: -1 };
+  let windowEnd = 0;
+  let chars = 0;
+  const windowTermCounts = new Map<string, number>();
   for (let start = 0; start < words.length; start++) {
-    let end = start;
-    let chars = 0;
-    const covered = new Set<string>();
-    while (end < words.length && chars + words[end].length + 1 <= maxChars) {
-      chars += words[end].length + 1;
-      for (const term of wordTerms[end]) covered.add(term);
-      end++;
+    while (windowEnd < words.length && chars + words[windowEnd].length + 1 <= maxChars) {
+      chars += words[windowEnd].length + 1;
+      for (const term of wordTerms[windowEnd]) {
+        windowTermCounts.set(term, (windowTermCounts.get(term) || 0) + 1);
+      }
+      windowEnd++;
     }
-    if (covered.size > best.score) best = { start, end, score: covered.size };
-    if (end >= words.length) break;
+    if (windowTermCounts.size > best.score) best = { start, end: windowEnd, score: windowTermCounts.size };
+    if (windowEnd >= words.length) break;
+    if (windowEnd > start) {
+      chars -= words[start].length + 1;
+      for (const term of wordTerms[start]) {
+        const nextCount = (windowTermCounts.get(term) || 1) - 1;
+        if (nextCount <= 0) windowTermCounts.delete(term);
+        else windowTermCounts.set(term, nextCount);
+      }
+    } else {
+      windowEnd = start + 1;
+    }
   }
   let { start, end } = best;
   const termCounts = new Map<string, number>();
@@ -234,9 +246,13 @@ export async function probeOctoMemoryWithModel(
     record.embeddingNormalized === normalize &&
     record.embeddingVector?.length === dimensions ? record.embeddingVector : undefined;
   const precomputedVectors: Record<string, number[]> = {};
+  const knownVectorsBySource = new Map<string, number[]>();
   for (const record of records) {
     const vector = currentVector(record);
-    if (vector) precomputedVectors[record.cuid] = vector;
+    if (vector) {
+      precomputedVectors[record.cuid] = vector;
+      knownVectorsBySource.set(record.sourceKey, vector);
+    }
   }
   const retrievalHits = await retriever.search({
     query: cleanQuery,
@@ -252,6 +268,10 @@ export async function probeOctoMemoryWithModel(
     hybridDenseWeight: options.hybridDenseWeight ?? MEMORY_PROBE_DEFAULTS.hybridDenseWeight,
     precomputedVectors,
     onIndexedVectors: (vectors) => {
+      for (const entry of vectors) {
+        const record = recordByCuid.get(entry.docId);
+        if (record) knownVectorsBySource.set(record.sourceKey, entry.vector);
+      }
       octoVectorDb.updateNeuralEmbeddings(
         model.fileName,
         model.revision,
@@ -302,14 +322,7 @@ export async function probeOctoMemoryWithModel(
   hits.sort((a, b) => b.hybridScore - a.hybridScore);
 
 
-  const topHits = selectDistinctHits(hits, options.topK ?? MEMORY_PROBE_DEFAULTS.topK, (() => {
-    const vectorBySource = new Map<string, number[]>();
-    for (const record of octoVectorDb.getAllRecords()) {
-      const vector = currentVector(record);
-      if (vector) vectorBySource.set(record.sourceKey, vector);
-    }
-    return vectorBySource;
-  })());
+  const topHits = selectDistinctHits(hits, options.topK ?? MEMORY_PROBE_DEFAULTS.topK, knownVectorsBySource);
   const { context, references, tokenCount } = formatProbeContext(topHits, cleanQuery,
     options.maxTokens ?? MEMORY_PROBE_DEFAULTS.maxTokens, Math.max(1, Math.floor(options.handleStart ?? 1)));
 

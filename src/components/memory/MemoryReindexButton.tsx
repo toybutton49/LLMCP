@@ -14,13 +14,28 @@ interface ReindexProgress {
 export const MemoryReindexButton: React.FC<{ onNotice?: (text: string) => void }> = ({ onNotice }) => {
   const [progress, setProgress] = useState<ReindexProgress | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
   const noticeRef = useRef(onNotice);
   noticeRef.current = onNotice;
 
+  const clearPollTimer = () => {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
+  };
+
   const poll = async (): Promise<void> => {
+    if (!mountedRef.current) return;
+    clearPollTimer();
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
-      const response = await fetch('/api/memory/reindex', { cache: 'no-store' });
+      const response = await fetch('/api/memory/reindex', { cache: 'no-store', signal: controller.signal });
       const status = await response.json() as ReindexProgress;
+      if (!mountedRef.current || controller.signal.aborted) return;
       setProgress(status);
       if (status.state === 'running') {
         timer.current = setTimeout(() => { void poll(); }, MEMORY_DIRECTIVE_DEFAULTS.reindexPollMs);
@@ -30,16 +45,21 @@ export const MemoryReindexButton: React.FC<{ onNotice?: (text: string) => void }
         noticeRef.current?.(REINDEX_TEXT.failed(status.error || ''));
       }
     } catch (error) {
+      if (!mountedRef.current || controller.signal.aborted) return;
       setProgress(null);
       noticeRef.current?.(REINDEX_TEXT.failed(error instanceof Error ? error.message : String(error)));
     }
   };
 
   useEffect(() => {
+    mountedRef.current = true;
+    const controller = new AbortController();
+    abortRef.current = controller;
     // Picks up a re-index already running (for example after switching tabs).
-    void fetch('/api/memory/reindex', { cache: 'no-store' })
+    void fetch('/api/memory/reindex', { cache: 'no-store', signal: controller.signal })
       .then((response) => response.json() as Promise<ReindexProgress>)
       .then((status) => {
+        if (!mountedRef.current || controller.signal.aborted) return;
         if (status.state === 'running') {
           setProgress(status);
           timer.current = setTimeout(() => { void poll(); }, MEMORY_DIRECTIVE_DEFAULTS.reindexPollMs);
@@ -47,19 +67,29 @@ export const MemoryReindexButton: React.FC<{ onNotice?: (text: string) => void }
       })
       .catch(() => undefined);
     return () => {
-      if (timer.current) clearTimeout(timer.current);
+      mountedRef.current = false;
+      clearPollTimer();
+      abortRef.current?.abort();
+      abortRef.current = null;
     };
   }, []);
 
   const start = async () => {
+    if (!mountedRef.current) return;
+    clearPollTimer();
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
-      const response = await fetch('/api/memory/reindex', { method: 'POST' });
+      const response = await fetch('/api/memory/reindex', { method: 'POST', signal: controller.signal });
       const status = await response.json() as ReindexProgress & { error?: string };
+      if (!mountedRef.current || controller.signal.aborted) return;
       if (response.status === 409) noticeRef.current?.(REINDEX_TEXT.busy);
       else if (!response.ok) throw new Error(status.error || `HTTP ${response.status}`);
       setProgress(status);
       timer.current = setTimeout(() => { void poll(); }, MEMORY_DIRECTIVE_DEFAULTS.reindexPollMs);
     } catch (error) {
+      if (!mountedRef.current || controller.signal.aborted) return;
       noticeRef.current?.(REINDEX_TEXT.failed(error instanceof Error ? error.message : String(error)));
     }
   };

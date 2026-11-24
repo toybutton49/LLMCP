@@ -2,50 +2,16 @@
 import net from 'node:net';
 import os from 'node:os';
 import type { RequestHandler } from 'express';
+import {
+  classifyLocalOrTailscaleIpv4,
+  parseIpv4Octets,
+  stripIpBracketsAndZone
+} from '../../src/utils/parsers/ipAndUrlGuards';
 
-function stripBracketsAndZone(raw: string): string {
-  let clean = raw.trim();
-  if (clean.startsWith('[') && clean.endsWith(']')) {
-    clean = clean.slice(1, -1);
-  }
-  const zoneIdx = clean.indexOf('%');
-  if (zoneIdx !== -1) {
-    clean = clean.slice(0, zoneIdx);
-  }
-  return clean;
-}
-
-export function parseIpv4Octets(rawAddr: string): [number, number, number, number] | null {
-  let addr = stripBracketsAndZone(rawAddr);
-  if (addr.toLowerCase().startsWith('::ffff:')) {
-    addr = addr.slice(7);
-  }
-  if (net.isIP(addr) !== 4) return null;
-  const parts = addr.split('.');
-  if (parts.length !== 4) return null;
-  const octets = parts.map((p) => Number(p));
-  if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
-  return [octets[0], octets[1], octets[2], octets[3]];
-}
-
-export function classifyLocalOrTailscaleIpv4(
-  rawAddr: string
-): 'loopback' | 'lan' | 'tailscale' | null {
-  const octets = parseIpv4Octets(rawAddr);
-  if (!octets) return null;
-  const [a, b] = octets;
-  if (a === 127) return 'loopback';
-  // RFC 1918 private LAN ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16)
-  if (a === 10) return 'lan';
-  if (a === 172 && b >= 16 && b <= 31) return 'lan';
-  if (a === 192 && b === 168) return 'lan';
-  // RFC 6598 CGNAT range used by Tailscale (100.64.0.0/10 -> 100.64.0.0 - 100.127.255.255)
-  if (a === 100 && b >= 64 && b <= 127) return 'tailscale';
-  return null;
-}
+export { classifyLocalOrTailscaleIpv4, parseIpv4Octets };
 
 export function isAllowedClientIp(rawAddr: string): boolean {
-  const clean = stripBracketsAndZone(rawAddr);
+  const clean = stripIpBracketsAndZone(rawAddr);
   if (!clean) return false;
   if (classifyLocalOrTailscaleIpv4(clean) !== null) {
     return true;
@@ -68,6 +34,17 @@ export function isAllowedClientIp(rawAddr: string): boolean {
   return false;
 }
 
+function isValidHostLabelText(host: string): boolean {
+  if (!host || host.length > 253) return false;
+  for (let i = 0; i < host.length; i++) {
+    const code = host.charCodeAt(i);
+    if (code <= 32 || code === 127 || host[i] === '@' || host[i] === '/' || host[i] === '\\') {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function extractHostFromHeader(hostHeader: string): string {
   const trimmed = String(hostHeader || '').trim();
   if (!trimmed) return '';
@@ -88,17 +65,36 @@ export function isAllowedNetworkHostName(
   rawHostName: string,
   localHostname: string = os.hostname()
 ): boolean {
-  const clean = stripBracketsAndZone(rawHostName).toLowerCase();
-  if (!clean) return false;
+  const clean = stripIpBracketsAndZone(rawHostName).toLowerCase();
+  if (!isValidHostLabelText(clean)) return false;
   if (clean === 'localhost') return true;
-  if (isAllowedClientIp(clean)) return true;
+
+  const ipKind = classifyLocalOrTailscaleIpv4(clean);
+  if (ipKind === 'loopback' || ipKind === 'lan' || ipKind === 'tailscale') {
+    return true;
+  }
+  if (ipKind === 'link-local') {
+    return false;
+  }
+
+  if (net.isIP(clean) === 6) {
+    const lower = clean.toLowerCase();
+    if (lower === '::1' || lower === '0:0:0:0:0:0:0:1') return true;
+    // Allow Tailscale/ULA IPv6 Host/Origin headers, but reject link-local fe80::/10 in Host headers.
+    if (lower.startsWith('fc') || lower.startsWith('fd')) return true;
+    return false;
+  }
 
   const cleanLocalHost = localHostname.trim().toLowerCase();
   if (cleanLocalHost && (clean === cleanLocalHost || clean === `${cleanLocalHost}.local`)) {
     return true;
   }
   // Tailscale MagicDNS hostnames (*.ts.net)
-  if (clean.endsWith('.ts.net') && clean.length > 7 && !clean.startsWith('.')) {
+  if (clean.endsWith('.ts.net') && clean.length > 7 && !clean.startsWith('.') && !clean.includes('..')) {
+    return true;
+  }
+  // AI Studio / Cloud Run preview proxy hostnames (*.run.app)
+  if (clean.endsWith('.run.app') && clean.length > 8 && !clean.startsWith('.') && !clean.includes('..')) {
     return true;
   }
   return false;
@@ -136,8 +132,16 @@ export function createNetworkAccessMiddleware(
   localHostname: string = os.hostname()
 ): RequestHandler {
   return (req, res, next) => {
+    const hostHeader = String(req.headers.host || '');
+    const hostName = extractHostFromHeader(hostHeader).toLowerCase();
+    const isCloudRunHost =
+      isValidHostLabelText(hostName) &&
+      hostName.endsWith('.run.app') &&
+      hostName.length > 8 &&
+      !hostName.startsWith('.') &&
+      !hostName.includes('..');
     const remoteAddr = req.socket?.remoteAddress || '';
-    if (remoteAddr && !isAllowedClientIp(remoteAddr)) {
+    if (!isCloudRunHost && remoteAddr && !isAllowedClientIp(remoteAddr)) {
       res.status(403).json({
         error: 'External connection blocked: only loopback, private LAN, and Tailscale clients are permitted.'
       });
@@ -147,8 +151,7 @@ export function createNetworkAccessMiddleware(
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
 
-    // Reject DNS-rebinding requests whose Host header is not loopback, LAN/Tailscale IP, local hostname, or *.ts.net.
-    const hostHeader = String(req.headers.host || '');
+    // Reject DNS-rebinding requests whose Host header is not loopback, LAN/Tailscale IP, local hostname, *.ts.net, or *.run.app.
     if (!isAllowedHostHeader(hostHeader, localHostname)) {
       res.status(403).json({
         error: 'Request blocked: Host header is not an allowed loopback, LAN, or Tailscale host.'

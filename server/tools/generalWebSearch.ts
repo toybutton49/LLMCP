@@ -1,6 +1,6 @@
 import { parseHtmlToReadableDocument, validateSafeWebUrl } from '../../src/utils/webTools';
 import { stripHtmlTagsScanner } from '../../src/utils/structuredParsers';
-import { safeFetchWithManualRedirects } from './safeWebFetch';
+import { readResponseTextWithLimit, safeFetchWithManualRedirects } from './safeWebFetch';
 import { WEB_SEARCH_DEFAULTS } from '../../src/data/runtimeDefaults';
 
 export async function searchDuckDuckGo(query: string, limit: number) {
@@ -10,7 +10,7 @@ export async function searchDuckDuckGo(query: string, limit: number) {
     signal: AbortSignal.timeout(WEB_SEARCH_DEFAULTS.duckDuckGoTimeoutMs)
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const html = await response.text();
+  const html = await readResponseTextWithLimit(response);
   if (html.includes('anomaly-modal') || html.includes('challenge-form')) {
     throw new Error('Search provider requires a challenge.');
   }

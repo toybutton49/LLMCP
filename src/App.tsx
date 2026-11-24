@@ -11,6 +11,7 @@ import { useChatController } from './hooks/useChatController';
 import { useAppHandlers } from './hooks/useAppHandlers';
 import { StatusNoticeBanner } from './components/layout/StatusNoticeBanner';
 import { RouterReadinessBanner } from './components/layout/RouterReadinessBanner';
+import { VaultUnlockGate } from './components/layout/VaultUnlockGate';
 import { DuplicateDirectiveModal } from './components/memory/DuplicateDirectiveModal';
 
 export default function App() {
@@ -63,6 +64,10 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [ws]);
+
+  if (ws.vaultLocked) {
+    return <VaultUnlockGate branding={ws.branding} onUnlock={ws.unlockVault} />;
+  }
 
   if (!ws.isHydrated) {
     return (
@@ -259,6 +264,9 @@ export default function App() {
               ttsModelId={ws.ttsModelId}
               ttsVoice={ws.ttsVoice}
               ttsSpeed={ws.ttsSpeed}
+              hasMasterPassphrase={ws.hasMasterPassphrase}
+              vaultLocked={ws.vaultLocked}
+              onVaultLockedChange={ws.handleVaultStateChanged}
               onUpdateTtsSettings={(updates) => {
                 if (typeof updates.ttsModelId === 'string') ws.setTtsModelId(updates.ttsModelId);
                 if (typeof updates.ttsVoice === 'string') ws.setTtsVoice(updates.ttsVoice);

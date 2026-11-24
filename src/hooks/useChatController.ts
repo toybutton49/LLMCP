@@ -133,7 +133,7 @@ export function useChatController({
       );
 
       try {
-        const contextPayload = buildChatContextPayload(turnPrep);
+        const contextPayload = buildChatContextPayload(turnPrep, baseHistory, userMessage.id);
         const structuredEnvelope = orchestrator.chatOrchestrator.buildProgrammaticPromptEnvelope({
           sessionId: targetSessionId,
           prompt: effectivePrompt,
@@ -181,6 +181,30 @@ export function useChatController({
         let responseTruncated = false;
         const composeLiveDisplay = (thinking: string, content: string) =>
           thinking.trim() ? `<think>\n${thinking.trim()}\n</think>\n\n${content}` : content;
+        let rafHandle: number | null = null;
+        let pendingDisplayUpdate = false;
+        const flushStreamingDisplay = () => {
+          rafHandle = null;
+          if (!pendingDisplayUpdate) return;
+          pendingDisplayUpdate = false;
+          setStreamingText(partialStreamedText);
+        };
+        const scheduleStreamingDisplay = () => {
+          pendingDisplayUpdate = true;
+          if (rafHandle !== null) return;
+          if (typeof requestAnimationFrame === 'function') {
+            rafHandle = requestAnimationFrame(flushStreamingDisplay);
+          } else {
+            flushStreamingDisplay();
+          }
+        };
+        const cancelStreamingDisplaySchedule = () => {
+          if (rafHandle !== null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(rafHandle);
+          }
+          rafHandle = null;
+          pendingDisplayUpdate = false;
+        };
 
         const processSseEvent = (evt: string) => {
           const parsed = parseChatStreamEvent(evt);
@@ -249,12 +273,12 @@ export function useChatController({
             if (firstTokenAt === null) firstTokenAt = Date.now();
             finalThinking += parsed.delta || parsed.text || '';
             partialStreamedText = composeLiveDisplay(finalThinking, finalContent);
-            setStreamingText(partialStreamedText);
+            scheduleStreamingDisplay();
           } else if (parsed.type === 'content' || parsed.type === 'chunk') {
             if (firstTokenAt === null) firstTokenAt = Date.now();
             finalContent += parsed.delta || parsed.text || '';
             partialStreamedText = composeLiveDisplay(finalThinking, finalContent);
-            setStreamingText(partialStreamedText);
+            scheduleStreamingDisplay();
           } else if (parsed.type === 'done') {
             finalLatency = parsed.durationMs || parsed.latencyMs || finalLatency;
             generationMs = firstTokenAt === null ? undefined : Math.max(1, Date.now() - firstTokenAt);
@@ -272,17 +296,21 @@ export function useChatController({
         const runEventBatch = (events: string[]) => {
           for (const evt of events) processSseEvent(evt);
         };
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) {
-            sseBuffer += decoder.decode();
-            if (sseBuffer.trim()) runEventBatch(sseBuffer.split('\n'));
-            break;
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) {
+              sseBuffer += decoder.decode();
+              if (sseBuffer.trim()) runEventBatch(sseBuffer.split('\n'));
+              break;
+            }
+            sseBuffer += decoder.decode(value, { stream: true });
+            const events = sseBuffer.split('\n');
+            sseBuffer = events.pop() || '';
+            runEventBatch(events);
           }
-          sseBuffer += decoder.decode(value, { stream: true });
-          const events = sseBuffer.split('\n');
-          sseBuffer = events.pop() || '';
-          runEventBatch(events);
+        } finally {
+          cancelStreamingDisplaySchedule();
         }
 
         const extracted = orchestrator.chatOrchestrator.extractThinkingAndContent(finalContent, finalThinking);

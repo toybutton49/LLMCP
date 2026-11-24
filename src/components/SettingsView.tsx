@@ -34,6 +34,8 @@ interface SettingsPayload {
   customGgufModels: string[];
   branding?: WorkspaceBranding;
   memoryEmbeddingConfig: MemoryEmbeddingConfig;
+  hasMasterPassphrase?: boolean;
+  vaultLocked?: boolean;
   storagePath: string;
   databaseFilePath?: string;
 }
@@ -83,6 +85,9 @@ interface SettingsViewProps {
   ttsModelId?: string;
   ttsVoice?: string;
   ttsSpeed?: number;
+  hasMasterPassphrase?: boolean;
+  vaultLocked?: boolean;
+  onVaultLockedChange?: (locked: boolean, hasPassphrase?: boolean) => void;
   onUpdateTtsSettings?: (updates: {
     ttsModelId?: string;
     ttsVoice?: string;
@@ -113,6 +118,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   ttsModelId = '',
   ttsVoice = TTS_DEFAULTS.voice,
   ttsSpeed = TTS_DEFAULTS.speed,
+  hasMasterPassphrase,
+  vaultLocked,
+  onVaultLockedChange,
   onUpdateTtsSettings
 }) => {
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>('model');
@@ -336,6 +344,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <SecurityAndSnapshotsSettings
             storagePath={settingsData?.storagePath || '.local-data/llmcp-db.json'}
             databaseFilePath={settingsData?.databaseFilePath || '.local-data/llmcp-db.json'}
+            hasMasterPassphrase={hasMasterPassphrase ?? settingsData?.hasMasterPassphrase ?? false}
+            vaultLocked={vaultLocked ?? settingsData?.vaultLocked ?? false}
+            onVaultLockedChange={onVaultLockedChange}
             onSaveDatabasePath={(databaseFilePath) => handleSaveStoragePaths({ databaseFilePath })}
             onExportWorkspaceJson={onExportWorkspaceJson}
             onImportWorkspaceJson={onImportWorkspaceJson}

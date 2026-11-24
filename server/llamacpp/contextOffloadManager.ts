@@ -10,7 +10,11 @@ import { filterSupersededConversationChunks, isConversationSourceActive } from '
 
 import { embeddingRetrieval, resolveEmbeddingModel, type EmbeddingModel } from './embeddingRetrieval';
 import { neuralEmbeddingIsCurrent, resolveEmbeddingBatchSize, resolveEmbeddingDimensions } from './embeddingConfig';
-import { estimateSessionContextUsage, type ContextPressureSnapshot } from './runtimeTelemetry';
+import {
+  estimateDirectiveOverheadTokens,
+  estimateSessionContextUsage,
+  type ContextPressureSnapshot
+} from './runtimeTelemetry';
 
 export interface ReindexStatus {
   state: 'idle' | 'running' | 'done' | 'error';
@@ -37,7 +41,11 @@ interface ContextOffloadDependencies {
 }
 
 export class ContextOffloadManager {
-  private running = false;
+  private jobQueue: Promise<void> = Promise.resolve();
+  private activeJobCount = 0;
+  private activePendingPromise: Promise<void> | null = null;
+  private activeReindexPromise: Promise<ReindexStatus> | null = null;
+  private disposed = false;
   private nextAttemptAt = 0;
   private continuationTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingTimer: ReturnType<typeof setTimeout> | null = null;
@@ -71,6 +79,27 @@ export class ContextOffloadManager {
     return { ...this.reindexStatus };
   }
 
+  public dispose(): void {
+    this.disposed = true;
+    if (this.pendingTimer) {
+      clearTimeout(this.pendingTimer);
+      this.pendingTimer = null;
+    }
+    if (this.continuationTimer) {
+      clearTimeout(this.continuationTimer);
+      this.continuationTimer = null;
+    }
+  }
+
+  private runSerialized<T>(work: () => Promise<T>): Promise<T> {
+    this.activeJobCount += 1;
+    const run = this.jobQueue.then(work, work).finally(() => {
+      this.activeJobCount = Math.max(0, this.activeJobCount - 1);
+    });
+    this.jobQueue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
   public subscribeStatus(listener: (status: ContextOffloadStatus) => void): () => void {
     this.statusListeners.add(listener);
     listener(this.getStatus());
@@ -80,13 +109,13 @@ export class ContextOffloadManager {
   public onContextPressure(snapshot: ContextPressureSnapshot): void {
     this.status.thresholdPercent = snapshot.thresholdPercent;
     if (snapshot.pressure !== 'high') {
-      if (!this.running && this.status.state === 'indexing') {
+      if (this.activeJobCount === 0 && this.status.state === 'indexing') {
         this.setStatus({ state: 'idle' });
       }
       return;
     }
-    if (this.running || Date.now() < this.nextAttemptAt) return;
-    void this.indexNextBatch('pressure');
+    if (this.disposed || this.activeJobCount > 0 || Date.now() < this.nextAttemptAt) return;
+    void this.runSerialized(() => this.indexNextBatch('pressure'));
   }
 
   /**
@@ -95,30 +124,38 @@ export class ContextOffloadManager {
    * waiting on Nomic mid-answer. Hot turns are left alone until they are trimmed.
    */
   public async indexPending(): Promise<void> {
-    for (;;) {
-      const remaining = await this.indexNextBatch('pending');
-      if (remaining <= 0) return;
-    }
+    if (this.disposed) return;
+    if (this.activePendingPromise) return this.activePendingPromise;
+    const drain = (async () => {
+      while (!this.disposed && this.reindexStatus.state !== 'running') {
+        const remaining = await this.runSerialized(() => this.indexNextBatch('pending'));
+        if (remaining <= 0) return;
+      }
+    })();
+    this.activePendingPromise = drain.finally(() => {
+      if (this.activePendingPromise === drain) this.activePendingPromise = null;
+    });
+    return this.activePendingPromise;
   }
 
   /** Debounced indexPending for callers that fire on every workspace save. */
   public schedulePendingIndex(delayMs: number = MEMORY_EMBEDDING_DEFAULTS.pendingIndexDelayMs): void {
+    if (this.disposed) return;
     if (this.pendingTimer) clearTimeout(this.pendingTimer);
     this.pendingTimer = setTimeout(() => {
       this.pendingTimer = null;
-      void this.indexPending();
+      if (!this.disposed) void this.indexPending();
     }, delayMs);
     this.pendingTimer.unref?.();
   }
 
   /** Embeds one batch and returns how many records still need vectors (0 when done, blocked or failed). */
   private async indexNextBatch(mode: 'pressure' | 'pending'): Promise<number> {
-    if (this.running) return 0;
+    if (this.disposed) return 0;
     if (this.continuationTimer) {
       clearTimeout(this.continuationTimer);
       this.continuationTimer = null;
     }
-    this.running = true;
     try {
       const localDb = this.getLocalDb();
       this.dependencies.vectorDb.syncFromStores({
@@ -129,8 +166,10 @@ export class ContextOffloadManager {
       });
 
       const activeKeys = new Set<string>();
+      const directiveTokens = estimateDirectiveOverheadTokens(localDb.memories);
+      const sessionsById = new Map(localDb.sessions.map((s) => [s.id, s]));
       for (const sessionId of Object.keys(localDb.messagesBySession)) {
-        const sess = localDb.sessions.find((s) => s.id === sessionId);
+        const sess = sessionsById.get(sessionId);
         const cfg = resolveModelConfig(
           localDb.engineSettings.modelConfigs,
           sess?.modelId || '',
@@ -138,7 +177,7 @@ export class ContextOffloadManager {
         );
         // Shared with the context meters: oldest turns are evicted first, keeping the
         // most recent prompts and responses inside the compacted active window.
-        const usage = estimateSessionContextUsage(localDb, sessionId, cfg.contextSize);
+        const usage = estimateSessionContextUsage(localDb, sessionId, cfg.contextSize, directiveTokens);
         for (const id of usage.activeMessageIds) {
           activeKeys.add(`turn:${sessionId}:${id}`);
         }
@@ -193,10 +232,12 @@ export class ContextOffloadManager {
         remainingStaleRecords: remaining,
         model: model.fileName
       });
-      if (mode === 'pressure' && remaining > 0 && !this.continuationTimer) {
+      if (!this.disposed && mode === 'pressure' && remaining > 0 && !this.continuationTimer) {
         this.continuationTimer = setTimeout(() => {
           this.continuationTimer = null;
-          void this.indexNextBatch('pressure');
+          if (!this.disposed && this.activeJobCount === 0) {
+            void this.runSerialized(() => this.indexNextBatch('pressure'));
+          }
         }, 50);
         this.continuationTimer.unref?.();
       }
@@ -207,8 +248,6 @@ export class ContextOffloadManager {
       this.setStatus({ state: 'error', staleRecords: this.status.staleRecords, lastError: message });
       serverLogger.error('context', 'Memory indexing failed', error);
       return 0;
-    } finally {
-      this.running = false;
     }
   }
 
@@ -218,22 +257,30 @@ export class ContextOffloadManager {
    * re-index is already running.
    */
   public startReindexAll(): ReindexStatus | null {
-    if (this.reindexStatus.state === 'running') return null;
+    if (this.disposed || this.reindexStatus.state === 'running') return null;
+    if (this.continuationTimer) {
+      clearTimeout(this.continuationTimer);
+      this.continuationTimer = null;
+    }
     const localDb = this.getLocalDb();
     const total = this.collectReindexRecords(localDb).length;
     this.reindexStatus = { state: 'running', done: 0, total, startedAt: new Date().toISOString() };
-    void this.runReindex();
+    const reindexPromise = this.runSerialized(() => this.runReindex()).finally(() => {
+      if (this.activeReindexPromise === reindexPromise) {
+        this.activeReindexPromise = null;
+      }
+    });
+    this.activeReindexPromise = reindexPromise;
     return this.getReindexStatus();
   }
 
   /** Re-embeds everything and resolves when finished. */
   public async reindexAll(): Promise<ReindexStatus> {
-    if (this.reindexStatus.state !== 'running') {
-      const started = this.startReindexAll();
-      if (!started) return this.getReindexStatus();
+    if (!this.activeReindexPromise && this.reindexStatus.state !== 'running') {
+      this.startReindexAll();
     }
-    while (this.reindexStatus.state === 'running') {
-      await new Promise((resolve) => setTimeout(resolve, 25));
+    if (this.activeReindexPromise) {
+      return await this.activeReindexPromise;
     }
     return this.getReindexStatus();
   }
@@ -250,11 +297,12 @@ export class ContextOffloadManager {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
-  private async runReindex(): Promise<void> {
-    // Wait for any in-flight pending/pressure batch so two jobs never drive Nomic at once.
-    while (this.running) await new Promise((resolve) => setTimeout(resolve, 25));
-    this.running = true;
+  private async runReindex(): Promise<ReindexStatus> {
     try {
+      if (this.disposed) {
+        this.reindexStatus = { ...this.reindexStatus, state: 'error', error: 'Context offload manager was disposed.', finishedAt: new Date().toISOString() };
+        return this.getReindexStatus();
+      }
       const localDb = this.getLocalDb();
       const records = this.collectReindexRecords(localDb);
       const model = this.dependencies.resolveModel(localDb.memoryEmbeddingConfig.embeddingModel || '');
@@ -264,6 +312,9 @@ export class ContextOffloadManager {
       let done = 0;
       this.reindexStatus = { ...this.reindexStatus, total: records.length, done };
       for (let start = 0; start < records.length; start += APP_ENV.offloadBatchSize) {
+        if (this.disposed) {
+          throw new Error('Memory re-index was cancelled because the server is shutting down.');
+        }
         const batch = records.slice(start, start + APP_ENV.offloadBatchSize);
         const { returned } = await this.embedRecords(batch, model, localDb);
         if (returned === 0) throw new Error(`Nomic returned no embeddings for a batch of ${batch.length} records.`);
@@ -277,9 +328,8 @@ export class ContextOffloadManager {
       const message = error instanceof Error ? error.message : String(error);
       this.reindexStatus = { ...this.reindexStatus, state: 'error', error: message, finishedAt: new Date().toISOString() };
       serverLogger.error('context', 'Memory re-index failed', error);
-    } finally {
-      this.running = false;
     }
+    return this.getReindexStatus();
   }
 
   /** Embeds records through Nomic and stores their vectors; returns vectors returned and records changed. */

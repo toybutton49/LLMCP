@@ -22,6 +22,7 @@ import {
   resetLocalDbToFreshInstall,
   saveLocalDb,
   stripRetiredMemoryFields,
+  validateWorkspaceDatabasePath,
   verifyPassphrase
 } from '../../server-db';
 import {
@@ -35,6 +36,10 @@ import { updateActiveModelTtl } from '../llamacpp/llamaCppTtl';
 import { registerSnapshotImportRoute } from './snapshotImport';
 import { validateWorkspaceSync } from './workspaceValidation';
 import { registerMemoryProbeRoute } from './memoryProbeRoute';
+import { asyncRoute, clampInt, clampNumber, isPlainObjectBody, sanitizeObjectBody } from './routeHelpers';
+
+const MAX_AUTH_FAILURES = 5;
+const AUTH_COOLDOWN_MS = 15_000;
 
 export function registerWorkspaceRoutes(
   app: Express,
@@ -43,6 +48,9 @@ export function registerWorkspaceRoutes(
   port: number,
   onWorkspaceSaved: () => void = () => {}
 ): void {
+  let consecutiveAuthFailures = 0;
+  let authLockedUntilMs = 0;
+
   registerMemoryProbeRoute(app, getLocalDb);
   registerNativeAndQueryRoutes(app, getLocalDb);
   registerSnapshotImportRoute(app, getLocalDb, setLocalDb);
@@ -256,9 +264,6 @@ export function registerWorkspaceRoutes(
     res.json({ ok: true, savedAt: new Date().toISOString(), revision });
   });
 
-  const asyncRoute = (fn: (req: any, res: any) => Promise<void>) =>
-    (req: any, res: any, next?: any) => fn(req, res).catch((err) => { if (next) next(err); else throw err; });
-
   // Dedicated Vector Database Manual Sync Endpoint (/api/memory/sync)
   app.post('/api/memory/sync', asyncRoute(async (_req, res) => {
     const localDb = getLocalDb();
@@ -282,19 +287,32 @@ export function registerWorkspaceRoutes(
   }));
 
   app.post('/api/settings/keys', asyncRoute(async (req, res) => {
-    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    const body = sanitizeObjectBody<Record<string, unknown>>(req.body);
+    if (!body) {
       res.status(400).json({ error: 'Request body must be a JSON object.' });
       return;
     }
-    if (req.body.baseRevision !== undefined && req.body.baseRevision !== getWorkspaceRevision()) {
+    if (body.baseRevision !== undefined && body.baseRevision !== getWorkspaceRevision()) {
       res.status(409).json({
         error: 'The workspace changed since this page loaded. Reload before saving settings.',
         revision: getWorkspaceRevision()
       });
       return;
     }
+    let validatedDatabaseFilePath: string | undefined;
+    if (body.databaseFilePath !== undefined) {
+      if (typeof body.databaseFilePath !== 'string' || !body.databaseFilePath.trim()) {
+        res.status(400).json({ error: 'databaseFilePath must be a non-empty workspace-relative .json path.' });
+        return;
+      }
+      const dbPathCheck = validateWorkspaceDatabasePath(body.databaseFilePath);
+      if (!dbPathCheck.valid || !dbPathCheck.relativePath) {
+        res.status(400).json({ error: dbPathCheck.error || 'Invalid database file path.' });
+        return;
+      }
+      validatedDatabaseFilePath = dbPathCheck.relativePath;
+    }
     const localDb = getLocalDb();
-    const body = sanitizeJsonObject(req.body as Record<string, unknown>);
     const nextEngine = { ...localDb.engineSettings, activeProviderId: 'llamacpp' as const };
 
     if (typeof body.activeModelId === 'string') {
@@ -311,30 +329,44 @@ export function registerWorkspaceRoutes(
         APP_ENV.llamaCppBaseUrl
       );
     }
-    if (typeof body.defaultTemperature === 'number') {
-      nextEngine.defaultTemperature = Math.max(GENERATION_DEFAULTS.minTemperature, Math.min(GENERATION_DEFAULTS.maxTemperature, body.defaultTemperature));
-    }
-    if (typeof body.topP === 'number') {
-      nextEngine.topP = Math.max(GENERATION_DEFAULTS.minTopP, Math.min(GENERATION_DEFAULTS.maxTopP, body.topP));
-    }
-    if (typeof body.maxTokens === 'number') {
-      nextEngine.maxTokens = Math.max(GENERATION_DEFAULTS.minMaxTokens, Math.min(GENERATION_DEFAULTS.maxMaxTokens, Math.round(body.maxTokens)));
-    }
-    if (typeof body.repeatPenalty === 'number') {
-      nextEngine.repeatPenalty = Math.max(GENERATION_DEFAULTS.minRepeatPenalty, Math.min(GENERATION_DEFAULTS.maxRepeatPenalty, body.repeatPenalty));
-    }
+    nextEngine.defaultTemperature = clampNumber(
+      body.defaultTemperature,
+      GENERATION_DEFAULTS.minTemperature,
+      GENERATION_DEFAULTS.maxTemperature,
+      nextEngine.defaultTemperature
+    );
+    nextEngine.topP = clampNumber(body.topP, GENERATION_DEFAULTS.minTopP, GENERATION_DEFAULTS.maxTopP, nextEngine.topP);
+    nextEngine.maxTokens = clampInt(
+      body.maxTokens,
+      GENERATION_DEFAULTS.minMaxTokens,
+      GENERATION_DEFAULTS.maxMaxTokens,
+      nextEngine.maxTokens
+    );
+    nextEngine.repeatPenalty = clampNumber(
+      body.repeatPenalty,
+      GENERATION_DEFAULTS.minRepeatPenalty,
+      GENERATION_DEFAULTS.maxRepeatPenalty,
+      nextEngine.repeatPenalty
+    );
     if (typeof body.thinkingEnabled === 'boolean') {
       nextEngine.thinkingEnabled = body.thinkingEnabled;
     }
     if (body.reasoningEffort === 'low' || body.reasoningEffort === 'medium' || body.reasoningEffort === 'high') {
       nextEngine.reasoningEffort = body.reasoningEffort;
     }
-    if (typeof body.thinkingBudget === 'number') {
-      nextEngine.thinkingBudget = Math.max(GENERATION_DEFAULTS.minThinkingBudget, Math.min(GENERATION_DEFAULTS.maxThinkingBudget, Math.round(body.thinkingBudget)));
-    }
+    nextEngine.thinkingBudget = clampInt(
+      body.thinkingBudget,
+      GENERATION_DEFAULTS.minThinkingBudget,
+      GENERATION_DEFAULTS.maxThinkingBudget,
+      nextEngine.thinkingBudget ?? GENERATION_DEFAULTS.thinkingBudget
+    );
     if (typeof body.modelTtlSeconds === 'number' && Number.isFinite(body.modelTtlSeconds)) {
-      const ttlSec = Math.max(0, Math.min(GENERATION_DEFAULTS.maxModelTtlSeconds, Math.round(body.modelTtlSeconds)));
-      nextEngine.modelTtlSeconds = ttlSec;
+      nextEngine.modelTtlSeconds = clampInt(
+        body.modelTtlSeconds,
+        0,
+        GENERATION_DEFAULTS.maxModelTtlSeconds,
+        nextEngine.modelTtlSeconds ?? APP_ENV.modelTtlSeconds
+      );
     }
     if (typeof body.accentTheme === 'string') {
       nextEngine.accentTheme = normalizeAccentTheme(body.accentTheme);
@@ -342,7 +374,7 @@ export function registerWorkspaceRoutes(
     if (typeof body.uiDensity === 'string') {
       nextEngine.uiDensity = normalizeUiDensity(body.uiDensity);
     }
-    if (body.branding && typeof body.branding === 'object') {
+    if (isPlainObjectBody(body.branding)) {
       nextEngine.branding = normalizeBranding({
         ...nextEngine.branding,
         ...(body.branding as Partial<LocalDatabaseSchema['engineSettings']['branding']>)
@@ -361,8 +393,8 @@ export function registerWorkspaceRoutes(
     ) {
       nextEngine.preferredLocalPort = body.preferredLocalPort;
     }
-    if (typeof body.databaseFilePath === 'string' && body.databaseFilePath.trim()) {
-      nextEngine.databaseFilePath = body.databaseFilePath.trim();
+    if (validatedDatabaseFilePath) {
+      nextEngine.databaseFilePath = validatedDatabaseFilePath;
     }
     if (typeof body.ttsModelId === 'string') {
       nextEngine.ttsModelId = body.ttsModelId.trim().slice(0, 120);
@@ -373,7 +405,7 @@ export function registerWorkspaceRoutes(
     if (typeof body.ttsSpeed === 'number' && Number.isFinite(body.ttsSpeed)) {
       nextEngine.ttsSpeed = clampTtsSpeed(body.ttsSpeed);
     }
-    if (body.memoryEmbeddingConfig && typeof body.memoryEmbeddingConfig === 'object') {
+    if (isPlainObjectBody(body.memoryEmbeddingConfig)) {
       localDb.memoryEmbeddingConfig = normalizeMemoryEmbeddingConfig(
         body.memoryEmbeddingConfig as Partial<LocalDatabaseSchema['memoryEmbeddingConfig']>,
         localDb.memoryEmbeddingConfig
@@ -435,9 +467,28 @@ export function registerWorkspaceRoutes(
   }));
 
   // 4. Salted PBKDF2 Local Vault Passphrase Verification & Lock State
+  app.get('/api/local-auth/status', (_req, res) => {
+    const localDb = getLocalDb();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      hasMasterPassphrase: Boolean(localDb.vaultMasterHash),
+      vaultLocked: Boolean(localDb.vaultLocked)
+    });
+  });
+
   app.post('/api/local-auth/verify', (req, res) => {
-    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    if (!isPlainObjectBody(req.body)) {
       res.status(400).json({ error: 'Request body must be a JSON object.' });
+      return;
+    }
+    const nowMs = Date.now();
+    if (nowMs < authLockedUntilMs) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((authLockedUntilMs - nowMs) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSeconds));
+      res.status(429).json({
+        error: `Too many failed passphrase attempts. Wait ${retryAfterSeconds}s before retrying.`,
+        retryAfterSeconds
+      });
       return;
     }
     const localDb = getLocalDb();
@@ -451,22 +502,39 @@ export function registerWorkspaceRoutes(
     }
     const cleanPass = passphrase.trim().slice(0, 128);
     if (!localDb.vaultMasterHash) {
+      consecutiveAuthFailures = 0;
+      authLockedUntilMs = 0;
       localDb.vaultMasterHash = hashPassphrase(cleanPass);
       localDb.vaultLocked = true;
       saveLocalDb(localDb);
-      res.json({ ok: true, status: 'locked', vaultLocked: true });
+      res.json({ ok: true, status: 'locked', vaultLocked: true, hasMasterPassphrase: true });
       return;
     }
     if (verifyPassphrase(cleanPass, localDb.vaultMasterHash)) {
+      consecutiveAuthFailures = 0;
+      authLockedUntilMs = 0;
       const nextLocked = action === 'lock';
       localDb.vaultLocked = nextLocked;
       saveLocalDb(localDb);
       res.json({
         ok: true,
         status: nextLocked ? 'locked' : 'unlocked',
-        vaultLocked: nextLocked
+        vaultLocked: nextLocked,
+        hasMasterPassphrase: true
       });
     } else {
+      consecutiveAuthFailures += 1;
+      if (consecutiveAuthFailures >= MAX_AUTH_FAILURES) {
+        authLockedUntilMs = Date.now() + AUTH_COOLDOWN_MS;
+        consecutiveAuthFailures = 0;
+        const retryAfterSeconds = Math.ceil(AUTH_COOLDOWN_MS / 1000);
+        res.setHeader('Retry-After', String(retryAfterSeconds));
+        res.status(429).json({
+          error: `Too many failed passphrase attempts. Wait ${retryAfterSeconds}s before retrying.`,
+          retryAfterSeconds
+        });
+        return;
+      }
       res.status(401).json({ error: 'Invalid local vault passphrase.' });
     }
   });

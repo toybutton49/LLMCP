@@ -11,7 +11,7 @@ import {
   TTS_DEFAULTS
 } from '../../src/data/runtimeDefaults';
 import { sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
-import { isAllowedClientIp } from './networkAccess';
+import { isAllowedNetworkHostName } from './networkAccess';
 
 function resolveWorkspaceRoot(): string {
   const cwd = path.resolve(process.cwd());
@@ -128,7 +128,7 @@ export function validateBindHost(args: string[], envHost: string | undefined): s
   if (candidate === '0.0.0.0' || candidate === '::' || candidate === 'localhost') {
     return candidate;
   }
-  if (net.isIP(candidate) !== 0 && isAllowedClientIp(candidate)) {
+  if (net.isIP(candidate) !== 0 && isAllowedNetworkHostName(candidate)) {
     return candidate;
   }
   throw new Error(

@@ -275,14 +275,21 @@ function scheduleIdleUnload(ttlSeconds?: number): number {
   return effectiveTtl;
 }
 
-export function unloadTtsEngine(): void {
+export function unloadTtsEngine(force = false): void {
   cancelIdleUnload();
   loadedModelId = null;
   const worker = ttsWorker;
   if (!worker) return;
-  if (pendingWorkerRequests.size > 0) {
+  if (!force && pendingWorkerRequests.size > 0) {
     worker.postMessage({ type: 'unload' });
     return;
+  }
+  if (force && pendingWorkerRequests.size > 0) {
+    const cancelErr = new DOMException('Speech synthesis was cancelled during shutdown.', 'AbortError') as unknown as Error;
+    for (const [, entry] of pendingWorkerRequests) {
+      entry.reject(cancelErr);
+    }
+    pendingWorkerRequests.clear();
   }
   // Ending the idle worker releases the ONNX session, tokenizer, and espeak WASM heap together.
   ttsWorker = null;
@@ -332,13 +339,21 @@ export function getTtsStatus(
   }
 }
 
+function createAbortError(): Error {
+  return new DOMException('Speech synthesis was cancelled.', 'AbortError') as unknown as Error;
+}
+
 export async function synthesizeSpeechWav(params: {
   text: string;
   voice?: string;
   speed?: number;
   modelId?: string;
   ttlSeconds?: number;
+  signal?: AbortSignal;
 }): Promise<TtsSynthesisResult> {
+  if (params.signal?.aborted) {
+    throw createAbortError();
+  }
   const rawText = String(params.text || '').trim();
   if (!rawText) {
     throw new Error('Speech synthesis requires non-empty text.');
@@ -354,6 +369,9 @@ export async function synthesizeSpeechWav(params: {
   const effectiveTtl = resolveTtlSeconds(params.ttlSeconds);
 
   const runTask = async (): Promise<TtsSynthesisResult> => {
+    if (params.signal?.aborted) {
+      throw createAbortError();
+    }
     activeSynthesisCount += 1;
     cancelIdleUnload();
     try {
@@ -394,5 +412,27 @@ export async function synthesizeSpeechWav(params: {
     () => undefined,
     () => undefined
   );
-  return pending;
+
+  const signal = params.signal;
+  if (!signal) {
+    return pending;
+  }
+  return new Promise<TtsSynthesisResult>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(createAbortError());
+      return;
+    }
+    const onAbort = () => reject(createAbortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    pending.then(
+      (result) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(result);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
 }

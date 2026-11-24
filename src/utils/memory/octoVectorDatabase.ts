@@ -36,6 +36,8 @@ interface LegacyRecordFields {
   pinned?: unknown;
 }
 
+let nextVectorTempWriteId = 0;
+
 function summarizeNeuralEmbeddings(
   records: VectorDbRecord[]
 ): Pick<VectorDbFileSchema, 'embeddingModel' | 'dimensions'> {
@@ -67,6 +69,16 @@ function summarizeNeuralEmbeddings(
 export class OctoVectorDatabase {
   private readonly explicitFilePath?: string;
   private recordsByKey: Map<string, VectorDbRecord> = new Map();
+  private syncedTurnCache: Map<
+    string,
+    {
+      rawContent: string;
+      memoryRecall: boolean;
+      sessionTitle: string;
+      createdAt: string | undefined;
+      chunkKeys: string[];
+    }
+  > = new Map();
   private loaded = false;
   private loadedPath = '';
   private dirty = false;
@@ -88,6 +100,7 @@ export class OctoVectorDatabase {
     if (this.loaded && this.loadedPath === currentPath) return;
     if (this.loaded && this.loadedPath !== currentPath) {
       this.recordsByKey.clear();
+      this.syncedTurnCache.clear();
       this.dirty = false;
     }
     this.loaded = true;
@@ -112,6 +125,7 @@ export class OctoVectorDatabase {
       this.loaded = false;
       this.loadedPath = '';
       this.recordsByKey.clear();
+      this.syncedTurnCache.clear();
       const message = `Failed to load vector database ${currentPath}: ${error instanceof Error ? error.message : String(error)}`;
       if (error instanceof VectorSchemaError) throw new VectorSchemaError(message, { cause: error });
       throw new Error(message, { cause: error });
@@ -178,17 +192,16 @@ export class OctoVectorDatabase {
         updatedAt: new Date().toISOString(),
         records: records.map(serializeVectorRecord)
       };
-      const tmpPath = `${currentPath}.${process.pid}.${Date.now()}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf-8');
+      const tmpPath = `${currentPath}.${process.pid}.${Date.now()}.${++nextVectorTempWriteId}.tmp`;
       try {
+        fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf-8');
         fs.renameSync(tmpPath, currentPath);
-      } catch (renameErr) {
+      } finally {
         try {
           if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
         } catch {
           // Ignore cleanup failure
         }
-        throw renameErr;
       }
       this.dirty = false;
     } catch (error) {
@@ -250,6 +263,7 @@ export class OctoVectorDatabase {
     };
 
     this.recordsByKey.set(sourceKey, record);
+    this.syncedTurnCache.delete(sourceKey);
     this.dirty = true;
     return record;
   }
@@ -299,14 +313,38 @@ export class OctoVectorDatabase {
       for (let i = 0; i < (msgList || []).length; i++) {
         const msg = msgList[i];
         if (!msg || !msg.content || typeof msg.content !== 'string') continue;
-        if (isPrunedOrAbortedTurnText(msg.content)) continue;
-        const flat = collapseWhitespace(msg.content).trim();
-        if (flat.length < 10) continue;
-
         const role = msg.role === 'assistant' ? 'assistant' : 'user';
         const memoryRecall = role === 'assistant' && (msg.memoryProbeCount ?? 0) > 0;
         const sourceKey = `turn:${sessionId}:${msg.id || i}`;
+        const createdAt = msg.createdAt || msg.timestamp;
+        const cachedTurn = this.syncedTurnCache.get(sourceKey);
+        if (
+          cachedTurn &&
+          cachedTurn.rawContent === msg.content &&
+          cachedTurn.memoryRecall === memoryRecall &&
+          cachedTurn.sessionTitle === sTitle &&
+          cachedTurn.createdAt === createdAt &&
+          cachedTurn.chunkKeys.every((ck) => this.recordsByKey.has(ck))
+        ) {
+          for (const ck of cachedTurn.chunkKeys) {
+            this.setSourceActive(ck, true);
+            managedKeys.add(ck);
+            indexedCount++;
+          }
+          continue;
+        }
+        if (isPrunedOrAbortedTurnText(msg.content)) {
+          this.syncedTurnCache.set(sourceKey, { rawContent: msg.content, memoryRecall, sessionTitle: sTitle, createdAt, chunkKeys: [] });
+          continue;
+        }
+        const flat = collapseWhitespace(msg.content).trim();
+        if (flat.length < 10) {
+          this.syncedTurnCache.set(sourceKey, { rawContent: msg.content, memoryRecall, sessionTitle: sTitle, createdAt, chunkKeys: [] });
+          continue;
+        }
+
         const chunks = chunkMemoryText(flat, MEMORY_PROBE_DEFAULTS.maxEmbeddedRecordChars, MEMORY_PROBE_DEFAULTS.recordChunkOverlapChars);
+        const turnChunkKeys: string[] = [];
         for (const [chunkIndex, text] of chunks.entries()) {
           const rec = this.embedAndWrite({
             sourceKey: chunkIndex === 0 ? sourceKey : `${sourceKey}:chunk:${chunkIndex}`,
@@ -318,13 +356,21 @@ export class OctoVectorDatabase {
             title: `${sTitle} (${role === 'assistant' ? 'Assistant' : 'User'})`,
             text,
             importance: rateTurnImportance(text, role, memoryRecall),
-            createdAt: msg.createdAt || msg.timestamp
+            createdAt
           });
           if (rec) {
+            turnChunkKeys.push(rec.sourceKey);
             managedKeys.add(rec.sourceKey);
             indexedCount++;
           }
         }
+        this.syncedTurnCache.set(sourceKey, {
+          rawContent: msg.content,
+          memoryRecall,
+          sessionTitle: sTitle,
+          createdAt,
+          chunkKeys: turnChunkKeys
+        });
       }
     }
 

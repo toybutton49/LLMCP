@@ -1,4 +1,5 @@
 import type { Express } from 'express';
+import { sanitizeJsonObject } from '../../src/utils/endpointSecurity';
 
 export type ServerLogLevel = 'INFO' | 'WARN' | 'ERROR' | 'DEBUG';
 export type ServerLogSubsystem =
@@ -188,20 +189,29 @@ export function registerServerLogRoutes(app: Express): void {
     const heartbeat = setInterval(() => {
       if (!res.writableEnded) res.write(': heartbeat\n\n');
     }, 15000);
-    req.on('close', () => {
+    let cleanedUp = false;
+    const cleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
       clearInterval(heartbeat);
       unsubscribe();
-    });
+    };
+    req.on('close', cleanup);
+    res.on('close', cleanup);
   });
 
   app.post('/api/logs/client', (req, res) => {
-    const body = (req.body || {}) as {
+    if (req.body !== undefined && (!req.body || typeof req.body !== 'object' || Array.isArray(req.body))) {
+      res.status(400).json({ ok: false, error: 'Request body must be a JSON object.' });
+      return;
+    }
+    const body = sanitizeJsonObject((req.body || {}) as {
       level?: string;
       subsystem?: string;
       message?: string;
       durationMs?: number;
       metadata?: Record<string, unknown>;
-    };
+    });
     const validLevels: ServerLogLevel[] = ['INFO', 'WARN', 'ERROR', 'DEBUG'];
     const validSubsystems: ServerLogSubsystem[] = [
       'inference',
@@ -224,9 +234,23 @@ export function registerServerLogRoutes(app: Express): void {
       res.status(400).json({ ok: false, error: 'Log message is required.' });
       return;
     }
+    let cleanMetadata: Record<string, unknown> | undefined;
+    if (body.metadata && typeof body.metadata === 'object' && !Array.isArray(body.metadata)) {
+      const sanitizedMeta = sanitizeJsonObject(body.metadata);
+      try {
+        const serialized = JSON.stringify(sanitizedMeta);
+        cleanMetadata = serialized.length <= 4096
+          ? sanitizedMeta
+          : { truncated: true, originalBytes: serialized.length, preview: serialized.slice(0, 1024) };
+      } catch {
+        cleanMetadata = undefined;
+      }
+    }
     const entry = serverLogger.log(level, subsystem, message, {
-      durationMs: typeof body.durationMs === 'number' ? body.durationMs : undefined,
-      metadata: body.metadata && typeof body.metadata === 'object' ? body.metadata : undefined
+      durationMs: typeof body.durationMs === 'number' && Number.isFinite(body.durationMs)
+        ? body.durationMs
+        : undefined,
+      metadata: cleanMetadata
     });
     res.json({ ok: true, entry });
   });

@@ -11,6 +11,7 @@ export interface GgufMetadata {
 }
 
 const MAX_KEYS = 4096;
+const MAX_CACHE_ENTRIES = 64;
 const CHUNK = 1 << 16;
 const FIXED_SIZES: Record<number, number> = { 0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8 };
 const TYPE_UINT32 = 4;
@@ -18,12 +19,66 @@ const TYPE_STRING = 8;
 const TYPE_ARRAY = 9;
 const GGUF_MAGIC = 0x46554747;
 
+interface CachedGgufEntry {
+  size: number;
+  mtimeMs: number;
+  isLfsPointer?: boolean;
+  hasMeta?: boolean;
+  meta?: GgufMetadata | null;
+}
+
+const ggufCache = new Map<string, CachedGgufEntry>();
+
+export function clearGgufMetadataCache(): void {
+  ggufCache.clear();
+}
+
+function getStatEntry(filePath: string): { stat: fs.Stats; cached?: CachedGgufEntry } | null {
+  try {
+    const stat = fs.statSync(filePath);
+    const cached = ggufCache.get(filePath);
+    if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+      ggufCache.delete(filePath);
+      ggufCache.set(filePath, cached);
+      return { stat, cached };
+    }
+    return { stat };
+  } catch {
+    ggufCache.delete(filePath);
+    return null;
+  }
+}
+
+function saveCacheEntry(filePath: string, entry: CachedGgufEntry): void {
+  ggufCache.delete(filePath);
+  ggufCache.set(filePath, entry);
+  if (ggufCache.size > MAX_CACHE_ENTRIES) {
+    const oldest = ggufCache.keys().next().value;
+    if (oldest) ggufCache.delete(oldest);
+  }
+}
+
 export function assertNotLfsPointer(filePath: string): void {
+  const state = getStatEntry(filePath);
+  if (state?.cached && typeof state.cached.isLfsPointer === 'boolean') {
+    if (state.cached.isLfsPointer) {
+      throw new Error(`Model weights have not been fetched: "${filePath}" is a Git LFS pointer. Run git lfs pull in the LLMCP directory, then retry.`);
+    }
+    return;
+  }
   const fd = fs.openSync(filePath, 'r');
   try {
+    const stat = state?.stat ?? fs.fstatSync(fd);
     const header = Buffer.alloc(128);
     const length = fs.readSync(fd, header, 0, header.length, 0);
-    if (header.subarray(0, length).toString('utf8').startsWith('version https://git-lfs.github.com/spec/v1')) {
+    const isLfs = header.subarray(0, length).toString('utf8').startsWith('version https://git-lfs.github.com/spec/v1');
+    saveCacheEntry(filePath, {
+      ...(state?.cached ?? {}),
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+      isLfsPointer: isLfs
+    });
+    if (isLfs) {
       throw new Error(`Model weights have not been fetched: "${filePath}" is a Git LFS pointer. Run git lfs pull in the LLMCP directory, then retry.`);
     }
   } finally {
@@ -99,11 +154,27 @@ function skipValue(r: FileReader, type: number): void {
 }
 
 export function readGgufMetadata(filePath: string): GgufMetadata | null {
+  const state = getStatEntry(filePath);
+  if (state?.cached?.hasMeta) {
+    return state.cached.meta
+      ? { ...state.cached.meta, keys: state.cached.meta.keys.slice() }
+      : null;
+  }
   let fd = -1;
   try {
     fd = fs.openSync(filePath, 'r');
-    const r = new FileReader(fd, fs.fstatSync(fd).size);
-    if (r.u32() !== GGUF_MAGIC) return null;
+    const stat = state?.stat ?? fs.fstatSync(fd);
+    const r = new FileReader(fd, stat.size);
+    if (r.u32() !== GGUF_MAGIC) {
+      saveCacheEntry(filePath, {
+        ...(state?.cached ?? {}),
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        hasMeta: true,
+        meta: null
+      });
+      return null;
+    }
     r.u32();
     r.u64();
     const kvCount = Math.min(r.u64(), MAX_KEYS);
@@ -119,7 +190,14 @@ export function readGgufMetadata(filePath: string): GgufMetadata | null {
         r.skip(4);
       } else skipValue(r, type);
     }
-    return meta;
+    saveCacheEntry(filePath, {
+      ...(state?.cached ?? {}),
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+      hasMeta: true,
+      meta
+    });
+    return { ...meta, keys: meta.keys.slice() };
   } catch {
     return null;
   } finally {

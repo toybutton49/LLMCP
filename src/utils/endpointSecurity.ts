@@ -1,4 +1,5 @@
 // Loopback endpoint validation and prototype-pollution guards shared by client and server.
+import { hasControlCharacters } from './parsers/textScanners';
 
 const BLOCKED_SYSTEM_PORTS = new Set([
   20, 21, 22, 23, 25, 53, 67, 68, 69, 110, 111, 123, 135, 137, 138, 139,
@@ -21,13 +22,13 @@ export function sanitizeLoopbackEndpoint(
   try {
     if (!rawUrl || typeof rawUrl !== 'string') return fallbackUrl;
     const trimmed = rawUrl.trim();
-    for (let i = 0; i < trimmed.length; i++) {
-      const ch = trimmed[i];
-      if (ch === '\r' || ch === '\n' || ch === '\t' || ch === '\\' || ch === '@') {
-        return fallbackUrl;
-      }
-    }
-    if (trimmed.includes('..')) {
+    if (
+      hasControlCharacters(trimmed) ||
+      trimmed.includes('\t') ||
+      trimmed.includes('\\') ||
+      trimmed.includes('@') ||
+      trimmed.includes('..')
+    ) {
       return fallbackUrl;
     }
 

@@ -72,7 +72,16 @@ async function stopChild(child: ChildProcess, label: string): Promise<void> {
   if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
   const pid = child.pid;
   await new Promise<void>((resolve, reject) => {
-    const failTimer = setTimeout(() => reject(new Error(`Could not stop the temporary ${label} server.`)), 5000);
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(forceTimer);
+      clearTimeout(failTimer);
+      if (err) reject(err);
+      else resolve();
+    };
+    const failTimer = setTimeout(() => finish(new Error(`Could not stop the temporary ${label} server.`)), 5000);
     const forceTimer = setTimeout(() => {
       if (process.platform === 'win32') {
         execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
@@ -80,11 +89,14 @@ async function stopChild(child: ChildProcess, label: string): Promise<void> {
         try { child.kill('SIGKILL'); } catch { /* ignore */ }
       }
     }, 2500);
-    child.once('close', () => { clearTimeout(forceTimer); clearTimeout(failTimer); resolve(); });
-    if (!child.kill()) {
-      clearTimeout(forceTimer);
-      clearTimeout(failTimer);
-      reject(new Error(`Could not stop the temporary ${label} server.`));
+    child.once('close', () => finish());
+    try {
+      if (!child.kill()) {
+        if (child.exitCode !== null || child.signalCode !== null) finish();
+        else finish(new Error(`Could not stop the temporary ${label} server.`));
+      }
+    } catch {
+      finish();
     }
   });
 }
@@ -100,7 +112,9 @@ export async function startAuxiliaryLlamaServer(args: string[], label: string): 
     '--poll', '0', '--poll-batch', '0', '--threads-http', httpThreads,
     '--host', '127.0.0.1', '--port', '0', '--api-key', apiKey
   ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  const stopOnExit = () => { child.kill(); };
+  const stopOnExit = () => {
+    try { child.kill(); } catch { /* ignore already-exited child */ }
+  };
   process.once('exit', stopOnExit);
   child.once('close', () => process.removeListener('exit', stopOnExit));
   try {

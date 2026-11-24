@@ -34,11 +34,39 @@ export function buildOrchestrateTurnOptions(params: {
   };
 }
 
-export function buildChatContextPayload(turn: OrchestrateTurnResult) {
+export function buildChatContextPayload(
+  turn: OrchestrateTurnResult,
+  fullHistory?: Array<{ id?: string; role: 'user' | 'assistant' | 'system'; content: string }>,
+  userMessageId?: string
+) {
   const history = turn.assembledContext.normalizedHistory;
+  const sourceHistory: Array<{
+    id?: string;
+    role: 'user' | 'assistant' | 'system';
+    content: string;
+  }> = Array.isArray(fullHistory)
+    ? fullHistory
+        .filter((msg) =>
+          (msg.role === 'user' || msg.role === 'assistant' || msg.role === 'system') &&
+          typeof msg.content === 'string' &&
+          msg.content.trim().length > 0
+        )
+        .map((msg) => ({
+          ...(typeof msg.id === 'string' && msg.id.trim() ? { id: msg.id.trim() } : {}),
+          role: msg.role,
+          content: msg.content
+        }))
+    : history;
   return {
     history,
-    messages: [...history, { role: 'user' as const, content: turn.resolvedPrompt }],
+    messages: [
+      ...sourceHistory,
+      {
+        ...(userMessageId ? { id: userMessageId } : {}),
+        role: 'user' as const,
+        content: turn.resolvedPrompt
+      }
+    ],
     preparedSystemPrompt: turn.assembledContext.composedSystemPrompt
   };
 }

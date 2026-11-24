@@ -6,6 +6,7 @@ import {
 } from '../../src/utils/structuredChatEnvelope';
 
 type ChatHistoryMessage = {
+  id?: string;
   role: 'system' | 'user' | 'assistant';
   content: string;
 };
@@ -94,7 +95,11 @@ export function parseChatPromptRequest(value: unknown): ParsedChatPromptRequest 
         'Recreate the prompt from the current session history and retry.'
       );
     }
-    messages.push({ role: item.role, content: item.content });
+    messages.push({
+      ...(typeof item.id === 'string' && item.id.trim() ? { id: item.id.trim() } : {}),
+      role: item.role,
+      content: item.content
+    });
   }
 
   const trailingUserMessage = [...messages].reverse().find((message) => message.role === 'user');

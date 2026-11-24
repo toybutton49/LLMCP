@@ -5,12 +5,12 @@ import {
   buildWebContextFromPages, parseHtmlToReadableDocument, validateSafeWebUrl
 } from '../../src/utils/webTools';
 import { stripHtmlTagsScanner } from '../../src/utils/structuredParsers';
-import { safeFetchWithManualRedirects } from './safeWebFetch';
+import { DEFAULT_MAX_REMOTE_RESPONSE_BYTES, readResponseTextWithLimit, safeFetchWithManualRedirects } from './safeWebFetch';
 import { serverLogger } from '../config/logger';
 import { searchDuckDuckGo } from './generalWebSearch';
 import { WEB_SEARCH_DEFAULTS } from '../../src/data/runtimeDefaults';
 
-export { safeFetchWithManualRedirects } from './safeWebFetch';
+export { readResponseTextWithLimit, safeFetchWithManualRedirects } from './safeWebFetch';
 
 function decodeXmlEntities(raw: string): string {
   if (!raw) return '';
@@ -150,7 +150,7 @@ export async function performWebSearch(
         signal: AbortSignal.timeout(WEB_SEARCH_DEFAULTS.providerTimeoutMs)
       });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const xml = await resp.text();
+      const xml = await readResponseTextWithLimit(resp, DEFAULT_MAX_REMOTE_RESPONSE_BYTES);
       if (!xml.toLowerCase().includes('<rss')) throw new Error('Search provider returned an unrecognized feed.');
       const parsed = parseRssFeedItems(xml, boundedMax);
       successfulFeeds++;
@@ -225,11 +225,7 @@ export async function performWebFetch(
   }
 
   const contentType = (resp.headers.get('content-type') || '').toLowerCase();
-  const contentLength = Number(resp.headers.get('content-length') || 0);
-  if (contentLength > 2_000_000) {
-    throw new Error('Remote response exceeds 2MB safety ceiling.');
-  }
-  const rawBody = (await resp.text()).slice(0, 2_000_000);
+  const rawBody = await readResponseTextWithLimit(resp, DEFAULT_MAX_REMOTE_RESPONSE_BYTES);
 
   if (contentType.includes('application/json')) {
     let formatted = rawBody;
@@ -264,16 +260,25 @@ export async function performWebContext(params: {
   const cleanQuery = (params.query || '').trim();
   const topK = Math.max(1, Math.min(8, Number(params.topK) || WEB_SEARCH_DEFAULTS.contextTopK));
   const explicitUrls = (params.urls || []).filter(Boolean).slice(0, 3);
+  for (const targetUrl of explicitUrls) {
+    const check = validateSafeWebUrl(targetUrl);
+    if (!check.valid) {
+      throw new Error(check.reason || 'Blocked unsafe URL in web_context.');
+    }
+  }
   const pages: Array<{ url: string; title: string; content: string }> = [];
 
-  for (const targetUrl of explicitUrls) {
-    const fetched = await performWebFetch(targetUrl, WEB_SEARCH_DEFAULTS.pageFetchChars);
-    pages.push({
-      url: fetched.url,
-      title: fetched.title,
-      content: fetched.content
-    });
-  }
+  const explicitPages = await Promise.all(
+    explicitUrls.map(async (targetUrl) => {
+      const fetched = await performWebFetch(targetUrl, WEB_SEARCH_DEFAULTS.pageFetchChars);
+      return {
+        url: fetched.url,
+        title: fetched.title,
+        content: fetched.content
+      };
+    })
+  );
+  pages.push(...explicitPages);
 
   if (pages.length === 0) {
     const searchItems = params.searchResults ?? await performWebSearch(cleanQuery, WEB_SEARCH_DEFAULTS.searchResults);

@@ -279,7 +279,10 @@ export function useTtsPlayer(options: UseTtsPlayerOptions = {}) {
         if (controller.signal.aborted || runIdRef.current !== currentRunId) {
           return;
         }
-        abortControllerRef.current = null;
+        controller.abort();
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
         cleanupAudioElement();
         statusRef.current = 'error';
         setStatus('error');

@@ -16,6 +16,7 @@ interface SecurityAndSnapshotsSettingsProps {
   databaseFilePath: string;
   hasMasterPassphrase?: boolean;
   vaultLocked?: boolean;
+  onVaultLockedChange?: (locked: boolean, hasPassphrase?: boolean) => void;
   onSaveDatabasePath: (databaseFilePath: string) => Promise<void>;
   onExportWorkspaceJson: () => void;
   onImportWorkspaceJson: (jsonText: string) => void;
@@ -26,7 +27,9 @@ interface SecurityAndSnapshotsSettingsProps {
 export const SecurityAndSnapshotsSettings: React.FC<SecurityAndSnapshotsSettingsProps> = ({
   storagePath,
   databaseFilePath,
+  hasMasterPassphrase = false,
   vaultLocked = false,
+  onVaultLockedChange,
   onSaveDatabasePath,
   onExportWorkspaceJson,
   onImportWorkspaceJson,
@@ -128,8 +131,11 @@ export const SecurityAndSnapshotsSettings: React.FC<SecurityAndSnapshotsSettings
     }
   };
 
+  const [isUpdatingVaultLock, setIsUpdatingVaultLock] = useState(false);
+
   const handleToggleVaultLock = async () => {
-    if (!vaultPassphrase.trim()) return;
+    if (vaultPassphrase.trim().length < 4 || isUpdatingVaultLock) return;
+    setIsUpdatingVaultLock(true);
     try {
       const res = await fetch('/api/local-auth/verify', {
         method: 'POST',
@@ -141,18 +147,22 @@ export const SecurityAndSnapshotsSettings: React.FC<SecurityAndSnapshotsSettings
       });
       const data = await res.json();
       if (res.ok) {
-        setIsVaultLocked(data.vaultLocked);
+        const nextLocked = Boolean(data.vaultLocked);
+        setIsVaultLocked(nextLocked);
         setVaultPassphrase('');
         setCryptoNotice(
-          data.vaultLocked
+          nextLocked
             ? 'Vault locked with PBKDF2 hash.'
             : 'Vault unlocked successfully.'
         );
+        onVaultLockedChange?.(nextLocked, Boolean(data.hasMasterPassphrase ?? true));
       } else {
         setCryptoNotice(data.error || 'Invalid passphrase.');
       }
     } catch {
       setCryptoNotice('Auth verification failed.');
+    } finally {
+      setIsUpdatingVaultLock(false);
     }
   };
 
@@ -204,6 +214,53 @@ export const SecurityAndSnapshotsSettings: React.FC<SecurityAndSnapshotsSettings
           </button>
         </div>
       </form>
+
+      {/* Local Vault Lock (PBKDF2) */}
+      <div className="p-5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+              {isVaultLocked ? <Lock className="w-4 h-4 text-accent" /> : <Unlock className="w-4 h-4 text-accent" />}
+              <span>Local Vault Lock (PBKDF2)</span>
+            </h3>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+              {hasMasterPassphrase
+                ? 'Master passphrase configured. Locking blocks all workspace and inference API access until unlocked.'
+                : 'Set a local master passphrase (min 4 chars) to enforce server-side vault locking.'}
+            </p>
+          </div>
+          <span className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
+            {isVaultLocked ? 'Locked' : hasMasterPassphrase ? 'Unlocked (Protected)' : 'Unprotected'}
+          </span>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+          <input
+            type="password"
+            aria-label="Local vault passphrase"
+            value={vaultPassphrase}
+            onChange={(e) => setVaultPassphrase(e.target.value)}
+            placeholder={hasMasterPassphrase ? 'Enter master passphrase to lock vault' : 'Create master passphrase (min 4 chars)'}
+            disabled={isUpdatingVaultLock}
+            className="flex-1 px-3.5 py-2.5 text-xs rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus-accent"
+          />
+          <button
+            type="button"
+            onClick={() => { void handleToggleVaultLock(); }}
+            disabled={isUpdatingVaultLock || vaultPassphrase.trim().length < 4}
+            className="px-4 py-2.5 rounded-lg bg-accent text-zinc-950 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+          >
+            {isVaultLocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+            <span>
+              {isVaultLocked
+                ? 'Unlock Vault'
+                : hasMasterPassphrase
+                  ? 'Lock Vault'
+                  : 'Set Passphrase & Lock'}
+            </span>
+          </button>
+        </div>
+      </div>
 
       {/* Snapshot Backup & AES-256-GCM Export */}
       <div className="p-5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 space-y-4">

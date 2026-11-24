@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MemoryFactInput, ToolInvocationResult } from '../utils/workspaceTypes';
 import type { VectorProbeHit, VectorProbeSummary } from '../utils/memory/octoVectorTypes';
 import type { MemoryProbeRecord } from '../data/seedData';
@@ -19,6 +19,11 @@ export function useChatStreamingState() {
   } | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
   const streamCancelledByClearRef = useRef(false);
+  useEffect(() => {
+    return () => {
+      streamAbortRef.current?.abort();
+    };
+  }, []);
   const handleStopStreaming = useCallback(() => {
     streamAbortRef.current?.abort();
   }, []);

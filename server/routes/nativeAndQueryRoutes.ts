@@ -1,5 +1,5 @@
 import type { Express } from 'express';
-import { deduplicateModelIds, getModelComparisonStem, isNomicEmbeddingModel } from '../../src/utils/modelIdResolver';
+import { deduplicateModelIds, isMatchingModelId, isNomicEmbeddingModel } from '../../src/utils/modelIdResolver';
 import { sanitizeJsonObject, sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { getLocalDbRelativePath, LocalDatabaseSchema, saveLocalDb, scanLocalFilesystemModels } from '../../server-db';
@@ -12,19 +12,7 @@ import {
   hasManagedLlamaServer, isInferenceStreamActive, updateActiveModelTtl, unloadActiveLlamaServer
 } from '../llamacpp/llamaCppTtl';
 import { ensureLlamaRouter, unloadRouterModel } from '../llamacpp/llamaRouter';
-
-function isModelLoaded(modelId: string, activeLoaded: string | null): boolean {
-  if (!activeLoaded || !modelId) return false;
-  const cleanTarget = modelId.trim().toLowerCase();
-  const cleanActive = activeLoaded.trim().toLowerCase();
-  if (cleanTarget === cleanActive) return true;
-  const stemTarget = getModelComparisonStem(modelId);
-  const stemActive = getModelComparisonStem(activeLoaded);
-  if (stemTarget && stemActive && stemTarget === stemActive) return true;
-  const baseTarget = cleanTarget.endsWith('.gguf') ? cleanTarget.slice(0, -5) : cleanTarget;
-  const baseActive = cleanActive.endsWith('.gguf') ? cleanActive.slice(0, -5) : cleanActive;
-  return baseTarget === baseActive;
-}
+import { asyncRoute, clampInt, isOptionalObjectBody } from './routeHelpers';
 
 let loadedNativeTtlSeconds: number = APP_ENV.modelTtlSeconds;
 
@@ -45,24 +33,21 @@ export function registerNativeAndQueryRoutes(
     reloadModel: executeLlamaCppLoadWithTtl
   }
 ): void {
-  const asyncRoute = (fn: (req: any, res: any) => Promise<void>) =>
-    (req: any, res: any, next?: any) => fn(req, res).catch((err) => { if (next) next(err); else throw err; });
-  const isObjectBody = (value: unknown): value is Record<string, unknown> =>
-    value === undefined || (value !== null && typeof value === 'object' && !Array.isArray(value));
-
   // 1. Unified Built-In llama.cpp TTL Endpoint (/api/engine/ttl & /api/llamacpp/ttl)
-  const handleTtlRequest = asyncRoute(async (req: any, res: any) => {
-    if (!isObjectBody(req.body)) { res.status(400).json({ error: 'Request body must be a JSON object.' }); return; }
+  const handleTtlRequest = asyncRoute(async (req, res) => {
+    if (!isOptionalObjectBody(req.body)) { res.status(400).json({ error: 'Request body must be a JSON object.' }); return; }
     const localDb = getLocalDb();
     const body = sanitizeJsonObject((req.body || {}) as Record<string, unknown>);
     const targetModel =
       typeof body.modelId === 'string' && body.modelId.trim()
         ? body.modelId.trim()
         : localDb.engineSettings.activeModelId;
-    const ttlSeconds =
-      typeof body.ttlSeconds === 'number' && Number.isFinite(body.ttlSeconds) && body.ttlSeconds >= 0
-        ? Math.max(0, Math.min(GENERATION_DEFAULTS.maxModelTtlSeconds, Math.round(body.ttlSeconds)))
-        : localDb.engineSettings.modelTtlSeconds ?? APP_ENV.modelTtlSeconds;
+    const ttlSeconds = clampInt(
+      body.ttlSeconds,
+      0,
+      GENERATION_DEFAULTS.maxModelTtlSeconds,
+      localDb.engineSettings.modelTtlSeconds ?? APP_ENV.modelTtlSeconds
+    );
 
     localDb.engineSettings.modelTtlSeconds = ttlSeconds;
     loadedNativeTtlSeconds = ttlSeconds;
@@ -113,7 +98,7 @@ export function registerNativeAndQueryRoutes(
 
   // 2. Local Database Query Explorer Endpoint (/api/local-db/query)
   app.post('/api/local-db/query', (req, res) => {
-    if (!isObjectBody(req.body)) { res.status(400).json({ error: 'Request body must be a JSON object.' }); return; }
+    if (!isOptionalObjectBody(req.body)) { res.status(400).json({ error: 'Request body must be a JSON object.' }); return; }
     const start = Date.now();
     const localDb = getLocalDb();
     const body = sanitizeJsonObject((req.body || {}) as Record<string, unknown>);
@@ -186,7 +171,7 @@ export function registerNativeAndQueryRoutes(
         path: matchedFile?.relativePath || `${cleanModelsDir}/${id}.gguf`,
         format: 'gguf', quantization: matchedFile?.quantization || 'GGUF',
         sizeBytes: matchedFile?.sizeBytes || 0, engine: 'llama.cpp',
-        loaded: isModelLoaded(id, activeLoaded)
+        loaded: isMatchingModelId(id, activeLoaded)
       };
     });
     res.json(list);
@@ -204,7 +189,7 @@ export function registerNativeAndQueryRoutes(
         const matchedFile = ggufFiles.find((f) => f.id === id || f.fileName.startsWith(id));
         return {
           id, name: id, format: 'gguf', quantization: matchedFile?.quantization || 'GGUF',
-          sizeBytes: matchedFile?.sizeBytes || 0, loaded: isModelLoaded(id, activeLoaded)
+          sizeBytes: matchedFile?.sizeBytes || 0, loaded: isMatchingModelId(id, activeLoaded)
         };
       }),
       ggufFiles
@@ -251,8 +236,8 @@ export function registerNativeAndQueryRoutes(
     const isOnline = Boolean(discovered.llamaCppReachable);
     const loadedModels = isOnline ? discovered.liveChatModels : [];
     const activeLoaded = getActiveLoadedLlamaModel();
-    const unloadModelId = loadedModels.find((id) => isModelLoaded(id, activeLoaded)) ||
-      loadedModels.find((id) => isModelLoaded(id, localDb.engineSettings.activeModelId)) || null;
+    const unloadModelId = loadedModels.find((id) => isMatchingModelId(id, activeLoaded)) ||
+      loadedModels.find((id) => isMatchingModelId(id, localDb.engineSettings.activeModelId)) || null;
     const targetModelId = loadedModels[0] || activeLoaded || localDb.engineSettings.activeModelId || '';
     const modelConfig = resolveModelConfig(
       localDb.engineSettings.modelConfigs,
@@ -273,22 +258,17 @@ export function registerNativeAndQueryRoutes(
   }));
 
   app.post('/api/native/load', asyncRoute(async (req, res) => {
-    if (!isObjectBody(req.body)) { res.status(400).json({ error: 'Request body must be a JSON object.' }); return; }
+    if (!isOptionalObjectBody(req.body)) { res.status(400).json({ error: 'Request body must be a JSON object.' }); return; }
     const localDb = getLocalDb();
     const body = sanitizeJsonObject((req.body || {}) as Record<string, unknown>);
     const modelId = String(
       body.modelId || body.modelPath || localDb.engineSettings.activeModelId || ''
     ).trim();
-    const ttlSeconds = Math.max(
+    const ttlSeconds = clampInt(
+      body.ttlSeconds,
       0,
-      Math.min(
-        GENERATION_DEFAULTS.maxModelTtlSeconds,
-        Math.round(
-          typeof body.ttlSeconds === 'number' && Number.isFinite(body.ttlSeconds)
-            ? body.ttlSeconds
-            : localDb.engineSettings.modelTtlSeconds ?? APP_ENV.modelTtlSeconds
-        )
-      )
+      GENERATION_DEFAULTS.maxModelTtlSeconds,
+      localDb.engineSettings.modelTtlSeconds ?? APP_ENV.modelTtlSeconds
     );
     if (ttlSeconds === 0) {
       res.status(409).json({ error: 'Manual model loading is unavailable when the unload timeout is zero. Send a chat prompt to load the model on demand.' });
@@ -348,7 +328,7 @@ export function registerNativeAndQueryRoutes(
   }));
 
   const handleUnloadRequest = async (req: any, res: any) => {
-    if (!isObjectBody(req.body)) { res.status(400).json({ error: 'Request body must be a JSON object.' }); return; }
+    if (!isOptionalObjectBody(req.body)) { res.status(400).json({ error: 'Request body must be a JSON object.' }); return; }
     const requested = req.body?.modelId;
     if (requested !== undefined && (typeof requested !== 'string' || !requested.trim())) {
       res.status(400).json({ error: 'modelId must be a nonempty string.' });
@@ -364,7 +344,7 @@ export function registerNativeAndQueryRoutes(
     try {
       const db = getLocalDb();
       const target = typeof requested === 'string' ? requested.trim() : prev;
-      if (target && !isModelLoaded(target, prev) && !isModelLoaded(target, db.engineSettings.activeModelId)) {
+      if (target && !isMatchingModelId(target, prev) && !isMatchingModelId(target, db.engineSettings.activeModelId)) {
         res.status(400).json({ error: 'Only the active or explicitly selected chat model can be unloaded.' });
         return;
       }
@@ -372,11 +352,11 @@ export function registerNativeAndQueryRoutes(
         res.status(409).json({ error: 'No model is currently managed by LLMCP. Models used only by other clients are not unloaded.' });
         return;
       }
-      if (isModelLoaded(target, prev)) {
+      if (isMatchingModelId(target, prev)) {
         await unloadActiveLlamaServer();
       } else {
         const discovered = await discoverInstalledModels(db);
-        const liveTarget = discovered.liveChatModels.find((id) => isModelLoaded(id, target));
+        const liveTarget = discovered.liveChatModels.find((id) => isMatchingModelId(id, target));
         if (!liveTarget) {
           res.status(409).json({ error: 'The selected model is not currently loaded.' });
           return;
@@ -411,7 +391,7 @@ export function registerNativeAndQueryRoutes(
   });
 
   app.post('/api/native/model-configs', asyncRoute(async (req, res) => {
-    if (!isObjectBody(req.body)) { res.status(400).json({ error: 'Request body must be a JSON object.' }); return; }
+    if (!isOptionalObjectBody(req.body)) { res.status(400).json({ error: 'Request body must be a JSON object.' }); return; }
     const body = sanitizeJsonObject((req.body || {}) as Record<string, unknown>);
     const requestedIds = Array.isArray(body.modelIds)
       ? body.modelIds.filter((id): id is string => typeof id === 'string').map((id) => id.trim())
