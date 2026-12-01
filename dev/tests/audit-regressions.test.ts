@@ -16,8 +16,6 @@ import { registerWebAndAgentToolRoutes } from '../../server/tools/mcpAndAgentRou
 import { streamOpenAiCompletion } from '../../server/routes/chatStreamingEngine';
 import { resolveReasoningBudget } from '../../src/utils/reasoningBudget';
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
-import { estimateTokenCount } from '../../src/utils/tokens';
-import { extractDiamondMemoryCandidate } from '../../src/utils/memory/memoryScanner';
 
 test('unknown API routes return JSON 404 without intercepting the UI', async (t) => {
   const app = express();

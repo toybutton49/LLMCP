@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import React from 'react';
+import React, { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { Window } from 'happy-dom';
 import { LlamaCppEngineSettings } from '../../src/components/settings/LlamaCppEngineSettings';
 import { ChatHeader } from '../../src/components/chat/ChatHeader';
 import { MemoryCard } from '../../src/components/memory/MemoryCard';
+import { MemoryProbePanel } from '../../src/components/memory/MemoryProbePanel';
 import { RouterReadinessBanner } from '../../src/components/layout/RouterReadinessBanner';
-import type { ProviderOption } from '../../src/components/ChatView';
 import { INITIAL_SESSIONS } from '../../src/data/seedData';
 import { reconcileProviderModelSelection } from '../../src/hooks/workspaceStateDefaults';
 import { streamOpenAiCompletion } from '../../server/routes/chatStreamingEngine';
@@ -18,7 +19,6 @@ import {
   unloadActiveLlamaServer,
   refreshActiveTtlTimer,
   getActiveLoadedLlamaModel,
-  schedulePostResponseTtl
 } from '../../server/llamacpp/llamaCppTtl';
 import { ensureLocalDb } from '../../server-db';
 
@@ -132,12 +132,25 @@ test('ChatHeader exposes thinking while keeping model and persona controls out o
   assert.ok(markup.includes('Download'));
   assert.ok(markup.includes('Reset'));
   assert.ok(markup.includes('aria-label="Chat reasoning effort"'));
+  assert.ok(markup.includes('data-testid="chat-memory-status"'));
+  assert.ok(markup.includes('aria-label="Memory is always on"'));
+  assert.ok(markup.includes('memory-indicator-pulse'));
+  assert.ok(markup.includes('data-testid="chat-web-search-toggle"'));
+  assert.ok(markup.includes('aria-pressed="true"'));
   for (const effort of ['off', 'low', 'medium', 'high']) {
     assert.ok(markup.includes(`<option value="${effort}"`), `${effort} is selectable`);
   }
   assert.ok(markup.includes('value="medium" selected'), 'new chats default to Medium');
   assert.equal(markup.includes('Select Model for this Chat'), false);
   assert.equal(markup.includes('Select Active Persona'), false);
+
+  const searchOff = renderToStaticMarkup(React.createElement(ChatHeader, {
+    session: { ...INITIAL_SESSIONS[0], webSearchEnabled: false },
+    onUpdateSession: () => {},
+    onClearSessionMessages: () => {},
+    onOpenTokenAnalytics: () => {}
+  }));
+  assert.ok(searchOff.includes('aria-pressed="false"'));
 });
 
 test('provider refresh keeps global-model sessions implicit and reconciles stale selections to server state', () => {
@@ -234,12 +247,103 @@ test('Boost 9: Octo Heart Embedding Model Parameters descriptions are clear and 
   assert.equal(content.includes('Unit-sphere scaling'), false, 'Confusing jargon Unit-sphere scaling must be removed');
 });
 
-test('Boost 10: Memory Probe & Query supports Card-based record view and raw JSON', () => {
-  const dbSettingsPath = path.join(ROOT_DIR, 'src', 'components', 'memory', 'MemoryProbePanel.tsx');
-  const content = fs.readFileSync(dbSettingsPath, 'utf-8');
+test('Boost 10: Memory Probe cards copy record JSON and support raw JSON view', async (t) => {
+  const result = {
+    collection: 'memories', totalCount: 2, matchedCount: 2, executionMs: 1,
+    records: [
+      { id: 'memory-1', key: 'Answer style', fact: 'Be concise.', tags: ['style'] },
+      { id: 'memory-2', key: 'Output style', fact: 'Use Markdown.', tags: [] }
+    ]
+  };
+  const dom = new Window({ url: 'http://localhost:3000' });
+  const globals = ['window', 'document', 'navigator', 'fetch', 'IS_REACT_ACT_ENVIRONMENT'];
+  const previous = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  const requests: string[] = [];
+  for (const [name, value] of Object.entries({
+    window: dom,
+    document: dom.document,
+    navigator: dom.navigator,
+    fetch: async (url: string) => {
+      requests.push(url);
+      return Response.json(result);
+    },
+    IS_REACT_ACT_ENVIRONMENT: true
+  })) {
+    Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
+  }
+  const { createRoot } = await import('react-dom/client');
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  t.after(async () => {
+    try {
+      await act(async () => root.unmount());
+      await dom.happyDOM.abort();
+    } finally {
+      for (const name of globals) {
+        const descriptor = previous.get(name);
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else Reflect.deleteProperty(globalThis, name);
+      }
+    }
+  });
 
-  assert.ok(content.includes("viewMode === 'cards'"), 'DatabaseQuerySettings must support cards mode');
-  assert.ok(content.includes("viewMode === 'json'"), 'DatabaseQuerySettings must support raw JSON mode');
-  assert.ok(content.includes('Copy record JSON'), 'Cards must provide copy action');
+  const writes: string[] = [];
+  let mode: 'pending' | 'denied' | 'success' = 'pending';
+  let finishWrite: () => void = () => { throw new Error('No clipboard write pending'); };
+  const clipboard = {
+    writeText: (text: string): Promise<void> => {
+      writes.push(text);
+      if (mode === 'pending') return new Promise((resolve) => { finishWrite = resolve; });
+      if (mode === 'denied') return Promise.reject(new Error('Clipboard permission denied'));
+      return Promise.resolve();
+    }
+  };
+  Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
+  await act(async () => {
+    root.render(React.createElement(MemoryProbePanel, { memories: [], onSaveDirective: () => {} }));
+  });
+  const exactMode = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+    .find((button) => button.textContent === 'Exact text');
+  assert.ok(exactMode, 'Exact text search must be selectable');
+  await act(async () => exactMode.click());
+  assert.deepEqual(requests, ['/api/local-db/query']);
+
+  const cards = container.querySelectorAll<HTMLLIElement>('[data-testid="database-records"] > li');
+  assert.equal(cards.length, 2, 'Each result must render as a card');
+  const firstCopy = cards[0].querySelector<HTMLButtonElement>('button[aria-label="Copy record JSON"]');
+  const secondCopy = cards[1].querySelector<HTMLButtonElement>('button[aria-label="Copy record JSON"]');
+  assert.ok(firstCopy && secondCopy, 'Each card must provide a copy action');
+  await act(async () => firstCopy.click());
+  assert.deepEqual(writes, [JSON.stringify(result.records[0], null, 2)]);
+  assert.equal(firstCopy.getAttribute('aria-label'), 'Copy record JSON', 'A pending write is not a successful copy');
+  await act(async () => finishWrite());
+  assert.equal(firstCopy.getAttribute('aria-label'), 'Copied record JSON');
+
+  mode = 'denied';
+  await act(async () => secondCopy.click());
+  assert.ok(container.querySelector('[role="alert"]')?.textContent?.includes('Clipboard permission denied'));
+  assert.equal(container.querySelectorAll('button[aria-label="Copied record JSON"]').length, 0, 'A denied write is not a successful copy');
+
+  Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+  await act(async () => firstCopy.click());
+  assert.ok(container.querySelector('[role="alert"]')?.textContent?.includes('Clipboard access is unavailable'));
+  assert.equal(container.querySelectorAll('button[aria-label="Copied record JSON"]').length, 0, 'An unavailable clipboard is not a successful copy');
+
+  mode = 'success';
+  Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
+  await act(async () => secondCopy.click());
+  assert.equal(writes.at(-1), JSON.stringify(result.records[1], null, 2));
+  assert.equal(secondCopy.getAttribute('aria-label'), 'Copied record JSON');
+  assert.equal(container.querySelectorAll('[role="alert"]').length, 0, 'A successful retry clears the error');
+
+  const rawJson = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+    .find((button) => button.textContent === 'Raw JSON');
+  assert.ok(rawJson, 'Raw JSON view must be selectable');
+  await act(async () => rawJson.click());
+  const rawText = container.querySelector('pre')?.textContent;
+  assert.ok(rawText);
+  assert.deepEqual(JSON.parse(rawText), result.records);
+  assert.equal(container.querySelectorAll('button[aria-label="Copy record JSON"]').length, 0);
 });
 

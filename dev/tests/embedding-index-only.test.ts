@@ -187,3 +187,33 @@ test('failed embedding requests stop the retained server and report the error', 
   await retrieval.search(options, model);
   assert.equal(starts, 2);
 });
+
+test('a failed embedding-server shutdown retains ownership so it can be retried', async (t) => {
+  let starts = 0;
+  let stops = 0;
+  const retrieval = new EmbeddingRetrieval(
+    async () => {
+      starts++;
+      return {
+        baseUrl: 'http://127.0.0.1:8081',
+        apiKey: 'test',
+        stop: async () => {
+          stops++;
+          if (stops === 1) throw new Error('test shutdown failure');
+        }
+      };
+    },
+    async () => ({ data: [{ embedding: [3, 4] }] })
+  );
+  t.after(() => retrieval.close());
+  const model = { fileName: 'nomic.gguf', fullPath: 'nomic.gguf', revision: '1' };
+  await assert.rejects(retrieval.search({
+    query: 'example',
+    documents: [{ id: 'one', title: 'example', category: 'test', content: 'example text' }],
+    model: model.fileName, dimensions: 2, batchSize: 1, normalize: true,
+    chunkSize: 120, chunkOverlap: 0, topK: 1, minScore: 0, hybridDenseWeight: 1
+  }, model), (error: unknown) => error instanceof Error && error.message === 'test shutdown failure');
+  await retrieval.close();
+  assert.equal(starts, 1);
+  assert.equal(stops, 2, 'the same server must receive the retry');
+});

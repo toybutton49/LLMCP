@@ -1,6 +1,7 @@
 import { WorkspaceSession, WorkspaceMessage, INITIAL_SESSIONS } from '../data/seedData';
 import { estimateTokenCount } from '../utils/tokens';
 import { ReasoningEffortLevel } from '../utils/workspaceTypes';
+import { GENERATION_DEFAULTS } from '../data/runtimeDefaults';
 import {
   ProgrammaticPromptEnvelope,
   ProgrammaticResponseEnvelope,
@@ -59,7 +60,7 @@ export class ChatOrchestrator {
       temperature,
       thinkingEnabled: true,
       reasoningEffort: 'medium',
-      webSearchEnabled: false,
+      webSearchEnabled: GENERATION_DEFAULTS.webSearchEnabled,
       enabledPluginIds: [...this.defaultPluginIds],
       messageCount: 0,
       createdAt: now,
@@ -79,7 +80,7 @@ export class ChatOrchestrator {
       temperature: options.temperature,
       thinkingEnabled: options.thinkingEnabled ?? true,
       reasoningEffort: options.reasoningEffort ?? 'medium',
-      webSearchEnabled: false,
+      webSearchEnabled: GENERATION_DEFAULTS.webSearchEnabled,
       enabledPluginIds: options.enabledPluginIds ? [...options.enabledPluginIds] : [...this.defaultPluginIds],
       messageCount: 0,
       createdAt: now,

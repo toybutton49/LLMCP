@@ -3,11 +3,13 @@ import {
   WorkspaceMessage,
   DEFAULT_BRANDING,
   INITIAL_SESSIONS,
-  INITIAL_MESSAGES_BY_SESSION,
   INITIAL_MEMORIES
 } from '../data/seedData';
 import { WorkspaceBranding, MemoryEmbeddingConfig, MemoryFactInput, WorkbenchAccentId, UiDensityId } from '../utils/workspaceTypes';
-import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS, MEMORY_EMBEDDING_DEFAULTS, RUNTIME_DEFAULTS, TTS_DEFAULTS } from '../data/runtimeDefaults';
+import {
+  GENERATION_DEFAULTS, HARDWARE_DEFAULTS, RUNTIME_DEFAULTS, TTS_DEFAULTS,
+  createDefaultMemoryEmbeddingConfig
+} from '../data/runtimeDefaults';
 import { validateWorkspaceSync } from '../utils/workspaceValidation';
 
 export interface WorkspaceSnapshot {
@@ -98,14 +100,7 @@ export class StorageOrchestrator {
         accentTheme: 'copper',
         uiDensity: 'comfortable'
       },
-      memoryEmbeddingConfig: {
-        embeddingModel: MEMORY_EMBEDDING_DEFAULTS.embeddingModel,
-        embeddingDimensions: MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions,
-        embeddingBatchSize: MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize,
-        normalizeEmbeddings: MEMORY_EMBEDDING_DEFAULTS.normalizeEmbeddings,
-        hybridDenseWeight: MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight,
-        minScore: MEMORY_EMBEDDING_DEFAULTS.minScore
-      },
+      memoryEmbeddingConfig: createDefaultMemoryEmbeddingConfig(),
       sessions: [cleanSession],
       messagesBySession: { [cleanSession.id]: [] },
       memories: [...INITIAL_MEMORIES]

@@ -8,9 +8,7 @@ import {
   endActiveInferenceStream,
   executeLlamaCppLoadWithTtl,
   getActiveLoadedLlamaModel,
-  clearActiveLoadedLlamaModel,
   unloadActiveLlamaServer,
-  refreshActiveTtlTimer,
   schedulePostResponseTtl,
   getLlamaServerPort
 } from '../../server/llamacpp/llamaCppTtl';
@@ -21,6 +19,8 @@ import { safeEvaluateArithmetic, compactEvictedContext, stripThinkingTags } from
 import { normalizeSessionPluginIds } from '../../src/hooks/workspaceStateDefaults';
 import { INITIAL_SESSIONS } from '../../src/data/seedData';
 import { ensureLocalDb } from '../../server/db/localDatabase';
+import { APP_ENV } from '../../server/config/env';
+import { ggufFixture } from './gguf-fixture';
 
 test('Kill Duplicate Thinking: Multi-turn tool execution thinking blocks', () => {
   const multiTurnRawResponse = `<think>
@@ -139,25 +139,34 @@ test('llama.cpp TTL: Rejects empty model safely', async () => {
   assert.equal(result.error, 'No .gguf model specified for llama.cpp model loading.');
 });
 
-test('llama.cpp Model Scanner: Discovers GGUF reasoning models and Octo Heart embedding model in ./models', () => {
+test('llama.cpp Model Scanner: Discovers GGUF reasoning and embedding models in the configured directory', (t) => {
+  const root = path.join(process.cwd(), '.test-data');
+  fs.mkdirSync(root, { recursive: true });
+  const modelsDir = fs.mkdtempSync(path.join(root, 'scanner-'));
+  const previous = process.env.LLMCP_MODELS_DIR;
+  process.env.LLMCP_MODELS_DIR = modelsDir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.LLMCP_MODELS_DIR;
+    else process.env.LLMCP_MODELS_DIR = previous;
+    fs.rmSync(modelsDir, { recursive: true, force: true });
+  });
+  fs.writeFileSync(path.join(modelsDir, 'thinking-chat.gguf'), ggufFixture());
+  fs.writeFileSync(path.join(modelsDir, 'nomic-embed-test.gguf'), ggufFixture('nomic-bert', true));
   const scanResult = scanLocalFilesystemModels();
-  assert.ok(Array.isArray(scanResult.ggufModels));
-  assert.ok(Array.isArray(scanResult.embeddingModels));
-  assert.ok(Array.isArray(scanResult.embeddingFiles));
-  assert.equal(scanResult.modelsDirectory, './models');
+  assert.deepEqual(scanResult.ggufModels, ['thinking-chat']);
+  assert.deepEqual(scanResult.embeddingModels, ['nomic-embed-test.gguf']);
+  assert.equal(scanResult.modelsDirectory, APP_ENV.modelsDir);
   for (const f of [...scanResult.ggufFiles, ...scanResult.embeddingFiles]) {
     assert.ok(
-      f.relativePath.startsWith('./models/'),
-      `Relative path must point to ./models/: ${f.relativePath}`
+      f.relativePath.startsWith(`${scanResult.modelsDirectory}/`),
+      `Relative path must point to the configured models directory: ${f.relativePath}`
     );
   }
-  if (scanResult.embeddingFiles.length > 0) {
-    assert.equal(
-      scanResult.octoHeartModel,
-      scanResult.embeddingFiles[0].fileName,
-      'The first discovered embedding model is selected dynamically'
-    );
-  }
+  assert.equal(
+    scanResult.octoHeartModel,
+    scanResult.embeddingFiles[0].fileName,
+    'The first discovered embedding model is selected dynamically'
+  );
   assert.equal(isAuxiliaryOrEmbeddingModel('nomic-embed-text-v1.5.Q8_0'), true);
   assert.equal(isAuxiliaryOrEmbeddingModel('bge-large-en-v1.5'), true);
   assert.equal(isAuxiliaryOrEmbeddingModel('granite-embedding-107m'), true);

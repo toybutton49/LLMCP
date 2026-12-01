@@ -12,7 +12,6 @@ import { GgufAndHardwareSection } from '../../src/components/settings/GgufAndHar
 import { MemoryEmbeddingSettings } from '../../src/components/settings/MemoryEmbeddingSettings';
 import { MEMORY_EMBEDDING_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { SecurityAndSnapshotsSettings } from '../../src/components/settings/SecurityAndSnapshotsSettings';
-import { AVAILABLE_PLUGINS } from '../../src/tools';
 import { composeSystemInstruction } from '../../src/utils/promptAndMutations';
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { DEFAULT_BRANDING, INITIAL_SESSIONS } from '../../src/data/seedData';
@@ -103,6 +102,9 @@ describe('Programmatic Prompt & Response Structure (Non-JSON Chat UI)', () => {
     assert.ok(markup.includes('Prompt input'));
     assert.ok(markup.includes('Streaming answer'));
     assert.ok(markup.includes('Checking'));
+    assert.equal(markup.split('data-testid="chat-web-search-toggle"').length - 1, 1);
+    assert.equal(markup.split('data-testid="chat-memory-status"').length - 1, 1);
+    assert.equal(markup.split('aria-label="Chat reasoning effort"').length - 1, 1);
     assert.ok(!markup.includes('LLMCP Octopus Logo'));
 
     const emptyChat = renderToStaticMarkup(React.createElement(ChatView, {
@@ -257,12 +259,10 @@ describe('Programmatic Prompt & Response Structure (Non-JSON Chat UI)', () => {
   it('renders composer context meter as a non-clickable status readout rather than a modal button', () => {
     const markup = renderToStaticMarkup(
       React.createElement(ChatComposer, {
-        session: INITIAL_SESSIONS[0],
         inputPrompt: '',
         onChangePrompt: () => {},
         onSubmitPrompt: () => {},
         isStreaming: false,
-        onUpdateSession: () => {},
         sessionUsedTokens: 512,
         maxContextTokens: 8192
       })
@@ -272,35 +272,12 @@ describe('Programmatic Prompt & Response Structure (Non-JSON Chat UI)', () => {
       'Context meter must be a non-clickable status div'
     );
     assert.equal(markup.includes('Click for breakdown'), false, 'Context meter tooltip must not invite clicking');
-    assert.ok(markup.includes('Reasoning: Medium'));
-    assert.equal(markup.includes('Reasoning effort level'), false, 'reasoning is automatic');
+    assert.equal(markup.includes('Reasoning:'), false, 'reasoning control stays in the chat header only');
+    assert.equal(markup.includes('Memory'), false, 'always-on memory indicator stays in the chat header only');
+    assert.equal(markup.includes('Web Search'), false, 'web search toggle stays in the chat header only');
     assert.equal(markup.includes('Choose which optional tools'), false, 'system tools have no user toggles');
     assert.equal(markup.includes('calculator'), false);
     assert.equal(markup.includes('system_context'), false);
-  });
-
-  it('keeps the Web Search toggle in the composer with accurate on/off state', () => {
-    const composerProps = {
-      session: { ...INITIAL_SESSIONS[0], webSearchEnabled: true },
-      inputPrompt: '', onChangePrompt: () => {}, onSubmitPrompt: () => {},
-      isStreaming: false, onUpdateSession: () => {}
-    };
-    const enabledMarkup = renderToStaticMarkup(
-      React.createElement(ChatComposer, composerProps)
-    );
-    assert.ok(
-      enabledMarkup.includes('aria-pressed="true"'),
-      'Web Search must be marked enabled when webSearchEnabled is true'
-    );
-    assert.ok(enabledMarkup.includes('Web Search'));
-
-    const disabledMarkup = renderToStaticMarkup(
-      React.createElement(ChatComposer, { ...composerProps, session: { ...composerProps.session, webSearchEnabled: false } })
-    );
-    assert.ok(
-      disabledMarkup.includes('aria-pressed="false"'),
-      'Web Search must reflect disabled state when toggled off'
-    );
   });
 
   it('keeps prompt and response shapes sealed while permitting validated data updates', () => {

@@ -8,16 +8,9 @@ import {
 import { MemoryEmbeddingConfig, WorkspaceBranding } from '../utils/workspaceTypes';
 import { getModelComparisonStem, resolveCanonicalModelId } from '../utils/modelIdResolver';
 import { DEFAULT_LLAMA_CPP_BASE_URL } from '../utils/endpointSecurity';
-import { MEMORY_EMBEDDING_DEFAULTS } from '../data/runtimeDefaults';
+import { GENERATION_DEFAULTS, createDefaultMemoryEmbeddingConfig } from '../data/runtimeDefaults';
 
-export const DEFAULT_MEMORY_EMBEDDING_CONFIG: MemoryEmbeddingConfig = {
-  embeddingModel: MEMORY_EMBEDDING_DEFAULTS.embeddingModel,
-  embeddingDimensions: MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions,
-  embeddingBatchSize: MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize,
-  normalizeEmbeddings: MEMORY_EMBEDDING_DEFAULTS.normalizeEmbeddings,
-  hybridDenseWeight: MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight,
-  minScore: MEMORY_EMBEDDING_DEFAULTS.minScore
-};
+export const DEFAULT_MEMORY_EMBEDDING_CONFIG: MemoryEmbeddingConfig = createDefaultMemoryEmbeddingConfig();
 
 export const DEFAULT_PROVIDERS: ProviderOption[] = [
   {
@@ -74,7 +67,7 @@ export function normalizeLoadedSessions(
       ...stripLegacySessionFeatureFlags(s),
       providerId: 'llamacpp',
       messageCount: Array.isArray(msgs) ? msgs.length : (s.messageCount ?? 0),
-      webSearchEnabled: typeof s.webSearchEnabled === 'boolean' ? s.webSearchEnabled : false,
+      webSearchEnabled: typeof s.webSearchEnabled === 'boolean' ? s.webSearchEnabled : GENERATION_DEFAULTS.webSearchEnabled,
       enabledPluginIds: normalizeSessionPluginIds(s.enabledPluginIds)
     };
   });

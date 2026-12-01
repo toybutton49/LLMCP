@@ -123,8 +123,10 @@ export class EmbeddingRetrieval {
 
   private async stopServer(): Promise<void> {
     const active = this.activeServer;
-    this.activeServer = null;
-    if (active) await active.server.stop();
+    if (active) {
+      await active.server.stop();
+      this.activeServer = null;
+    }
   }
 
   public async close(): Promise<void> {

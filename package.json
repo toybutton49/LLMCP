@@ -12,20 +12,18 @@
     "start": "tsx server.ts",
     "preview": "tsx server.ts --production",
     "clean": "node -e \"const fs = require('node:fs'); fs.rmSync('dist', { recursive: true, force: true }); fs.rmSync('server.js', { force: true });\"",
-    "clean:data": "tsx server/maintenance/clean-data.ts",
-    "clean:vectors": "tsx server/maintenance/clean-vector-db.ts",
+    "clean:data": "tsx dev/wipe-data.ts",
     "lint": "tsc --noEmit",
-    "test": "node dev/run-tests.mjs"
+    "test": "node dev/tests/run-tests.mjs",
+    "test:live": "node dev/tests/run-tests.mjs --live"
   },
   "dependencies": {
-    "@napi-rs/canvas": "^1.1.1",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
     "express": "^4.21.2",
     "kokoro-js": "^1.2.1",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
-    "pdfjs-dist": "^6.5.438",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "sharp": "^0.35.5",
@@ -38,6 +36,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
+    "happy-dom": "^21.0.4",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2"
   },

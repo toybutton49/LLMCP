@@ -36,7 +36,9 @@ export function normalizeChatGenerationParams(
   const savedWebSearch = session?.webSearchEnabled;
   const requestedEffort = body.reasoningEffort ?? session?.reasoningEffort ?? localDb.engineSettings.reasoningEffort;
   const allowWebSearch =
-    typeof body.webSearchEnabled === 'boolean' ? body.webSearchEnabled : savedWebSearch === true;
+    typeof body.webSearchEnabled === 'boolean'
+      ? body.webSearchEnabled
+      : savedWebSearch ?? GENERATION_DEFAULTS.webSearchEnabled;
 
   return {
     allowWebSearch,

@@ -2,19 +2,13 @@ import React, { useEffect, useRef } from 'react';
 import {
   Send,
   Square,
-  Globe,
   Gauge
 } from 'lucide-react';
-import { WorkspaceSession } from '../../data/seedData';
 import { HARDWARE_DEFAULTS, TELEMETRY_DEFAULTS } from '../../data/runtimeDefaults';
 import { DIRECTIVE_TEXT } from '../../data/memoryUiText';
 import { estimateTokenCount } from '../../utils/tokens';
-import { OctopusIcon } from '../layout/OctopusIcon';
 
 interface ChatComposerProps {
-  session: WorkspaceSession;
-  thinkingEnabled?: boolean;
-  reasoningEffort?: 'low' | 'medium' | 'high';
   inputPrompt: string;
   onChangePrompt: (val: string) => void;
   onSubmitPrompt: (e: React.FormEvent) => void;
@@ -22,22 +16,12 @@ interface ChatComposerProps {
   busyInOtherChat?: boolean;
   isPreparing?: boolean;
   onStopStreaming?: () => void;
-  onUpdateSession: (updates: Partial<WorkspaceSession>) => void;
   sessionUsedTokens?: number;
   contextTrimmed?: boolean;
   maxContextTokens?: number;
 }
 
-const chipClass = (active: boolean) => `inline-flex items-center gap-1 px-2 py-1 rounded-md text-[0.75rem] font-medium border transition-colors cursor-pointer ${
-  active
-    ? 'bg-accent text-zinc-950 border-accent font-semibold'
-    : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800'
-}`;
-
 export const ChatComposer: React.FC<ChatComposerProps> = ({
-  session,
-  thinkingEnabled = true,
-  reasoningEffort = 'medium',
   inputPrompt,
   onChangePrompt,
   onSubmitPrompt,
@@ -45,17 +29,11 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   busyInOtherChat = false,
   isPreparing = false,
   onStopStreaming,
-  onUpdateSession,
   sessionUsedTokens = 0,
   contextTrimmed = false,
   maxContextTokens = HARDWARE_DEFAULTS.contextSize
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const webSearchOn = session.webSearchEnabled === true;
-  const effort = session.reasoningEffort ?? reasoningEffort;
-  const reasoningLabel = (session.thinkingEnabled ?? thinkingEnabled)
-    ? effort.charAt(0).toUpperCase() + effort.slice(1)
-    : 'Off';
 
   const draftTokens = inputPrompt.trim() ? estimateTokenCount(inputPrompt) : 0;
   const combinedContextTokens = sessionUsedTokens + draftTokens;
@@ -73,7 +51,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
 
   return (
     <div className="chat-composer-safe-area px-4 sm:px-6 py-3 border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shrink-0">
-      <form onSubmit={onSubmitPrompt} className="max-w-4xl mx-auto">
+      <form onSubmit={onSubmitPrompt} className="max-w-5xl mx-auto">
         <div
           data-testid="structured-json-composer"
           data-schema-version="2.0"
@@ -108,33 +86,6 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
 
           {/* Bottom Controls Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-t border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-50 dark:bg-zinc-950/60 rounded-b-lg">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span
-                role="status"
-                aria-label="Memory is always on"
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[0.75rem] font-medium border border-accent bg-accent-subtle text-accent"
-              >
-                <OctopusIcon className="w-3 h-3" />
-                <span>Memory always on</span>
-              </span>
-
-              <span className="px-2 py-1 text-[0.75rem] text-zinc-500 dark:text-zinc-400" title="Change thinking in the chat header">
-                Reasoning: {reasoningLabel}
-              </span>
-
-              <button
-                type="button"
-                aria-pressed={webSearchOn}
-                onClick={() => onUpdateSession({ webSearchEnabled: !webSearchOn })}
-                title={webSearchOn ? 'Live web search is enabled for this chat (click to disable)' : 'Live web search is disabled for this chat (click to enable)'}
-                className={chipClass(webSearchOn)}
-              >
-                <Globe className="w-3 h-3" />
-                <span>Web Search</span>
-                <span className="font-mono opacity-80">{webSearchOn ? 'On' : 'Off'}</span>
-              </button>
-            </div>
-
             <div className="flex items-center gap-2">
               <div
                 role="status"

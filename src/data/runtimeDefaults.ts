@@ -1,6 +1,8 @@
 // Centralized defaults for engine, hardware, memory embeddings, memory probing, telemetry, and storage.
 // All runtime modules read saved workspace settings or environment variables first, using these only as defaults.
 
+import type { MemoryEmbeddingConfig } from '../utils/workspaceTypes';
+
 export const RUNTIME_DEFAULTS = {
   bindHost: '0.0.0.0',
   uiPort: 3000,
@@ -29,6 +31,7 @@ export const GENERATION_DEFAULTS = {
   minRepeatPenalty: 1.0,
   maxRepeatPenalty: 2.0,
   thinkingEnabled: true,
+  webSearchEnabled: true,
   reasoningEffort: 'medium' as const,
   thinkingBudget: 1024,
   minThinkingBudget: 128,
@@ -91,6 +94,17 @@ export const MEMORY_EMBEDDING_DEFAULTS = {
   minAllowedScore: 0.01,
   maxAllowedScore: 0.8
 } as const;
+
+export function createDefaultMemoryEmbeddingConfig(): MemoryEmbeddingConfig {
+  return {
+    embeddingModel: MEMORY_EMBEDDING_DEFAULTS.embeddingModel,
+    embeddingDimensions: MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions,
+    embeddingBatchSize: MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize,
+    normalizeEmbeddings: MEMORY_EMBEDDING_DEFAULTS.normalizeEmbeddings,
+    hybridDenseWeight: MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight,
+    minScore: MEMORY_EMBEDDING_DEFAULTS.minScore
+  };
+}
 
 /** Every active directive applies; past this many prompt tokens the most important ones are injected and the rest are probe-able. */
 export const MEMORY_DIRECTIVE_DEFAULTS = {

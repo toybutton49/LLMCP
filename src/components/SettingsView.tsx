@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { Activity, Cpu, HardDrive } from 'lucide-react';
-import { LocalProviderId, WorkbenchAccentId, UiDensityId, WorkspaceBranding, MemoryEmbeddingConfig } from '../utils/workspaceTypes';
+import type {
+  GlobalModelSettings, GlobalWorkflowSettings, LocalProviderId, WorkbenchAccentId, UiDensityId,
+  MemoryEmbeddingConfig
+} from '../utils/workspaceTypes';
 import { deduplicateModelIds } from '../utils/modelIdResolver';
 import { DEFAULT_LLAMA_CPP_BASE_URL } from '../utils/endpointSecurity';
 import { GENERATION_DEFAULTS, TTS_DEFAULTS } from '../data/runtimeDefaults';
@@ -16,7 +19,6 @@ import { OctopusIcon } from './layout/OctopusIcon';
 interface SettingsPayload {
   activePort: number;
   preferredLocalPort: number;
-  activeProviderId: LocalProviderId;
   activeModelId: string;
   llamaCppBaseUrl: string;
   modelsDirectory?: string;
@@ -31,7 +33,6 @@ interface SettingsPayload {
   accentTheme: WorkbenchAccentId;
   uiDensity: UiDensityId;
   customGgufModels: string[];
-  branding?: WorkspaceBranding;
   memoryEmbeddingConfig: MemoryEmbeddingConfig;
   hasMasterPassphrase?: boolean;
   vaultLocked?: boolean;
@@ -41,28 +42,13 @@ interface SettingsPayload {
 
 interface SettingsViewProps {
   providers: ProviderOption[];
-  activeProviderId: LocalProviderId;
   activeModelId: string;
   activeChatModelId: string;
   defaultTemperature: number;
-  onApplyGlobalWorkflowSettings?: (next: {
-    llamaCppBaseUrl?: string;
-    activeModelId: string;
-    defaultTemperature: number;
-    thinkingEnabled: boolean;
-    reasoningEffort: 'low' | 'medium' | 'high';
-    thinkingBudget?: number;
-    modelTtlSeconds?: number;
-    contextSize?: number;
-    topP: number;
-    maxTokens: number;
-    repeatPenalty: number;
-  }) => void;
+  onApplyGlobalWorkflowSettings?: (next: GlobalWorkflowSettings) => void;
   modelTtlSeconds?: number;
   onUpdateModelTtl?: (seconds: number) => void;
   memoryEmbeddingConfig: MemoryEmbeddingConfig;
-  branding: WorkspaceBranding;
-  onUpdateBranding: (updates: Partial<WorkspaceBranding>) => void;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   accentTheme: WorkbenchAccentId;
@@ -105,7 +91,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   modelTtlSeconds = GENERATION_DEFAULTS.modelTtlSeconds,
   onUpdateModelTtl,
   memoryEmbeddingConfig,
-  branding,
   onSelectGlobalProviderAndModel,
   onSelectActiveChatModel,
   onUpdateMemoryEmbeddingConfig,
@@ -148,19 +133,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const customModels = settingsData?.customGgufModels || [];
   const allModels = deduplicateModelIds([...discoveredModels, ...customModels]);
 
-  const handleSaveEngineSettings = async (next: {
-    llamaCppBaseUrl: string;
-    activeModelId: string;
-    defaultTemperature: number;
-    thinkingEnabled: boolean;
-    reasoningEffort: 'low' | 'medium' | 'high';
-    thinkingBudget?: number;
-    modelTtlSeconds?: number;
-    contextSize?: number;
-    topP: number;
-    maxTokens: number;
-    repeatPenalty: number;
-  }) => {
+  const handleSaveEngineSettings = async (next: GlobalModelSettings) => {
     await saveWorkspaceSettings<{ settings: SettingsPayload }>({
       activeProviderId: 'llamacpp',
       activeModelId: next.activeModelId,
@@ -243,6 +216,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     { id: 'diagnostics', label: 'Diagnostics', icon: <Activity className="w-4 h-4" /> }
   ];
 
+  const ttsSection = (
+    <TtsModelSettings
+      ttsModelId={ttsModelId}
+      ttsVoice={ttsVoice}
+      ttsSpeed={ttsSpeed}
+      onUpdateTtsSettings={(updates) => onUpdateTtsSettings?.(updates)}
+    />
+  );
+
   return (
     <div className="flex-1 h-full overflow-y-auto bg-zinc-950 p-4 sm:p-6">
       <div className="max-w-5xl mx-auto space-y-6">
@@ -310,22 +292,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onRemoveModel={handleRemoveModel}
                 isProbing={isProbing}
                 probeStatus={probeStatus}
-                ttsSection={
-                  <TtsModelSettings
-                    ttsModelId={ttsModelId}
-                    ttsVoice={ttsVoice}
-                    ttsSpeed={ttsSpeed}
-                    onUpdateTtsSettings={(updates) => onUpdateTtsSettings?.(updates)}
-                  />
-                }
+                ttsSection={ttsSection}
               />
             ) : (
-              <TtsModelSettings
-                ttsModelId={ttsModelId}
-                ttsVoice={ttsVoice}
-                ttsSpeed={ttsSpeed}
-                onUpdateTtsSettings={(updates) => onUpdateTtsSettings?.(updates)}
-              />
+              ttsSection
             )}
           </div>
         )}

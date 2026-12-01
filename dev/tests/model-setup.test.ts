@@ -22,6 +22,11 @@ test('fresh workspaces have zero hardcoded model filenames and discover installe
   }
   assert.deepEqual(fresh, DEFAULT_MEMORY_EMBEDDING_CONFIG, 'client and storage defaults share one source');
   assert.deepEqual(normalizeMemoryEmbeddingConfig({}), DEFAULT_MEMORY_EMBEDDING_CONFIG, 'server and client defaults share one source');
+  const anotherSnapshot = new StorageOrchestrator().createFreshInstallSnapshot().memoryEmbeddingConfig;
+  fresh.embeddingModel = 'custom-embedding.gguf';
+  assert.equal(anotherSnapshot.embeddingModel, '', 'fresh snapshots must not share mutable settings');
+  assert.equal(DEFAULT_MEMORY_EMBEDDING_CONFIG.embeddingModel, '');
+  assert.equal(normalizeMemoryEmbeddingConfig({}).embeddingModel, '');
   const selected = normalizeMemoryEmbeddingConfig({ embeddingModel: 'missing-nomic.gguf' });
   assert.equal(selected.embeddingModel, 'missing-nomic.gguf');
   const cleared = normalizeMemoryEmbeddingConfig({ embeddingModel: '' }, selected);
@@ -53,7 +58,7 @@ test('fresh workspaces have zero hardcoded model filenames and discover installe
 });
 
 test('default embeddingRetrieval stops its temporary server immediately after retrieval', async () => {
-  // Verify the exported singleton does not retain a warm embedding process between calls (NATIVE_INFERENCE.md)
+  // Verify the exported singleton does not retain a warm embedding process between calls (MODEL_RUNTIME.md)
   assert.equal((embeddingRetrieval as unknown as { idleMs: number }).idleMs, 0);
 });
 

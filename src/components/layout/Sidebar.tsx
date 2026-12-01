@@ -4,7 +4,7 @@ import {
   Plus, Pencil, Check, Trash2, Search, X, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
 import { WorkspaceSession } from '../../data/seedData';
-import { LocalProviderId, WorkbenchAccentId, WorkspaceBranding } from '../../utils/workspaceTypes';
+import { WorkbenchAccentId } from '../../utils/workspaceTypes';
 import { LlmcpLogo } from './LlmcpLogo';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 import { OctopusIcon } from './OctopusIcon';
@@ -12,7 +12,6 @@ import { OctopusIcon } from './OctopusIcon';
 export type WorkspaceTab = 'chat' | 'memory' | 'analytics' | 'gateway';
 
 export interface SidebarProps {
-  branding: WorkspaceBranding;
   activeTab: WorkspaceTab;
   onSelectTab: (tab: WorkspaceTab) => void;
   sessions: WorkspaceSession[];
@@ -30,14 +29,12 @@ export interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   activeMemoryCount: number;
-  activeProviderId: LocalProviderId;
   activeModelId: string;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
-  branding,
   activeTab,
   onSelectTab,
   sessions,

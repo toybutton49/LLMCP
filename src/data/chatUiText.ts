@@ -1,4 +1,4 @@
-// User-facing text for the chat window and the activity chips under each Octopus response.
+// User-facing text for the chat window and activity inside each Octopus response.
 
 export const CHAT_ACTIVITY_TEXT = {
   reasoning: 'Octopus reasoning',
@@ -17,6 +17,8 @@ export const CHAT_ACTIVITY_TEXT = {
   verifyWithWebTitle: 'Search the web for this response',
   inspectSources: 'Inspect Sources',
   hideSources: 'Hide Sources',
+  toolDetails: 'Tool details',
+  hideToolDetails: 'Hide tool details',
   toolDuration: (ms: number) => `${ms}ms`
 } as const;
 

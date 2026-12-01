@@ -4,7 +4,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoriesPanel } from '../../src/components/memory/MemoriesPanel';
 import { OrchestratorSettingsSection } from '../../src/components/orchestrator/OrchestratorSettingsSection';
-import { ChatComposer } from '../../src/components/chat/ChatComposer';
+import { ChatHeader } from '../../src/components/chat/ChatHeader';
 import { INITIAL_SESSIONS } from '../../src/data/seedData';
 import { computeMemoryStats } from '../../src/utils/memory';
 import { estimateTokenCount } from '../../src/utils/tokens';
@@ -29,17 +29,21 @@ test('Active Tokens excludes paused directives and reaches zero when all are pau
   assert.ok(paused.slice(pausedStart, pausedStart + 220).includes('~0<'));
 });
 
-test('composer keeps Web Search opt-in without exposing internal system tool selection', () => {
+test('chat header keeps Web Search opt-in and exposes always-on memory', () => {
   const props = {
-    session: INITIAL_SESSIONS[0], inputPrompt: '', isStreaming: false,
-    onChangePrompt() {}, onSubmitPrompt() {}, onUpdateSession() {}
+    session: INITIAL_SESSIONS[0],
+    onUpdateSession() {},
+    onClearSessionMessages() {},
+    onOpenTokenAnalytics() {}
   };
   for (const enabled of [false, true]) {
-    const markup = renderToStaticMarkup(React.createElement(ChatComposer, {
+    const markup = renderToStaticMarkup(React.createElement(ChatHeader, {
       ...props, session: { ...props.session, webSearchEnabled: enabled }
     }));
     assert.ok(markup.includes(`aria-pressed="${enabled}"`));
     assert.ok(markup.includes('Web Search'));
+    assert.ok(markup.includes('Memory is always on'));
+    assert.ok(markup.includes('memory-indicator-pulse'));
     assert.equal(markup.includes('tools-popup-window'), false);
     assert.equal(markup.includes('calculator'), false);
     assert.equal(markup.includes('system_context'), false);

@@ -16,7 +16,8 @@ test('application system flow runs in an isolated workspace', (t) => {
     cwd: dir,
     env: {
       ...process.env, LLMCP_ISOLATED_SYSTEM_TEST: '1',
-      LOCAL_DB_PATH: '.local-data/llmcp-db.json', LLMCP_VECTOR_DB_PATH: ''
+      LOCAL_DB_PATH: '.local-data/llmcp-db.json', LLMCP_VECTOR_DB_PATH: '',
+      LLMCP_MODELS_DIR: 'models'
     },
     encoding: 'utf8',
     timeout: 60000

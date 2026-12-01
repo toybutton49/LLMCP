@@ -22,6 +22,18 @@ export interface ServerLogEntry {
 }
 
 const MAX_SERVER_LOGS = 300;
+const VALID_LOG_LEVELS: readonly ServerLogLevel[] = ['INFO', 'WARN', 'ERROR', 'DEBUG'];
+const VALID_LOG_SUBSYSTEMS: readonly ServerLogSubsystem[] = [
+  'inference', 'tool', 'context', 'knowledge', 'storage', 'system'
+];
+
+function isServerLogLevel(value: string | undefined): value is ServerLogLevel {
+  return VALID_LOG_LEVELS.some((level) => level === value);
+}
+
+function isServerLogSubsystem(value: string | undefined): value is ServerLogSubsystem {
+  return VALID_LOG_SUBSYSTEMS.some((subsystem) => subsystem === value);
+}
 
 class ServerRuntimeLogger {
   private buffer: ServerLogEntry[] = [];
@@ -148,22 +160,8 @@ export function registerServerLogRoutes(app: Express): void {
       typeof req.query.subsystem === 'string' ? req.query.subsystem.toLowerCase() : undefined;
     const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 150;
 
-    const validLevels: ServerLogLevel[] = ['INFO', 'WARN', 'ERROR', 'DEBUG'];
-    const validSubsystems: ServerLogSubsystem[] = [
-      'inference',
-      'tool',
-      'context',
-      'knowledge',
-      'storage',
-      'system'
-    ];
-
-    const level = validLevels.includes(levelRaw as ServerLogLevel)
-      ? (levelRaw as ServerLogLevel)
-      : undefined;
-    const subsystem = validSubsystems.includes(subsystemRaw as ServerLogSubsystem)
-      ? (subsystemRaw as ServerLogSubsystem)
-      : undefined;
+    const level = isServerLogLevel(levelRaw) ? levelRaw : undefined;
+    const subsystem = isServerLogSubsystem(subsystemRaw) ? subsystemRaw : undefined;
 
     res.json({
       logs: serverLogger.getEntries({
@@ -212,23 +210,10 @@ export function registerServerLogRoutes(app: Express): void {
       durationMs?: number;
       metadata?: Record<string, unknown>;
     });
-    const validLevels: ServerLogLevel[] = ['INFO', 'WARN', 'ERROR', 'DEBUG'];
-    const validSubsystems: ServerLogSubsystem[] = [
-      'inference',
-      'tool',
-      'context',
-      'knowledge',
-      'storage',
-      'system'
-    ];
     const rawLevel = typeof body.level === 'string' ? body.level.toUpperCase() : 'INFO';
     const rawSub = typeof body.subsystem === 'string' ? body.subsystem.toLowerCase() : 'system';
-    const level: ServerLogLevel = validLevels.includes(rawLevel as ServerLogLevel)
-      ? (rawLevel as ServerLogLevel)
-      : 'INFO';
-    const subsystem: ServerLogSubsystem = validSubsystems.includes(rawSub as ServerLogSubsystem)
-      ? (rawSub as ServerLogSubsystem)
-      : 'system';
+    const level: ServerLogLevel = isServerLogLevel(rawLevel) ? rawLevel : 'INFO';
+    const subsystem: ServerLogSubsystem = isServerLogSubsystem(rawSub) ? rawSub : 'system';
     const message = typeof body.message === 'string' ? body.message.trim().slice(0, 500) : '';
     if (!message) {
       res.status(400).json({ ok: false, error: 'Log message is required.' });

@@ -194,7 +194,7 @@ export class OctoVectorDatabase {
       };
       const tmpPath = `${currentPath}.${process.pid}.${Date.now()}.${++nextVectorTempWriteId}.tmp`;
       try {
-        fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf-8');
+        fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf-8');
         fs.renameSync(tmpPath, currentPath);
       } finally {
         try {

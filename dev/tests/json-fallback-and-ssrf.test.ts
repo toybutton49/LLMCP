@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import dns from 'node:dns/promises';
 import {
   detectRawJsonToolCalls, extractJsonBlocks, extractJsonSpans,
   extractInlineGgufToolCalls, stripRawJsonToolCalls, isTopLevelJsonComplete
@@ -109,7 +110,8 @@ test('Raw JSON Tool Call Fallback: Array of calls, XML precedence, and non-tool 
   assert.equal(isTopLevelJsonComplete('{"a": 1'), false);
 });
 
-test('SSRF Guard with Manual Redirect: Blocks loopback and internal redirect targets', async () => {
+test('SSRF Guard with Manual Redirect: Blocks loopback and internal redirect targets', async (t) => {
+  t.mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
   const originalFetch = globalThis.fetch;
   const recordedFetchUrls: string[] = [];
   const recordedFetchOptions: RequestInit[] = [];

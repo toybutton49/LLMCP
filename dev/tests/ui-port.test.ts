@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { build as viteBuild } from 'vite';
-import { APP_ENV, UI_PORT, validateBindHost, validateUiPort } from '../../server/config/env';
+import { UI_PORT, validateBindHost, validateUiPort } from '../../server/config/env';
 import {
   createNetworkAccessMiddleware,
   isAllowedClientIp,

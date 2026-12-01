@@ -202,24 +202,6 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
           copiedId={copiedId}
         />
       )}
-      {isStreaming && liveToolResults.length > 0 && (
-        <section aria-label="Live tool results" className="space-y-2 rounded-lg border border-zinc-200 dark:border-zinc-800 p-3">
-          <h3 className="text-[0.75rem] font-semibold text-zinc-600 dark:text-zinc-300">Live context and tool results</h3>
-          {liveToolResults.map((result, index) => (
-            <details key={`${result.pluginId}-${index}`} className="rounded border border-zinc-200 dark:border-zinc-800">
-              <summary className="cursor-pointer px-2.5 py-2 text-xs">
-                {result.pluginName || result.pluginId} ({result.durationMs}ms)
-              </summary>
-              <div className="space-y-2 border-t border-zinc-200 dark:border-zinc-800 p-2.5 text-[0.75rem]">
-                <p className="text-zinc-500">{result.inputSummary}</p>
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-zinc-700 dark:text-zinc-300">
-                  {result.outputSummary}
-                </pre>
-              </div>
-            </details>
-          ))}
-        </section>
-      )}
       <ConfirmDeleteModal
         isOpen={!!messagePendingDeleteId}
         onClose={() => setMessagePendingDeleteId(null)}

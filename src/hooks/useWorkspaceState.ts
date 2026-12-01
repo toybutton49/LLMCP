@@ -4,7 +4,10 @@ import {
   INITIAL_SESSIONS, INITIAL_MESSAGES_BY_SESSION, INITIAL_MEMORIES
 } from '../data/seedData';
 
-import { WorkspaceBranding, MemoryEmbeddingConfig, MemoryFactInput, WorkbenchAccentId, UiDensityId, LocalProviderId } from '../utils/workspaceTypes';
+import {
+  WorkspaceBranding, MemoryEmbeddingConfig, MemoryFactInput, WorkbenchAccentId, UiDensityId, LocalProviderId,
+  type GlobalWorkflowSettings
+} from '../utils/workspaceTypes';
 import { mutateMemoryItem } from '../utils/promptAndMutations';
 import { deduplicateModelIds, isNomicEmbeddingModel } from '../utils/modelIdResolver';
 import { sanitizeLoopbackEndpoint } from '../utils/endpointSecurity';
@@ -398,19 +401,7 @@ export function useWorkspaceState() {
     [setStatusNotice]
   );
 
-  const handleApplyGlobalWorkflowSettings = useCallback((next: {
-    llamaCppBaseUrl?: string;
-    activeModelId: string;
-    defaultTemperature: number;
-    thinkingEnabled: boolean;
-    reasoningEffort: 'low' | 'medium' | 'high';
-    thinkingBudget?: number;
-    modelTtlSeconds?: number;
-    contextSize?: number;
-    topP: number;
-    maxTokens: number;
-    repeatPenalty: number;
-  }) => {
+  const handleApplyGlobalWorkflowSettings = useCallback((next: GlobalWorkflowSettings) => {
     const nextSessions = (prev: WorkspaceSession[]) => prev.map((s) => ({
       ...s, modelId: '', temperature: next.defaultTemperature,
       thinkingEnabled: next.thinkingEnabled, reasoningEffort: next.reasoningEffort

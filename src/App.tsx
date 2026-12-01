@@ -115,9 +115,7 @@ export default function App() {
         collapsed={ws.sidebarCollapsed}
         onToggleCollapse={() => ws.setSidebarCollapsed((c) => !c)}
         activeMemoryCount={ws.memories.filter((m) => m.isActive).length}
-        activeProviderId="llamacpp"
         activeModelId={ws.activeSession.modelId || ws.activeModelId}
-        branding={ws.branding}
       />
 
       <div className="flex flex-col flex-1 h-full min-w-0 overflow-hidden relative">
@@ -217,7 +215,6 @@ export default function App() {
               sessions={ws.sessions}
               activeSessionId={ws.activeSession.id}
               messagesBySession={ws.messagesBySession}
-              activeProviderId="llamacpp"
               activeModelId={ws.activeSession.modelId || ws.activeModelId}
               activeMemoryCount={ws.memories.filter((m) => m.isActive).length}
             />
@@ -226,7 +223,6 @@ export default function App() {
           {ws.activeTab === 'gateway' && (
             <SettingsView
               providers={ws.providers}
-              activeProviderId="llamacpp"
               activeModelId={ws.activeModelId}
               activeChatModelId={ws.activeModelId || ws.activeSession.modelId}
               defaultTemperature={ws.defaultTemperature}
@@ -234,8 +230,6 @@ export default function App() {
               modelTtlSeconds={ws.modelTtlSeconds}
               onUpdateModelTtl={ws.setModelTtlSeconds}
               memoryEmbeddingConfig={ws.memoryEmbeddingConfig}
-              branding={ws.branding}
-              onUpdateBranding={handlers.handleUpdateBranding}
               darkMode={ws.darkMode}
               onToggleDarkMode={() => ws.setDarkMode((d) => !d)}
               accentTheme={ws.accentTheme}

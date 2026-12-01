@@ -1,0 +1,3 @@
+5. Add a feature to queue a message by pressing send during generation. a seperate send button should appear upon typing into the prompt box while another generation is running. Stop should be useable. Queued messages send after a stop signal or the AI finishes responding.
+
+6. What current features can we enhance, are there any quality of life fixes we can implement and what small quality of life features can we add to make using this application even better?

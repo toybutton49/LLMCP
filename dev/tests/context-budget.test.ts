@@ -6,6 +6,57 @@ import { canAffordContextSummary, fitConversationToContext, memoryProbeLimitForR
 import { ContextOrchestrator } from '../../src/orchestrators/contextOrchestrator';
 import { ChatOrchestrator } from '../../src/orchestrators/chatOrchestrator';
 import { INITIAL_SESSIONS } from '../../src/data/seedData';
+import { normalizeConversationHistory } from '../../src/utils/promptAndMutations';
+import {
+  collectRetainedMessageIds, normalizeConversationWithSourceIds,
+  type ChatHistoryMessage
+} from '../../server/routes/chatHistoryPruning';
+
+test('client and server normalize the same turns while retaining source message IDs', () => {
+  const history: ChatHistoryMessage[] = [
+    { id: 'dropped', role: 'assistant', content: ' earlier reply ' },
+    { id: ' user-1 ', role: 'user', content: ' first question ' },
+    { id: 'user-2', role: 'user', content: ' more details ' },
+    { id: 'system', role: 'system', content: 'ignored instruction' },
+    { id: 'reply-1', role: 'assistant', content: ' first answer ' },
+    { id: 'reply-1', role: 'assistant', content: ' more answer ' },
+    { id: 'blank', role: 'user', content: '  ' },
+    { id: 'user-3', role: 'user', content: ' latest question ' }
+  ];
+  const result = normalizeConversationWithSourceIds(history);
+  const expected = [
+    { role: 'user', content: 'first question\n\nmore details' },
+    { role: 'assistant', content: 'first answer\n\nmore answer' },
+    { role: 'user', content: 'latest question' }
+  ];
+  assert.deepEqual(result.messages, expected);
+  assert.deepEqual(normalizeConversationHistory(history), expected);
+  assert.equal(result.hasIncomingIds, true);
+  assert.deepEqual(collectRetainedMessageIds(result.messages, result.sourceIdsByTurn), [
+    'user-1', 'user-2', 'reply-1', 'user-3'
+  ]);
+  assert.deepEqual(collectRetainedMessageIds(result.messages.slice(1), result.sourceIdsByTurn), [
+    'reply-1', 'user-3'
+  ]);
+  assert.deepEqual(collectRetainedMessageIds([{ ...result.messages[0] }], result.sourceIdsByTurn), []);
+
+  const limited = normalizeConversationWithSourceIds(history, 2);
+  assert.deepEqual(limited.messages, [
+    { role: 'user', content: 'latest question' }
+  ]);
+  assert.deepEqual(normalizeConversationHistory(history, 2), limited.messages);
+  assert.deepEqual(collectRetainedMessageIds(limited.messages, limited.sourceIdsByTurn), ['user-3']);
+});
+
+test('discarded leading assistant IDs still mark history as having incoming IDs', () => {
+  const result = normalizeConversationWithSourceIds([
+    { id: ' discarded ', role: 'assistant', content: 'prior answer' },
+    { role: 'user', content: 'current question' }
+  ]);
+  assert.equal(result.hasIncomingIds, true);
+  assert.deepEqual(result.messages, [{ role: 'user', content: 'current question' }]);
+  assert.deepEqual(collectRetainedMessageIds(result.messages, result.sourceIdsByTurn), []);
+});
 
 test('pressure-compacted context keeps a short new prompt usable without reinjecting archived turns', () => {
   const chat = new ChatOrchestrator();

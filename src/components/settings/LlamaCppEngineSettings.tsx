@@ -6,6 +6,7 @@ import {
 import { GgufAndHardwareSection, DiscoveredGguf, AppSettings } from './GgufAndHardwareSection';
 import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS, RUNTIME_DEFAULTS, TELEMETRY_DEFAULTS } from '../../data/runtimeDefaults';
 import { DEFAULT_LLAMA_CPP_BASE_URL } from '../../utils/endpointSecurity';
+import type { GlobalModelSettings } from '../../utils/workspaceTypes';
 import { GlobalGenerationDefaultsSection } from './GlobalGenerationDefaultsSection';
 import { useModelHardwareSettings } from './useModelHardwareSettings';
 import { persistGlobalModelSettings } from './persistGlobalModelSettings';
@@ -40,19 +41,7 @@ export interface LlamaCppEngineSettingsProps {
   maxTokens?: number;
   repeatPenalty?: number;
   models?: string[];
-  onSaveSettings?: (next: {
-    llamaCppBaseUrl: string;
-    activeModelId: string;
-    defaultTemperature: number;
-    thinkingEnabled: boolean;
-    reasoningEffort: 'low' | 'medium' | 'high';
-    thinkingBudget?: number;
-    modelTtlSeconds?: number;
-    contextSize?: number;
-    topP: number;
-    maxTokens: number;
-    repeatPenalty: number;
-  }) => Promise<void> | void;
+  onSaveSettings?: (next: GlobalModelSettings) => Promise<void> | void;
   onSelectActiveModel?: (modelId: string) => void;
   onProbeModels?: () => void;
   onAddModel?: (name: string) => void;

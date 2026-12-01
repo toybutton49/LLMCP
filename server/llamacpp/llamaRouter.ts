@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +6,7 @@ import { APP_ENV, WORKSPACE_ROOT } from '../config/env';
 import { ensureLocalDb, scanLocalFilesystemModels } from '../../server-db';
 import { HARDWARE_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { resolveLlamaServerBinary } from './llamaCppTtl';
+import { stopLlamaChildProcess } from './processLifecycle';
 import { getModelComparisonStem } from '../../src/utils/modelIdResolver';
 import type { DiscoveredGgufFile } from '../db/cryptoAndModels';
 import {
@@ -69,44 +70,15 @@ function removeStaleRouterDirectories(): void {
   }
 }
 
-export async function stopRouterChildProcess(
+export function stopRouterChildProcess(
   processToStop: ChildProcess | null,
   graceMs = 2500,
   totalTimeoutMs = 5000
 ): Promise<void> {
-  if (!processToStop || processToStop.pid === undefined || processToStop.exitCode !== null || processToStop.signalCode !== null) {
-    return;
-  }
-  const pid = processToStop.pid;
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    const finish = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(forceTimer);
-      clearTimeout(failTimer);
-      if (err) reject(err);
-      else resolve();
-    };
-    const failTimer = setTimeout(
-      () => finish(new Error(`Could not stop llama.cpp router process ${pid} within ${totalTimeoutMs}ms.`)),
-      totalTimeoutMs
-    );
-    const forceTimer = setTimeout(() => {
-      if (process.platform === 'win32') {
-        execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
-      } else {
-        try { processToStop.kill('SIGKILL'); } catch { /* process already exited */ }
-      }
-    }, graceMs);
-    processToStop.once('close', () => finish());
-    try {
-      if (!processToStop.kill() && (processToStop.exitCode !== null || processToStop.signalCode !== null)) {
-        finish();
-      }
-    } catch {
-      finish();
-    }
+  return stopLlamaChildProcess(processToStop, {
+    graceMs,
+    totalTimeoutMs,
+    errorMessage: `Could not stop llama.cpp router process ${processToStop?.pid} within ${totalTimeoutMs}ms.`
   });
 }
 
@@ -136,13 +108,23 @@ export function stopManagedRouter(): void {
 export async function stopManagedRouterAsync(graceMs = 2500, totalTimeoutMs = 5000): Promise<void> {
   const processToStop = child;
   const dir = presetDirectory;
+  const preset = activePreset;
   child = null;
   presetDirectory = null;
   activePreset = '';
+  let retained = false;
   try {
     await stopRouterChildProcess(processToStop, graceMs, totalTimeoutMs);
+  } catch (error) {
+    if (processToStop && processToStop.exitCode === null && processToStop.signalCode === null && !child) {
+      child = processToStop;
+      presetDirectory = dir;
+      activePreset = preset;
+      retained = true;
+    }
+    throw error;
   } finally {
-    clearPresetDirectory(dir);
+    if (!retained) clearPresetDirectory(dir);
   }
 }
 

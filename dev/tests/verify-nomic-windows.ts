@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { EmbeddingRetrieval, resolveEmbeddingModel } from '../server/llamacpp/embeddingRetrieval';
+import { EmbeddingRetrieval, resolveEmbeddingModel } from '../../server/llamacpp/embeddingRetrieval';
 
 const model = resolveEmbeddingModel('nomic-embed-text-v1.5.Q8_0.gguf');
 assert.ok(model, 'Nomic model must be present for live verification');

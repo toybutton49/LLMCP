@@ -8,10 +8,12 @@ import { MEMORY_EMBEDDING_DEFAULTS } from '../../src/data/runtimeDefaults';
 const LEGACY_KEYS = ['ragConfig', 'ragDocuments', 'vaultFiles', 'vaultMatrixColumns', 'fileRepoMigrationCompleted'];
 
 test('first boot provisions an empty private workspace database', () => {
-  const filename = `.local-data/first-boot-${process.pid}-${Date.now()}.json`;
-  const absolutePath = path.resolve(process.cwd(), filename);
+  const testRoot = path.join(process.cwd(), '.test-data');
+  fs.mkdirSync(testRoot, { recursive: true });
+  const directory = fs.mkdtempSync(path.join(testRoot, 'first-boot-'));
+  const absolutePath = path.join(directory, 'workspace.json');
   const previousPath = process.env.LOCAL_DB_PATH;
-  process.env.LOCAL_DB_PATH = filename;
+  process.env.LOCAL_DB_PATH = absolutePath;
   try {
     const database = ensureLocalDb();
     assert.equal(fs.existsSync(absolutePath), true);
@@ -24,7 +26,7 @@ test('first boot provisions an empty private workspace database', () => {
   } finally {
     if (previousPath === undefined) delete process.env.LOCAL_DB_PATH;
     else process.env.LOCAL_DB_PATH = previousPath;
-    if (fs.existsSync(absolutePath)) fs.unlinkSync(absolutePath);
+    fs.rmSync(directory, { recursive: true, force: true });
   }
 });
 

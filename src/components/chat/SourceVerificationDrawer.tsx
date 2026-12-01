@@ -32,7 +32,7 @@ interface SourceVerificationDrawerProps {
 
 /**
  * Activity above each Octopus answer: reasoning toggle, web search chip, memory probe
- * chips and other tool chips on one row, with the expanded reasoning trace and sources below.
+ * chips and other tool chips on one row, with reasoning, sources and tool details below.
  */
 export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> = ({
   message,
@@ -55,7 +55,8 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
   const webSourceCount = analysis.sources.filter((source) => source.sourceKind === 'web').length;
   const memoryProbes = message.memoryProbes || [];
   const showGroundingPill = webTools.length === 0 && !isStreaming;
-  const showActions = !isStreaming && (Boolean(onVerifyWithWeb) || analysis.sources.length > 0);
+  const hasDetails = analysis.sources.length > 0 || tools.length > 0;
+  const showActions = !isStreaming && (Boolean(onVerifyWithWeb) || hasDetails);
   if (!showReasoning && webTools.length === 0 && memoryProbes.length === 0 && otherTools.length === 0 && isStreaming) {
     return null;
   }
@@ -116,32 +117,35 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
               type="button"
               data-testid="web-search-chip"
               onClick={() => setIsOpen((prev) => !prev)}
-              disabled={analysis.sources.length === 0}
               aria-expanded={isOpen}
               title={CHAT_ACTIVITY_TEXT.webChipTitle(webQueries, webSourceCount)}
-              className={`${chip} bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 hover:border-emerald-500/60 cursor-pointer disabled:cursor-default`}
+              className={`${chip} bg-accent/10 text-zinc-700 dark:text-zinc-300 border-accent/25 hover:bg-accent/15 hover:border-accent/40 cursor-pointer`}
             >
-              <Globe className="w-3.5 h-3.5 shrink-0" />
-              <span className="font-medium">{CHAT_ACTIVITY_TEXT.webSearch}</span>
-              {webQueries.length > 0 && <span className="truncate max-w-[16rem]">{webQueries.join(', ')}</span>}
+              <Globe className="w-3.5 h-3.5 shrink-0 text-accent" />
+              <span className="font-medium shrink-0 whitespace-nowrap">{CHAT_ACTIVITY_TEXT.webSearch}</span>
+              {webQueries.length > 0 && <span className="min-w-0 truncate max-w-[16rem]">{webQueries.join(', ')}</span>}
               {webSourceCount > 0 && (
-                <span className="opacity-75 whitespace-nowrap tabular-nums">· {CHAT_ACTIVITY_TEXT.webSources(webSourceCount)}</span>
+                <span className="opacity-75 shrink-0 whitespace-nowrap tabular-nums">· {CHAT_ACTIVITY_TEXT.webSources(webSourceCount)}</span>
               )}
+              {isOpen ? <ChevronUp className="w-3 h-3 shrink-0" /> : <ChevronDown className="w-3 h-3 shrink-0" />}
             </button>
           )}
 
           {memoryProbes.map((probe, i) => <MemoryProbeChip key={`probe_${i}`} probe={probe} />)}
 
           {otherTools.map((tool, i) => (
-            <span
+            <button
+              type="button"
               key={`tool_${i}`}
-              title={`${tool.inputSummary} -> ${tool.outputSummary}`}
-              className={`${chip} font-mono bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/25`}
+              onClick={() => setIsOpen((prev) => !prev)}
+              aria-expanded={isOpen}
+              title={tool.inputSummary}
+              className={`${chip} font-mono bg-zinc-100 dark:bg-zinc-800/70 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:border-accent/40 cursor-pointer`}
             >
               <Wrench className="w-3 h-3 shrink-0" />
               <span>{tool.pluginName}</span>
               <span className="opacity-70">({CHAT_ACTIVITY_TEXT.toolDuration(tool.durationMs)})</span>
-            </span>
+            </button>
           ))}
 
           {showGroundingPill && (
@@ -168,14 +172,16 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
               </button>
             )}
 
-            {analysis.sources.length > 0 && (
+            {hasDetails && (
               <button
                 type="button"
                 onClick={() => setIsOpen((prev) => !prev)}
                 aria-expanded={isOpen}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.75rem] font-medium text-accent hover:bg-accent-subtle transition-colors cursor-pointer"
               >
-                <span>{isOpen ? CHAT_ACTIVITY_TEXT.hideSources : CHAT_ACTIVITY_TEXT.inspectSources}</span>
+                <span>{analysis.sources.length > 0
+                  ? (isOpen ? CHAT_ACTIVITY_TEXT.hideSources : CHAT_ACTIVITY_TEXT.inspectSources)
+                  : (isOpen ? CHAT_ACTIVITY_TEXT.hideToolDetails : CHAT_ACTIVITY_TEXT.toolDetails)}</span>
                 {isOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
               </button>
             )}
@@ -192,11 +198,13 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
         </pre>
       )}
 
-      {isOpen && analysis.sources.length > 0 && (
-        <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 space-y-2.5 text-xs">
-          <div className="text-[0.75rem] text-zinc-500 dark:text-zinc-400 leading-normal">
-            {analysis.levelDescription}
-          </div>
+      {isOpen && hasDetails && (
+        <div data-testid="response-tool-details" className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 space-y-2.5 text-xs">
+          {analysis.sources.length > 0 && (
+            <div className="text-[0.75rem] text-zinc-500 dark:text-zinc-400 leading-normal">
+              {analysis.levelDescription}
+            </div>
+          )}
 
           <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
             {analysis.sources.map((item) => (
@@ -216,7 +224,6 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
                       </span>
                     )}
                   </div>
-
                   <div className="flex items-center gap-1 shrink-0">
                     {item.url && (
                       <a
@@ -250,6 +257,29 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
               </div>
             ))}
           </div>
+          {tools.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="font-medium text-zinc-600 dark:text-zinc-300">{CHAT_ACTIVITY_TEXT.toolDetails}</h3>
+              {tools.map((tool, i) => (
+                <details
+                  key={`${tool.pluginId}-${i}`}
+                  className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900"
+                >
+                  <summary className="flex items-center gap-2 cursor-pointer px-3 py-2 text-zinc-600 dark:text-zinc-300">
+                    <ChevronDown className="w-3 h-3 shrink-0 text-accent" />
+                    <span>{isWebToolInvocation(tool) ? CHAT_ACTIVITY_TEXT.webSearch : tool.pluginName || tool.pluginId}</span>
+                    <span className="ml-auto shrink-0 text-zinc-500 tabular-nums">{CHAT_ACTIVITY_TEXT.toolDuration(tool.durationMs)}</span>
+                  </summary>
+                  <div className="space-y-2 border-t border-zinc-200 dark:border-zinc-800 p-3">
+                    <p className="break-words text-zinc-500 dark:text-zinc-400">{tool.inputSummary}</p>
+                    <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-zinc-700 dark:text-zinc-300">
+                      {tool.outputSummary}
+                    </pre>
+                  </div>
+                </details>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

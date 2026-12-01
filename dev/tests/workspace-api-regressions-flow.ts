@@ -11,6 +11,17 @@ const { registerWorkspaceRoutes } = await import('../../server/routes/workspaceR
 const { octoVectorDb } = await import('../../src/utils/memory/octoVectorDatabase');
 
 let db: LocalDatabaseSchema = ensureLocalDb();
+assert.equal(db.sessions[0].webSearchEnabled, true, 'fresh workspaces enable web search');
+for (const enabled of [false, true]) {
+  db.sessions[0].webSearchEnabled = enabled;
+  saveLocalDb(db);
+  db = ensureLocalDb();
+  assert.equal(db.sessions[0].webSearchEnabled, enabled, 'restarts preserve the web search choice');
+}
+delete db.sessions[0].webSearchEnabled;
+saveLocalDb(db);
+db = ensureLocalDb();
+assert.equal(db.sessions[0].webSearchEnabled, true, 'legacy sessions default to web search on');
 // Reset must only clear workspace records, never unrelated user files kept beside the database.
 const userFilesDir = path.join(process.cwd(), '.local-data', 'user-files');
 fs.mkdirSync(userFilesDir, { recursive: true });

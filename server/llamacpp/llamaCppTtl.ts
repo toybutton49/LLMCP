@@ -171,9 +171,9 @@ export async function resolveLlamaServerBinary(
     }
 
     const candidates: Array<{ bin: string; args: string[]; subcommand: string[] }> = [
+      { bin: 'llama', args: ['version'], subcommand: ['serve'] },
       { bin: 'llama-server', args: ['--version'], subcommand: [] },
-      { bin: 'llamacpp', args: ['--version'], subcommand: [] },
-      { bin: 'llama', args: ['version'], subcommand: ['serve'] }
+      { bin: 'llamacpp', args: ['--version'], subcommand: [] }
     ];
 
     for (const candidate of candidates) {

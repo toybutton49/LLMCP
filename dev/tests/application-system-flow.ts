@@ -120,6 +120,14 @@ test('isolated HTTP system flow persists, retrieves, uses tools, streams and rec
   assert.equal(logged.entry.message, 'system test log');
   const logs = await (await get('/api/logs?level=warn&subsystem=system')).json();
   assert.ok(logs.logs.some((entry: { message: string }) => entry.message === 'system test log'));
+  const fallbackLog = await jsonPost('/api/logs/client', {
+    level: 'unknown', subsystem: 'unknown', message: 'defaulted system test log'
+  });
+  assert.equal(fallbackLog.entry.level, 'INFO');
+  assert.equal(fallbackLog.entry.subsystem, 'system');
+  const unfilteredLogs = await (await get('/api/logs?level=unknown&subsystem=unknown')).json();
+  assert.ok(unfilteredLogs.logs.some((entry: { message: string }) => entry.message === 'system test log'));
+  assert.ok(unfilteredLogs.logs.some((entry: { message: string }) => entry.message === 'defaulted system test log'));
   const logStream = await get('/api/logs/stream');
   assert.ok(logStream.headers.get('content-type')?.includes('text/event-stream'));
   const logReader = logStream.body?.getReader();
@@ -299,6 +307,7 @@ test('isolated HTTP system flow persists, retrieves, uses tools, streams and rec
     temperature: chatTemperature,
     reasoningEffort: chatReasoningEffort,
     thinkingEnabled: false,
+    webSearchEnabled: false,
     ttlSeconds: 60
   };
   const runChat = async () => {

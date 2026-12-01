@@ -161,6 +161,21 @@ body,
   padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
 }
 
+.memory-indicator-pulse {
+  animation: memory-indicator-pulse 3s ease-in-out infinite;
+}
+
+@keyframes memory-indicator-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .memory-indicator-pulse {
+    animation: none;
+  }
+}
+
 h1, h2, h3, h4, .font-heading {
   font-family: var(--font-heading);
   letter-spacing: -0.014em;

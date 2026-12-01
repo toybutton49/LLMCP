@@ -2,7 +2,6 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { BarChart3, Terminal } from 'lucide-react';
 import { WorkspaceSession, WorkspaceMessage } from '../../data/seedData';
 import { estimateTokenCount } from '../../utils/tokens';
-import { LocalProviderId } from '../../utils/workspaceTypes';
 import {
   orchestrator,
   StructuredLogEntry
@@ -15,7 +14,6 @@ export interface UsageAnalyticsViewProps {
   sessions: WorkspaceSession[];
   activeSessionId: string;
   messagesBySession: Record<string, WorkspaceMessage[]>;
-  activeProviderId: LocalProviderId;
   activeModelId: string;
   activeMemoryCount: number;
 }
@@ -27,7 +25,6 @@ export const UsageAnalyticsView: React.FC<UsageAnalyticsViewProps> = ({
   sessions,
   activeSessionId,
   messagesBySession,
-  activeProviderId,
   activeModelId
 }) => {
   const [subTab, setSubTab] = useState<AnalyticsSubTab>('usage_graphs');

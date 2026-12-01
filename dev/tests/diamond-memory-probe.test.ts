@@ -4,8 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import {
   LLMCPOrchestrator,
-  MemoryOrchestrator,
-  orchestrator
+  MemoryOrchestrator
 } from '../../src/orchestrators';
 import { MEMORY_DIRECTIVE_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { estimateTokenCount } from '../../src/utils/tokens';
@@ -17,8 +16,7 @@ import {
   computeMemoryStats,
   exportMemoriesAsJson,
   parseAndValidateMemoriesJson,
-  mergeMemories,
-  findDuplicateMemories
+  mergeMemories
 } from '../../src/utils/memory/memoryStats';
 import {
   createCuid,

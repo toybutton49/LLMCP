@@ -1,4 +1,5 @@
 import { MemoryFactInput, WorkspaceBranding, LocalProviderId, ToolInvocationResult } from '../utils/workspaceTypes';
+import { GENERATION_DEFAULTS } from './runtimeDefaults';
 
 export interface WorkspaceSession {
   id: string;
@@ -95,7 +96,7 @@ export const INITIAL_SESSIONS: WorkspaceSession[] = [
     providerId: 'llamacpp',
     modelId: '',
     temperature: 0.7,
-    webSearchEnabled: false,
+    webSearchEnabled: GENERATION_DEFAULTS.webSearchEnabled,
     thinkingEnabled: true,
     reasoningEffort: 'medium',
     enabledPluginIds: [],

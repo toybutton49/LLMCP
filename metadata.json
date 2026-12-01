@@ -1,4 +1,0 @@
-{
-  "name": "LLMCP",
-  "description": "Large Language Model Control Portal. Private local chat with GGUF models and always-on memory backed by CPU Nomic embeddings."
-}

@@ -11,9 +11,9 @@
 
 ### 1. The Four Octopus Components
 - **The Brain:** Main LLM in `llama.cpp` (`src/orchestrators/index.ts`, `server/llamacpp/*`) handling reasoning (`reasoning_budget_tokens` / `thinking_budget_tokens`) and autonomous tool selection.
-- **Embedding & Vector DB:** Model-backed retrieval requires the selected, discovered local Nomic embedding model (`src/utils/memory/octoVectorDatabase.ts`, `.local-data/octo-vector-db.json`). Missing or failing models produce explicit errors rather than deterministic fallbacks. Vector probes apply origin role multipliers (`persistent_rule`: 1.25x, `user`: 1.15x, `tool_verified`: 1.10x vs `assistant_synthesis`: 0.70x), tag records with CUIDs, and purge aborted turns.
+- **Embedding & Vector DB:** Model-backed retrieval requires the selected, discovered local Nomic embedding model (`src/utils/memory/octoVectorDatabase.ts`, default `.local-data/octo-vector-db.json`). Missing or failing models produce explicit errors rather than deterministic fallbacks. Vector probes apply origin role multipliers (`persistent_rule`: 1.25x, `user`: 1.10x, `tool_verified`: 1.05x, `assistant_synthesis`: 0.95x, `memory_recall`: 0.85x), tag records with CUIDs, and exclude aborted turns.
 - **The 9 Tentacles:** Modular feature managers in `src/orchestrators/*.ts` (Chat, Intake, Memory, Context, Tools, Inference, Analytics, Storage, Logging).
-- **Tools:** Calculator, system context, and memory retrieval are internal AI-selected tools, not user-selectable plugins. Web search defaults to `Off` and is exposed only when the user enables it.
+- **Tools:** Calculator, system context, and memory retrieval are internal AI-selected tools, not user-selectable plugins. Web search defaults to `On`, can be toggled per chat, and is omitted from prompts and model tool definitions when turned off.
 
 ### 2. Never Reload the Model on UI Refresh
 Opening or refreshing the browser tab must never load the model into GPU memory. The model loads strictly JIT on prompt submission (`POST /api/chat/stream`) or manual click in Settings.
@@ -28,7 +28,7 @@ Every `.ts` and `.tsx` file in `src/`, `server/`, and `dev/` must strictly be 60
 These features have been removed from the codebase. Do not reintroduce document library storage, document retrieval pipelines, or scanned-text extraction routes, modules, settings, or tools. Long-term recall comes only from the always-on Nomic memory.
 
 ### 6. Never Drop the Trailing User Message
-History compaction in `normalizeConversationHistory` must never drop or truncate the most recent user turn.
+History compaction in `normalizeConversationHistory` must never drop or truncate the most recent user/Octopus turn.
 
 ### 7. Never Spawn Subprocesses on Streamed Tokens
 During streaming and `<think>` reasoning, update the idle timer in memory (`refreshActiveTtlTimer`). Never spawn shell commands per token chunk.
@@ -40,10 +40,12 @@ When a tool turn finishes with `role: 'tool'`, do not duplicate the output text 
 Do not guess tool calls via simple string matching. Expose schemas to the model and let the AI Brain decide autonomously.
 
 ### 10. Never Depend on External Cloud Wrappers
-LLMCP runs 100% locally on built-in `llama.cpp` using models placed in the root `./models` folder.
+Model inference runs locally through `llama.cpp` using locally provisioned models (default `./models`, configurable with `LLMCP_MODELS_DIR`). Do not substitute cloud LLM wrappers. Optional web search contacts external search providers and result pages.
 
 ### 11. Never Allow Unbounded Tool Loops
-Cap tool iterations at 4 rounds per turn (`MAX_AGENT_TOOL_ROUNDS = 4`) and track call signatures to prevent repeat loops.
+Cap tool iterations at 4 rounds per turn and track call signatures to prevent repeat loops.
+
+Implementation note: `MAX_TOOL_ROUNDS` currently defaults to 4 but accepts values through 16. Values above 4 exceed this guardrail.
 
 ### 12. Never Use Emojis, Em-Dashes, Yellow/Amber Colors, or Text Wordmarks
 - Use Lucide icons instead of emojis.
@@ -51,7 +53,7 @@ Cap tool iterations at 4 rounds per turn (`MAX_AGENT_TOOL_ROUNDS = 4`) and track
 - Use the signature Salmon (`#f27261`) and clean grayscale palette (no yellow/amber utilities).
 - Use the official Octopus icon logo from `public/assets/logos/llmcp-octopus.jpg` across the app; zero glowing text wordmarks.
 
-### 13. The User is the Principal Systems Architect
+### 13. The HUMAN (NATE G.) is the Principal Systems Architect
 The human user is the sole Systems Architect and sovereign owner of product design, engineering architecture, and roadmap priorities. The coding assistant implements instructions deterministically without overriding architectural mandates or imposing unsolicited refactors.
 
 ### 14. Never Execute `git push`
@@ -65,6 +67,9 @@ Maintain a single root `README.md` (never create subdirectory READMEs). Never co
 
 ### 17. Zero Hardcoded Runtime Values & Token-Based Context Pressure
 Centralize all runtime, hardware, generation, memory embedding, memory-probe, telemetry, and auxiliary server defaults in `src/data/runtimeDefaults.ts` and `server/config/env.ts`. Measure context pressure strictly from active context token length (`>= 90%` of `contextSize`), never GPU VRAM percentage, compacting the active budget to `75%` and batch-embedding evicted turns (both `> 39` turns and token-overflow-evicted turns via `selectActiveWindowMessageIds`) with CPU Nomic embeddings.
+
+Implementation note: 90% and 75% are the current defaults; the runtime also accepts environment overrides for both values.
+
 ### 18. Any fix, QoL, feature or any new code MUST be fully wired across the entire application
 Do NOT half install or half wire or add any feature with demo or placeholder data. All code and feature must be ready to use upon implementation. No lying to me (engineer) or the end user.
 

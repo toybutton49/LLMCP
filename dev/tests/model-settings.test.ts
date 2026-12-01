@@ -2,10 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
+import { ChildProcess, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { ensureLocalDb, saveLocalDb, type LocalDatabaseSchema } from '../../server/db/localDatabase';
 import { DEFAULT_LLAMA_CPP_MODEL_CONFIG, normalizeModelConfigs, resolveModelConfig } from '../../server/db/modelConfigs';
-import { buildRouterPreset } from '../../server/llamacpp/llamaRouter';
+import {
+  buildRouterPreset, ensureLlamaRouter, hasManagedRouter, stopManagedRouterAsync, stopRouterChildProcess
+} from '../../server/llamacpp/llamaRouter';
+import { stopLlamaChildProcess } from '../../server/llamacpp/processLifecycle';
 import type { DiscoveredGgufFile } from '../../server/db/cryptoAndModels';
 import { registerNativeAndQueryRoutes } from '../../server/routes/nativeAndQueryRoutes';
 
@@ -26,6 +33,155 @@ const models: DiscoveredGgufFile[] = [
   { id: 'Qwen4B', fileName: 'Qwen4B.gguf', relativePath: './models/Qwen4B.gguf', sizeBytes: 1, quantization: 'Q4_K_M' },
   { id: 'Gemma', fileName: 'Gemma.gguf', relativePath: './models/Gemma.gguf', sizeBytes: 1, quantization: 'Q4_K_M' }
 ];
+
+test('owned llama children stop gracefully', async () => {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: 'ignore',
+    windowsHide: true
+  });
+  await once(child, 'spawn');
+  try {
+    await stopLlamaChildProcess(child, { errorMessage: 'Temporary server stop failed.' });
+    assert.ok(child.exitCode !== null || child.signalCode !== null);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL');
+      await once(child, 'close');
+    }
+  }
+});
+
+test('owned llama children report shutdown failures and escalate when graceful termination fails', async (t) => {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: 'ignore',
+    windowsHide: true
+  });
+  await once(child, 'spawn');
+  const originalKill = child.kill.bind(child);
+  try {
+    const refused = t.mock.method(child, 'kill', () => false);
+    try {
+      await assert.rejects(
+        stopLlamaChildProcess(child, { errorMessage: 'Temporary server stop failed.', rejectOnFailedKill: true }),
+        (error: unknown) => error instanceof Error && error.message === 'Temporary server stop failed.'
+      );
+      await assert.rejects(
+        stopRouterChildProcess(child, 500, 30),
+        (error: unknown) => error instanceof Error && error.message.includes('within 30ms')
+      );
+      assert.equal(child.exitCode, null, 'the refused signal must not be reported as a successful stop');
+    } finally {
+      refused.mock.restore();
+    }
+
+    const signalError = new Error('test signal failure');
+    const thrown = t.mock.method(child, 'kill', () => { throw signalError; });
+    try {
+      await assert.rejects(
+        stopRouterChildProcess(child, 500, 1000),
+        (error: unknown) => error instanceof Error && error.cause === signalError
+      );
+    } finally {
+      thrown.mock.restore();
+    }
+
+    const emitted = t.mock.method(child, 'kill', () => {
+      child.emit('error', signalError);
+      return false;
+    });
+    try {
+      await assert.rejects(
+        stopRouterChildProcess(child, 500, 1000),
+        (error: unknown) => error instanceof Error && error.cause === signalError
+      );
+    } finally {
+      emitted.mock.restore();
+    }
+
+    const stubborn = t.mock.method(child, 'kill', (signal?: NodeJS.Signals | number) =>
+      signal === 'SIGKILL' ? originalKill(signal) : false
+    );
+    try {
+      await stopRouterChildProcess(child, 30, 3000);
+      assert.ok(child.exitCode !== null || child.signalCode !== null, 'forced shutdown must stop the owned child');
+    } finally {
+      stubborn.mock.restore();
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      originalKill('SIGKILL');
+      await once(child, 'close');
+    }
+  }
+});
+
+test('a failed managed-router shutdown retains ownership and its preset for retry', async (t) => {
+  const root = path.join(process.cwd(), '.test-data');
+  fs.mkdirSync(root, { recursive: true });
+  const directory = fs.mkdtempSync(path.join(root, 'router-shutdown-'));
+  const modelsDir = path.join(directory, 'models');
+  fs.mkdirSync(modelsDir);
+  const previousModelsDir = process.env.LLMCP_MODELS_DIR;
+  process.env.LLMCP_MODELS_DIR = modelsDir;
+  const tmpdir = t.mock.method(os, 'tmpdir', () => directory);
+  let ownedChild: ChildProcess | undefined;
+  t.after(async () => {
+    try {
+      await stopManagedRouterAsync(100, 3000);
+      if (ownedChild && ownedChild.exitCode === null && ownedChild.signalCode === null) {
+        ownedChild.kill('SIGKILL');
+        await once(ownedChild, 'close');
+      }
+    } finally {
+      tmpdir.mock.restore();
+      if (previousModelsDir === undefined) delete process.env.LLMCP_MODELS_DIR;
+      else process.env.LLMCP_MODELS_DIR = previousModelsDir;
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  const reservation = net.createServer();
+  await new Promise<void>((resolve, reject) => {
+    reservation.once('error', reject);
+    reservation.listen(0, '127.0.0.1', resolve);
+  });
+  const address = reservation.address();
+  assert.ok(address && typeof address !== 'string');
+  await new Promise<void>((resolve, reject) => reservation.close((error) => error ? reject(error) : resolve()));
+
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const script = `const http = require('node:http'); http.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify(req.url === '/health' ? { pid: process.pid } : { data: [{ id: 'fixture' }] }));
+  }).listen(${address.port}, '127.0.0.1');`;
+  await ensureLlamaRouter(baseUrl, async () => ({ bin: process.execPath, subcommand: ['-e', script, '--'] }));
+  assert.equal(hasManagedRouter(), true);
+  const health = await (await fetch(`${baseUrl}/health`)).json() as { pid: number };
+  const presetDir = fs.readdirSync(directory).find((name) => name.startsWith('llmcp-router-'));
+  assert.ok(presetDir);
+
+  const originalKill = ChildProcess.prototype.kill;
+  const refused = t.mock.method(ChildProcess.prototype, 'kill', function (this: ChildProcess, signal?: NodeJS.Signals | number) {
+    if (this.pid === health.pid) {
+      ownedChild = this;
+      return false;
+    }
+    return originalKill.call(this, signal);
+  });
+  try {
+    await assert.rejects(
+      stopManagedRouterAsync(500, 30),
+      (error: unknown) => error instanceof Error && error.message.includes('within 30ms')
+    );
+    assert.equal(hasManagedRouter(), true, 'the still-running router must remain managed');
+    assert.ok(fs.existsSync(path.join(directory, presetDir, 'models.ini')), 'the live router keeps its preset');
+  } finally {
+    refused.mock.restore();
+  }
+  await stopManagedRouterAsync(100, 3000);
+  assert.equal(hasManagedRouter(), false);
+  assert.equal(fs.existsSync(path.join(directory, presetDir)), false);
+});
 
 test('managed router applies global context and GPU settings to every chat model', () => {
   const config = { contextSize: 4096, gpuLayers: -1, flashAttention: true, threads: 8 };
@@ -86,7 +242,6 @@ test('model configuration endpoint applies global settings to a model list in on
   assert.ok(route);
   const handler = route.stack[0].handle;
   let responseStatus = 200;
-  let responseBody: Record<string, unknown> = {};
   await handler({
     body: {
       modelIds: ['Qwen4B', 'Gemma'],
@@ -100,9 +255,7 @@ test('model configuration endpoint applies global settings to a model list in on
       responseStatus = code;
       return this;
     },
-    json(body) {
-      responseBody = body;
-    }
+    json() {}
   });
   assert.equal(responseStatus, 200);
   assert.deepEqual(db.engineSettings.modelConfigs?.Qwen4B, db.engineSettings.modelConfigs?.Gemma);

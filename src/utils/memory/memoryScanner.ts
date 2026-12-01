@@ -2,11 +2,9 @@
 // Zero Regex, Zero Brittle Punctuation Rules, Semantic Directive Density Evaluation
 import {
   tokenizeWords,
-  collapseWhitespace,
-  isAsciiAlpha,
-  isAsciiAlphanumeric
+  collapseWhitespace
 } from '../structuredParsers';
-import { createCuid, createCuidTag } from './cuid';
+import { createCuidTag } from './cuid';
 import type { MemoryFactInput, MemoryCategory, MemoryCandidateExtraction } from '../workspaceTypes';
 
 function resolveProgrammaticCategory(tokens: string[]): {
@@ -287,7 +285,6 @@ export function extractDiamondMemoryCandidate(
   }
 
   const key = synthesizeMemoryKey(extractedFact, category);
-  const cuid = createCuid();
   const cuidTags: string[] = [createCuidTag('rule', category)];
 
   for (const word of extractCoreSubjectTokens(statementTokens)) {

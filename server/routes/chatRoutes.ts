@@ -302,7 +302,6 @@ export function createChatHandler(
           unifiedSystemPrompt,
           fittedContext,
           contextBudget,
-          rawContextTokens,
           calibrationScale,
           notifiedContextPressure: updatedNotified
         } = preparedRound;

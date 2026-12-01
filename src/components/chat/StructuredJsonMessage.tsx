@@ -118,8 +118,8 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
       data-schema-version="1.0"
       className={`group rounded-lg border transition-colors overflow-hidden ${
         isUser
-          ? 'bg-zinc-900 border-zinc-800 text-stone-100 ml-auto max-w-4xl'
-          : 'bg-white dark:bg-zinc-900/90 border-stone-200 dark:border-zinc-800 text-zinc-900 dark:text-stone-100 max-w-4xl'
+          ? 'bg-zinc-900 border-zinc-800 text-stone-100 ml-auto max-w-5xl'
+          : 'bg-white dark:bg-zinc-900/90 border-stone-200 dark:border-zinc-800 text-zinc-900 dark:text-stone-100 max-w-5xl'
       }`}
     >
       {/* Message Header Bar */}
@@ -304,7 +304,7 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
       )}
 
       {/* Main Message Body: Inline Editor or Human-Readable Markdown */}
-      <div className="p-4 sm:p-5">
+      <div className="p-3 sm:p-4">
         {!isUser && !isEditing && (
           <SourceVerificationDrawer
             message={message}
@@ -367,7 +367,7 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
             </div>
           </div>
         ) : (
-          <div className="text-sm leading-relaxed">
+          <div className="text-[0.8125rem] leading-relaxed">
             <MarkdownContent
               content={
                 cleanContent || (isStreaming ? 'Generating response...' : '')

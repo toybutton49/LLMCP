@@ -1,15 +1,10 @@
 import React, { useMemo } from 'react';
 import {
-  Activity,
   X,
-  Cpu,
-  HardDrive,
   Clock,
   Layers,
   Zap,
   BarChart3,
-  PieChart,
-  TrendingUp,
   FileText
 } from 'lucide-react';
 import { WorkspaceSession, WorkspaceMessage } from '../../data/seedData';

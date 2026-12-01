@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { CHAT_NOTICES, GENERATION_DEFAULTS } from '../data/runtimeDefaults';
-import { ToolInvocationResult, MemoryFactInput } from '../utils/workspaceTypes';
+import { ToolInvocationResult } from '../utils/workspaceTypes';
 import { estimateTokenCount } from '../utils/tokens';
 import { orchestrator, type OrchestrateTurnResult } from '../orchestrators';
 import {
@@ -48,7 +48,7 @@ export function useChatController({
       setLiveMemoryHits([]);
       setLiveMemoryProbeSummary(null);
       setLiveMemorySessionId(targetSessionId);
-      const effectivePluginIds: string[] = [];
+      const effectivePluginIds: string[] = activeSession.webSearchEnabled === true ? ['web_search'] : [];
       let baseHistory = activeMessages;
       if (truncateBeforeMsgId) {
         const idx = activeMessages.findIndex((m) => m.id === truncateBeforeMsgId);
@@ -228,7 +228,7 @@ export function useChatController({
               collectedTools = incomingTools;
               setLiveToolResults(incomingTools);
               const toolNames = incomingTools.map((t) => t.pluginName || t.pluginId).join(', ');
-              setStreamingStatus(`Executed ${incomingTools.length} tool call(s) (${toolNames}). Synthesizing response...`);
+              setStreamingStatus('Synthesizing response...');
               orchestrator.loggingOrchestrator.info(
                 'tool',
                 'tool.reflex.executed',

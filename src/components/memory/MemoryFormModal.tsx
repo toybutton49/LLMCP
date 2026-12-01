@@ -1,12 +1,7 @@
 import React, { useState } from 'react';
 import {
   Plus,
-  X,
-  Shield,
-  User,
-  Cpu,
-  Lock,
-  Compass
+  X
 } from 'lucide-react';
 import type { MemoryFactInput, MemoryCategory } from '../../utils/workspaceTypes';
 

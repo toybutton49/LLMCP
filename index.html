@@ -4,20 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="icon" type="image/jpeg" href="/assets/logos/llmcp-octopus.jpg" />
-    <link rel="shortcut icon" type="image/jpeg" href="/assets/logos/llmcp-octopus.jpg" />
     <title>LLMCP</title>
-    <meta name="description" content="Local AI chat with zero cloud telemetry. Nomic embeddings help recall saved directives and older conversations, while optional tools stay under your control." />
     <meta property="og:title" content="LLMCP - Large Language Model Control Portal" />
     <meta property="og:description" content="Local AI chat with zero cloud telemetry. Nomic embeddings help recall saved directives and older conversations, while optional tools stay under your control." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <!-- Register before the Vite HMR client and application modules start. -->
     <script>
-      window.addEventListener('unhandledrejection', function (event) {
-        var msg = event && event.reason && (event.reason.message || String(event.reason));
+      window.addEventListener('unhandledrejection', (event) => {
+        const reason = event.reason;
+        const message = reason && (reason.message || String(reason));
         if (
-          typeof msg === 'string' &&
-          (msg.indexOf('WebSocket closed without opened') !== -1 ||
-            msg.indexOf('failed to connect to websocket') !== -1)
+          typeof message === 'string' &&
+          (message.includes('WebSocket closed without opened') ||
+            message.includes('failed to connect to websocket'))
         ) {
           event.preventDefault();
         }

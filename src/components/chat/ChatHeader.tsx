@@ -5,7 +5,9 @@ import {
   X,
   RotateCcw,
   BarChart2,
-  Download
+  Download,
+  Database,
+  Globe
 } from 'lucide-react';
 import { WorkspaceSession } from '../../data/seedData';
 import { WorkspaceBranding } from '../../utils/workspaceTypes';
@@ -124,6 +126,36 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 max-w-full">
+        <span
+          role="status"
+          aria-label="Memory is always on"
+          data-testid="chat-memory-status"
+          title="Persistent memory is always on"
+          className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+        >
+          <Database className="memory-indicator-pulse h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
+          <span>Memory</span>
+        </span>
+
+        <button
+          type="button"
+          data-testid="chat-web-search-toggle"
+          aria-pressed={session.webSearchEnabled === true}
+          onClick={() => onUpdateSession({ webSearchEnabled: session.webSearchEnabled !== true })}
+          title={session.webSearchEnabled === true
+            ? 'Live web search is enabled for this chat (click to disable)'
+            : 'Live web search is disabled for this chat (click to enable)'}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
+            session.webSearchEnabled === true
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              : 'border-zinc-200 bg-stone-50 text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400'
+          }`}
+        >
+          <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Web Search</span>
+          <span className="font-mono opacity-80">{session.webSearchEnabled === true ? 'On' : 'Off'}</span>
+        </button>
+
         <label className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
           Thinking
           <select

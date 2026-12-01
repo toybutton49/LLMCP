@@ -232,6 +232,14 @@ test('Architecture Hygiene: removed document library, retrieval, and OCR modules
     .map((target) => path.relative(ROOT_DIR, target));
   assert.deepEqual(lingering, [], 'Removed modules must not exist');
 
+  const packageJson = JSON.parse(
+    fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf-8')
+  ) as { dependencies?: Record<string, string> };
+  for (const dependency of ['pdfjs-dist', '@napi-rs/canvas']) {
+    assert.equal(Object.hasOwn(packageJson.dependencies || {}, dependency), false,
+      'Removed document tooling dependency must not remain: ' + dependency);
+  }
+
   const codeFiles = [
     ...collectSourceFiles(path.join(ROOT_DIR, 'src'), ['.ts', '.tsx']),
     ...collectSourceFiles(path.join(ROOT_DIR, 'server'), ['.ts']),
@@ -279,7 +287,11 @@ test('Fresh workspace starts with fixed model and endpoint defaults without .env
   const script = `import(${JSON.stringify(moduleUrl)}).then(m => console.log(m.APP_ENV.llamaCppBaseUrl, m.ensureModelsDirectory()))`;
   const result = spawnSync(process.execPath, [
     path.join(ROOT_DIR, 'node_modules', 'tsx', 'dist', 'cli.mjs'), '-e', script
-  ], { cwd: dir, encoding: 'utf8' });
+  ], {
+    cwd: dir,
+    env: { ...process.env, LLMCP_MODELS_DIR: '', LLAMA_CPP_BASE_URL: '' },
+    encoding: 'utf8'
+  });
   assert.equal(result.status, 0, result.stderr);
   assert.ok(result.stdout.includes('http://127.0.0.1:8080'));
   assert.ok(fs.statSync(path.join(dir, 'models')).isDirectory());

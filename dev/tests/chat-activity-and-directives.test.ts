@@ -4,8 +4,9 @@ import http from 'node:http';
 import path from 'node:path';
 import test, { describe, it } from 'node:test';
 import express from 'express';
-import React from 'react';
+import React, { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { Window } from 'happy-dom';
 import { DEFAULT_BRANDING } from '../../src/data/seedData';
 import { normalizeUiState, normalizeMemoryEmbeddingConfig, type LocalDatabaseSchema } from '../../server/db/localDatabase';
 import { OctoVectorDatabase, getNeuralEmbeddingHash } from '../../src/utils/memory/octoVectorDatabase';
@@ -99,6 +100,8 @@ describe('Response activity chips sit above the answer', () => {
     assert.ok(webChip > footer && webChip < body, 'web search appears above the answer');
     assert.ok(memoryChip > footer && memoryChip < body, 'memory probes appear above the answer');
     assert.ok(reasoning > footer && reasoning < body, 'reasoning appears above the answer');
+    assert.ok(markup.includes('max-w-5xl'), 'chat replies use more of the available reading width');
+    assert.ok(markup.includes('text-[0.8125rem] leading-relaxed'), 'chat reply text uses a less zoomed size');
     const chip = markup.slice(webChip, markup.indexOf('</', webChip + 200));
     assert.ok(markup.includes('Chicago temperature'), 'the web chip names what was searched');
     assert.ok(chip.length > 0);
@@ -144,6 +147,86 @@ describe('Response activity chips sit above the answer', () => {
     }));
     assert.equal(markup.includes('data-testid="web-search-chip"'), false);
   });
+});
+
+test('streamed tool results appear once inside the response and remain inspectable after completion', async (t) => {
+  const { ChatMessageList } = await import('../../src/components/chat/ChatMessageList');
+  const dom = new Window({ url: 'http://localhost:3000' });
+  const globals = ['window', 'document', 'navigator', 'IS_REACT_ACT_ENVIRONMENT'];
+  const previous = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  for (const [name, value] of Object.entries({
+    window: dom, document: dom.document, navigator: dom.navigator, IS_REACT_ACT_ENVIRONMENT: true
+  })) {
+    Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
+  }
+  const { createRoot } = await import('react-dom/client');
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  t.after(async () => {
+    try {
+      await act(async () => root.unmount());
+      await dom.happyDOM.abort();
+    } finally {
+      for (const name of globals) {
+        const descriptor = previous.get(name);
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else Reflect.deleteProperty(globalThis, name);
+      }
+    }
+  });
+  const searches = [
+    { pluginId: 'web_search', pluginName: 'web_search', query: 'First query', inputSummary: 'Search: First query',
+      outputSummary: 'First source\nhttps://first.example/page\n\nSecond source\nhttps://second.example/page', durationMs: 120 },
+    { pluginId: 'web_search', pluginName: 'web_search', query: 'Second query', inputSummary: 'Search: Second query',
+      outputSummary: 'Search failed: provider unavailable.', durationMs: 90 }
+  ];
+  const otherTool = { pluginId: 'custom_tool', pluginName: 'Local tool', inputSummary: 'Read local result',
+    outputSummary: 'Full local result. '.repeat(40), durationMs: 10 };
+  const props = {
+    messages: [], isStreaming: true, streamingText: 'Partial response', liveToolResults: searches,
+    onDeleteMessage: () => {}, onEditMessage: () => {}, onForkSession: () => {},
+    onRegenerateLastResponse: () => {}, onSaveMemoryCandidate: () => {}, onStartEditingMsg: () => {}
+  };
+  await act(async () => root.render(React.createElement(ChatMessageList, props)));
+  const bubble = container.querySelector('[data-testid="structured-assistant-message"]');
+  assert.ok(bubble);
+  assert.equal(container.firstElementChild?.children.length, 1, 'no tool-result panel is rendered below the response');
+  assert.equal(container.querySelectorAll('[data-testid="web-search-chip"]').length, 1, 'multiple searches share one chip');
+  const chip = bubble.querySelector<HTMLButtonElement>('[data-testid="web-search-chip"]');
+  assert.ok(chip);
+  assert.equal(chip.getAttribute('aria-expanded'), 'false');
+  assert.equal(container.querySelector('[data-testid="response-tool-details"]'), null, 'raw outputs start collapsed');
+  assert.equal(container.textContent?.includes('web_search'), false, 'raw web tool identifiers are not repeated in the chat');
+  await act(async () => chip.click());
+  const outputs = () => Array.from(bubble.querySelectorAll('details pre')).map((node) => node.textContent);
+  assert.deepEqual(outputs(), searches.map((tool) => tool.outputSummary), 'each complete result, including errors, appears once');
+  assert.ok(bubble.querySelector('a[href="https://first.example/page"]'), 'source links stay available while streaming');
+  assert.ok(bubble.querySelector('a[href="https://second.example/page"]'));
+
+  const results = [...searches, otherTool];
+  await act(async () => root.render(React.createElement(ChatMessageList, { ...props, liveToolResults: results })));
+  assert.equal(container.querySelectorAll('[data-testid="web-search-chip"]').length, 1, 'new tool events do not duplicate the search chip');
+  assert.deepEqual(outputs(), results.map((tool) => tool.outputSummary), 'expanded results update during streaming without truncation');
+  await act(async () => chip.click());
+  assert.equal(container.querySelector('[data-testid="response-tool-details"]'), null, 'details can be collapsed again');
+
+  await act(async () => root.render(React.createElement(ChatMessageList, {
+    ...props, isStreaming: false, liveToolResults: [],
+    messages: [{ id: 'finished', role: 'assistant', content: 'Finished response.', createdAt: new Date(0).toISOString(),
+      toolInvocations: results }]
+  })));
+  const savedChip = container.querySelector<HTMLButtonElement>('[data-testid="web-search-chip"]');
+  assert.ok(savedChip);
+  await act(async () => savedChip.click());
+  assert.deepEqual(Array.from(container.querySelectorAll('details pre')).map((node) => node.textContent),
+    results.map((tool) => tool.outputSummary), 'the completed response retains the same full tool results');
+
+  await act(async () => root.render(React.createElement(ChatMessageList, { ...props, liveToolResults: [otherTool] })));
+  const localChip = container.querySelector<HTMLButtonElement>('button[title="Read local result"]');
+  assert.ok(localChip, 'non-web results without citations still have an inspectable control');
+  await act(async () => localChip.click());
+  assert.equal(container.querySelector('details pre')?.textContent, otherTool.outputSummary);
 });
 
 describe('Directive on/off switch', () => {

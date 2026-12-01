@@ -1,5 +1,5 @@
 import { DEFAULT_LLAMA_CPP_BASE_URL, sanitizeLoopbackEndpoint } from '../utils/endpointSecurity';
-import { LocalProviderId, ToolInvocationResult } from '../utils/workspaceTypes';
+import { LocalProviderId } from '../utils/workspaceTypes';
 import { InferenceRoutingInput } from './types';
 
 export interface StreamEventChunk {

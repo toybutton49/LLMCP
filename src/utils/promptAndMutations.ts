@@ -294,7 +294,23 @@ export function normalizeConversationHistory(
   history: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>,
   maxTurns: number = 10
 ): Array<{ role: 'user' | 'assistant'; content: string }> {
-  if (!Array.isArray(history) || history.length === 0) return [];
+  return normalizeConversationWithSourceIds(history, maxTurns).messages;
+}
+
+export function normalizeConversationWithSourceIds(
+  history: Array<{ id?: string; role: 'user' | 'assistant' | 'system'; content: string }>,
+  maxTurns: number = 10
+): {
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  sourceIdsByTurn: Map<object, string[]>;
+  hasIncomingIds: boolean;
+} {
+  const sourceIdsByTurn = new Map<object, string[]>();
+  if (!Array.isArray(history) || history.length === 0) {
+    return { messages: [], sourceIdsByTurn, hasIncomingIds: false };
+  }
+
+  let hasIncomingIds = false;
   const merged: Array<{ role: 'user' | 'assistant'; content: string }> = [];
 
   for (const msg of history.slice(-maxTurns * 2)) {
@@ -303,21 +319,36 @@ export function normalizeConversationHistory(
     if (!trimmed) continue;
     if (msg.role !== 'user' && msg.role !== 'assistant') continue;
 
+    const msgId = typeof msg.id === 'string' && msg.id.trim() ? msg.id.trim() : '';
+    if (msgId) hasIncomingIds = true;
+
     const last = merged[merged.length - 1];
     if (last && last.role === msg.role) {
       last.content = `${last.content}\n\n${trimmed}`;
+      if (msgId) {
+        const existingIds = sourceIdsByTurn.get(last) || [];
+        existingIds.push(msgId);
+        sourceIdsByTurn.set(last, existingIds);
+      }
     } else {
-      merged.push({ role: msg.role, content: trimmed });
+      const turn = { role: msg.role, content: trimmed };
+      merged.push(turn);
+      sourceIdsByTurn.set(turn, msgId ? [msgId] : []);
     }
   }
 
-  while (merged.length > 0 && merged[0].role !== 'user') merged.shift();
+  while (merged.length > 0 && merged[0].role !== 'user') {
+    const dropped = merged.shift();
+    if (dropped) sourceIdsByTurn.delete(dropped);
+  }
   while (merged.length > maxTurns * 2) {
     const nextUserIndex = merged.findIndex((message, index) => index > 0 && message.role === 'user');
     if (nextUserIndex < 0) break;
-    merged.splice(0, nextUserIndex);
+    const removed = merged.splice(0, nextUserIndex);
+    for (const item of removed) sourceIdsByTurn.delete(item);
   }
-  return merged;
+
+  return { messages: merged, sourceIdsByTurn, hasIncomingIds };
 }
 
 export function removeOldestConversationTurn<T extends { role?: string }>(

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import type { MemoryEmbeddingConfig, MemoryFactInput, WorkspaceBranding } from '../utils/workspaceTypes';
+import type { MemoryEmbeddingConfig, MemoryFactInput } from '../utils/workspaceTypes';
 import { RUNTIME_DEFAULTS } from '../data/runtimeDefaults';
 import { DUPLICATE_DIRECTIVE_TEXT } from '../data/memoryUiText';
 import {
@@ -25,13 +25,6 @@ export interface PendingDuplicateDirective {
 export function useAppHandlers(
   ws: ReturnType<typeof useWorkspaceState>
 ) {
-  const handleUpdateBranding = useCallback(
-    (updates: Partial<WorkspaceBranding>) => {
-      ws.setBranding((prev) => ({ ...prev, ...updates }));
-    },
-    [ws]
-  );
-
   // Persistent memory handlers
   const [pendingDuplicate, setPendingDuplicate] = useState<PendingDuplicateDirective | null>(null);
 
@@ -207,7 +200,6 @@ export function useAppHandlers(
   );
 
   return {
-    handleUpdateBranding,
     handleAddMemory,
     pendingDuplicate,
     resolvePendingDuplicate,

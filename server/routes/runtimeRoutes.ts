@@ -1,4 +1,3 @@
-import path from 'node:path';
 import type { Express, RequestHandler } from 'express';
 import { APP_ENV } from '../config/env';
 import type { LocalDatabaseSchema } from '../db/localDatabase';

@@ -9,8 +9,7 @@ import {
   Check,
   X,
   Trash2,
-  Tag,
-  Sparkles
+  Tag
 } from 'lucide-react';
 import type { MemoryFactInput, MemoryCategory } from '../../utils/workspaceTypes';
 import { DIRECTIVE_SWITCH_TEXT } from '../../data/memoryUiText';

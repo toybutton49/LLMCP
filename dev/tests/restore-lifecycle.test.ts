@@ -17,7 +17,8 @@ test('external lifecycle and encrypted restore work in an isolated workspace', (
     env: {
       ...process.env,
       LOCAL_DB_PATH: '.local-data/llmcp-db.json',
-      LLMCP_VECTOR_DB_PATH: ''
+      LLMCP_VECTOR_DB_PATH: '',
+      LLMCP_MODELS_DIR: 'models'
     },
     encoding: 'utf8',
     timeout: 60000

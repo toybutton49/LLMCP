@@ -1,5 +1,6 @@
 import { GENERATION_DEFAULTS } from '../../data/runtimeDefaults';
 import { DEFAULT_LLAMA_CPP_BASE_URL } from '../../utils/endpointSecurity';
+import type { GlobalModelSettings } from '../../utils/workspaceTypes';
 import type { AppSettings, DiscoveredGguf } from './GgufAndHardwareSection';
 
 interface ModelStatus {
@@ -25,19 +26,7 @@ interface PersistGlobalModelSettingsOptions {
   hardwareFingerprint: string;
   savedHardware: HardwareSettingsSnapshot | null;
   onHardwareSaved: (snapshot: HardwareSettingsSnapshot) => void;
-  onSaveSettings?: (next: {
-    llamaCppBaseUrl: string;
-    activeModelId: string;
-    defaultTemperature: number;
-    thinkingEnabled: boolean;
-    reasoningEffort: 'low' | 'medium' | 'high';
-    thinkingBudget?: number;
-    modelTtlSeconds?: number;
-    contextSize?: number;
-    topP: number;
-    maxTokens: number;
-    repeatPenalty: number;
-  }) => Promise<void> | void;
+  onSaveSettings?: (next: GlobalModelSettings) => Promise<void> | void;
   reasoningEffortFallback?: 'low' | 'medium' | 'high';
   repeatPenaltyFallback?: number;
 }

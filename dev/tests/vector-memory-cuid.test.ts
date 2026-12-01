@@ -209,7 +209,7 @@ test('the probe hands the model short record handles instead of cUIDs and maps e
   assert.deepEqual(result.references.map((ref) => [ref.handle, ref.cuid]), [['M3', codename.cuid], ['M4', engineer.cuid]]);
   assert.equal(result.references[0].title, 'Launch planning (User)');
 });
-test('a memory\'s vector record shares its cUID and unchanged syncs do not rewrite the file', async (t) => {
+test('a memory\'s vector file is readable JSON, retains its cUID, and skips unchanged syncs', async (t) => {
   fs.mkdirSync(path.join(process.cwd(), '.test-data'), { recursive: true });
   const dir = fs.mkdtempSync(path.join(process.cwd(), '.test-data', 'octo-memory-sync-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -226,7 +226,8 @@ test('a memory\'s vector record shares its cUID and unchanged syncs do not rewri
   await new Promise((resolve) => setTimeout(resolve, 25));
   database.syncFromStores({ memories: [memory] });
   assert.equal(fs.statSync(filePath).mtimeMs, writtenAt, 'an unchanged sync must not rewrite the vector file');
-  assert.equal(fs.readFileSync(filePath, 'utf8').includes('\n  '), false, 'the vector file is written compactly');
+  const raw = fs.readFileSync(filePath, 'utf8');
+  assert.equal(raw, JSON.stringify(JSON.parse(raw), null, 2), 'vector files use the same two-space indentation as workspace databases');
 
   database.syncFromStores({ memories: [{ ...memory, fact: 'The user takes black coffee.' }] });
   assert.ok(fs.statSync(filePath).mtimeMs > writtenAt, 'a changed memory is persisted');
@@ -277,6 +278,7 @@ test('legacy v1 vector files migrate to Nomic-only current-schema records and te
 
   database.persistToDisk();
   const raw = fs.readFileSync(filePath, 'utf8');
+  assert.equal(raw, JSON.stringify(JSON.parse(raw), null, 2), 'legacy vector files are indented when persisted');
   assert.equal(raw.includes('deterministic'), false, 'no deterministic model string is persisted');
   const persisted = JSON.parse(raw) as Record<string, unknown> & { records: Array<Record<string, unknown>> };
   assert.equal(persisted.version, VECTOR_DB_FILE_VERSION);

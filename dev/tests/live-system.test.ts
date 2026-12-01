@@ -19,7 +19,7 @@ test('invalid chat prompts return corrective client errors without starting infe
 test('a second UI server exits with a port 3000 conflict', { timeout: 30000 }, async (t) => {
   // Verify a live UI server is already bound on 3000 so we never boot against production .local-data
   const probe = await fetch('http://127.0.0.1:3000', { signal: AbortSignal.timeout(3000) }).catch(() => null);
-  assert.ok(probe, 'Start the running server on port 3000 before executing test:live.');
+  assert.ok(probe, 'Start your LLMCP server on port 3000 before running npm run test:live.');
   const baseDir = path.join(process.cwd(), '.test-data');
   fs.mkdirSync(baseDir, { recursive: true });
   const sandbox = fs.mkdtempSync(path.join(baseDir, 'live-port-conflict-'));

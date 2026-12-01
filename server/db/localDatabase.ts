@@ -12,7 +12,10 @@ import { deduplicateModelIds, resolveCanonicalModelId } from '../../src/utils/mo
 import { sanitizeJsonObject, sanitizeLoopbackEndpoint, DEFAULT_LLAMA_CPP_BASE_URL } from '../../src/utils/endpointSecurity';
 import { APP_ENV, WORKSPACE_ROOT } from '../config/env';
 import { normalizeModelConfigs, type LlamaCppModelConfig } from './modelConfigs';
-import { GENERATION_DEFAULTS, MEMORY_EMBEDDING_DEFAULTS, RUNTIME_DEFAULTS, TTS_DEFAULTS } from '../../src/data/runtimeDefaults';
+import {
+  GENERATION_DEFAULTS, MEMORY_EMBEDDING_DEFAULTS, RUNTIME_DEFAULTS, TTS_DEFAULTS,
+  createDefaultMemoryEmbeddingConfig
+} from '../../src/data/runtimeDefaults';
 import { clampTtsSpeed, isKnownKokoroVoice } from '../../src/utils/ttsText';
 import { readMemoryEmbeddingConfigSource, stripLegacyWorkspaceFields } from '../../src/utils/legacyWorkspaceFields';
 import { atomicWriteJsonFile, readSettingsDatabase, writeSettingsDatabase } from './settingsStore';
@@ -213,14 +216,7 @@ const DEFAULT_DB: LocalDatabaseSchema = {
     uiDensity: 'comfortable',
     branding: DEFAULT_BRANDING
   },
-  memoryEmbeddingConfig: {
-    embeddingModel: MEMORY_EMBEDDING_DEFAULTS.embeddingModel,
-    embeddingDimensions: MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions,
-    embeddingBatchSize: MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize,
-    normalizeEmbeddings: MEMORY_EMBEDDING_DEFAULTS.normalizeEmbeddings,
-    hybridDenseWeight: MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight,
-    minScore: MEMORY_EMBEDDING_DEFAULTS.minScore
-  },
+  memoryEmbeddingConfig: createDefaultMemoryEmbeddingConfig(),
   sessions: INITIAL_SESSIONS,
   messagesBySession: INITIAL_MESSAGES_BY_SESSION,
   memories: INITIAL_MEMORIES
@@ -399,7 +395,7 @@ export function ensureLocalDb(): LocalDatabaseSchema {
         thinkingEnabled: typeof s.thinkingEnabled === 'boolean' ? s.thinkingEnabled : true,
         reasoningEffort: normalizeReasoningEffort(s.reasoningEffort, 'medium'),
         enabledPluginIds: Array.from(canonicalSet),
-        webSearchEnabled: typeof s.webSearchEnabled === 'boolean' ? s.webSearchEnabled : false
+        webSearchEnabled: typeof s.webSearchEnabled === 'boolean' ? s.webSearchEnabled : GENERATION_DEFAULTS.webSearchEnabled
       };
     });
 

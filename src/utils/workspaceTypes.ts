@@ -5,6 +5,24 @@ export type WorkbenchAccentId = 'copper' | 'emerald' | 'crimson' | 'violet';
 export type UiDensityId = 'comfortable' | 'compact';
 export type ReasoningEffortLevel = 'low' | 'medium' | 'high';
 
+export interface GlobalWorkflowSettings {
+  llamaCppBaseUrl?: string;
+  activeModelId: string;
+  defaultTemperature: number;
+  thinkingEnabled: boolean;
+  reasoningEffort: ReasoningEffortLevel;
+  thinkingBudget?: number;
+  modelTtlSeconds?: number;
+  contextSize?: number;
+  topP: number;
+  maxTokens: number;
+  repeatPenalty: number;
+}
+
+export interface GlobalModelSettings extends GlobalWorkflowSettings {
+  llamaCppBaseUrl: string;
+}
+
 export interface WorkspaceBranding {
   appName: string;
   appMonogram: string;

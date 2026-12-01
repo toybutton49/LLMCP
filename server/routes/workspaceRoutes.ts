@@ -1,5 +1,5 @@
 import type { Express } from 'express';
-import { deduplicateModelIds, resolveCanonicalModelId } from '../../src/utils/modelIdResolver';
+import { deduplicateModelIds } from '../../src/utils/modelIdResolver';
 import { sanitizeJsonObject, sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
 import { GENERATION_DEFAULTS, RUNTIME_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { clampTtsSpeed, isKnownKokoroVoice } from '../../src/utils/ttsText';
@@ -222,7 +222,7 @@ export function registerWorkspaceRoutes(
           messageCount: Array.isArray(msgs) ? msgs.length : (s.messageCount ?? 0),
           enabledPluginIds: (Array.isArray(s.enabledPluginIds) ? s.enabledPluginIds : [])
             .filter((id) => !['agent_file_ops', 'vector_rag_search', 'file_ops'].includes(id)),
-          webSearchEnabled: typeof s.webSearchEnabled === 'boolean' ? s.webSearchEnabled : false,
+          webSearchEnabled: typeof s.webSearchEnabled === 'boolean' ? s.webSearchEnabled : GENERATION_DEFAULTS.webSearchEnabled,
           thinkingEnabled: typeof s.thinkingEnabled === 'boolean' ? s.thinkingEnabled : true,
           reasoningEffort: normalizeReasoningEffort(s.reasoningEffort, 'medium')
         };

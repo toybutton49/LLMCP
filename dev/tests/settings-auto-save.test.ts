@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { SettingsView } from '../../src/components/SettingsView';
 import { persistGlobalModelSettings } from '../../src/components/settings/persistGlobalModelSettings';
+import { DEFAULT_MEMORY_EMBEDDING_CONFIG } from '../../src/hooks/workspaceStateDefaults';
 import type { AppSettings } from '../../src/components/settings/GgufAndHardwareSection';
 
 const settings: AppSettings = {
@@ -28,6 +32,32 @@ function createOptions(overrides: Partial<Parameters<typeof persistGlobalModelSe
     ...overrides
   };
 }
+
+test('model settings keep the text-to-speech controls available while settings load', () => {
+  const markup = renderToStaticMarkup(React.createElement(SettingsView, {
+    providers: [],
+    activeModelId: '',
+    activeChatModelId: '',
+    defaultTemperature: 0.7,
+    memoryEmbeddingConfig: { ...DEFAULT_MEMORY_EMBEDDING_CONFIG },
+    darkMode: true,
+    onToggleDarkMode: () => {},
+    accentTheme: 'copper',
+    onSelectAccentTheme: () => {},
+    uiDensity: 'comfortable',
+    onSelectUiDensity: () => {},
+    onSelectGlobalProviderAndModel: () => {},
+    onSelectActiveChatModel: () => {},
+    onUpdateMemoryEmbeddingConfig: () => {},
+    onRefreshProviders: () => {},
+    onExportWorkspaceJson: () => {},
+    onImportWorkspaceJson: () => {},
+    onRestoreEncryptedWorkspace: async () => {},
+    onExportEncryptedWorkspace: async () => ({})
+  }));
+  assert.equal(markup.split('data-testid="tts-settings-card"').length - 1, 1);
+  assert.ok(markup.includes('Local Text-to-Speech'));
+});
 
 test('generation autosave skips model reload when hardware settings are unchanged', async (t) => {
   let configRequests = 0;

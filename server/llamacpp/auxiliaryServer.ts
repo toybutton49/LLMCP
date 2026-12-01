@@ -1,10 +1,11 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
 import { AUXILIARY_SERVER_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { APP_ENV } from '../config/env';
 import { resolveLlamaServerBinary } from './llamaCppTtl';
+import { stopLlamaChildProcess } from './processLifecycle';
 
 export interface AuxiliaryLlamaServer {
   baseUrl: string;
@@ -68,36 +69,10 @@ export async function sendAuxiliaryRequest(
   }
 }
 
-async function stopChild(child: ChildProcess, label: string): Promise<void> {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-  const pid = child.pid;
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    const finish = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(forceTimer);
-      clearTimeout(failTimer);
-      if (err) reject(err);
-      else resolve();
-    };
-    const failTimer = setTimeout(() => finish(new Error(`Could not stop the temporary ${label} server.`)), 5000);
-    const forceTimer = setTimeout(() => {
-      if (process.platform === 'win32') {
-        execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
-      } else {
-        try { child.kill('SIGKILL'); } catch { /* ignore */ }
-      }
-    }, 2500);
-    child.once('close', () => finish());
-    try {
-      if (!child.kill()) {
-        if (child.exitCode !== null || child.signalCode !== null) finish();
-        else finish(new Error(`Could not stop the temporary ${label} server.`));
-      }
-    } catch {
-      finish();
-    }
+function stopChild(child: ChildProcess, label: string): Promise<void> {
+  return stopLlamaChildProcess(child, {
+    errorMessage: `Could not stop the temporary ${label} server.`,
+    rejectOnFailedKill: true
   });
 }
 

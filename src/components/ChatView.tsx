@@ -333,7 +333,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
           setAutoScrollEnabled(distFromBottom <= 96);
         }}
-        className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 sm:p-6 space-y-4 relative"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-3 sm:p-4 space-y-3 relative"
       >
         {messages.length === 0 && !isStreaming ? (
           <div className="h-full flex flex-col items-center justify-center text-center p-6 max-w-xl mx-auto space-y-4">
@@ -433,9 +433,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
       </div>
 
       <ChatComposer
-        thinkingEnabled={thinkingEnabled}
-        reasoningEffort={reasoningEffort}
-        session={session}
         inputPrompt={inputPrompt}
         onChangePrompt={(value) => { draftRevision.current++; setInputPrompt(value); }}
         onSubmitPrompt={(event) => {
@@ -469,7 +466,6 @@ export const ChatView: React.FC<ChatViewProps> = ({
         isStreaming={isStreaming}
         busyInOtherChat={busyInOtherChat}
         isPreparing={preparingSessionId === session.id && !isStreaming}
-        onUpdateSession={onUpdateSession}
         sessionUsedTokens={contextWindowUsage.usedTokens}
         contextTrimmed={contextWindowUsage.trimmed}
         maxContextTokens={maxContextTokens}
