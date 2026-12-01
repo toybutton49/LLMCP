@@ -16,6 +16,7 @@ export function computeMemoryStats(memories: MemoryFactInput[]): MemoryStatsRepo
 
   let active = 0;
   let totalTokens = 0;
+  let activeTokens = 0;
   let importanceSum = 0;
   const tagCounts = new Map<string, number>();
 
@@ -25,7 +26,9 @@ export function computeMemoryStats(memories: MemoryFactInput[]): MemoryStatsRepo
     const cat = m.category in byCategory ? m.category : 'preference';
     byCategory[cat]++;
 
-    totalTokens += estimateTokenCount(`${m.key}: ${m.fact}`);
+    const tokens = estimateTokenCount(`${m.key}: ${m.fact}`);
+    totalTokens += tokens;
+    if (m.isActive) activeTokens += tokens;
     importanceSum += typeof m.importance === 'number' ? m.importance : 3;
 
     for (const tag of m.tags || []) {
@@ -49,6 +52,7 @@ export function computeMemoryStats(memories: MemoryFactInput[]): MemoryStatsRepo
     active,
     byCategory,
     totalTokens,
+    activeTokens,
     avgImportance,
     topTags
   };

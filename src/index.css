@@ -153,19 +153,6 @@ body,
   height: 100%;
 }
 
-/* Large desktop displays get slightly larger rem-based UI; phones and tablets keep the 16px root. */
-@media (min-width: 1536px) and (pointer: fine) {
-  html {
-    font-size: 106.25%;
-  }
-}
-
-@media (min-width: 1800px) and (pointer: fine) {
-  html {
-    font-size: 112.5%;
-  }
-}
-
 .mobile-safe-area-top {
   padding-top: calc(0.5rem + env(safe-area-inset-top, 0px));
 }
@@ -194,15 +181,9 @@ h1, h2, h3, h4, .font-heading {
 .prose-response {
   font-family: var(--font-sans);
   font-size: 0.9375rem;
-  line-height: 1.72;
+  line-height: 1.6;
   letter-spacing: -0.003em;
   font-variant-numeric: tabular-nums;
-}
-
-@media (min-width: 640px) {
-  .prose-response {
-    font-size: 1rem;
-  }
 }
 
 code, pre, .font-mono {

@@ -1,13 +1,13 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { ArrowDown, BookmarkPlus, Cpu, Globe, Layers, Pin, Search, X, type LucideIcon } from 'lucide-react';
 import { CHAT_EMPTY_STATE_TEXT } from '../data/chatUiText';
-import { HARDWARE_DEFAULTS } from '../data/runtimeDefaults';
+import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS } from '../data/runtimeDefaults';
 import {
   WorkspaceSession,
   WorkspaceMessage,
   MemoryProbeRecord
 } from '../data/seedData';
-import { AVAILABLE_PLUGINS, buildCallableToolSchemas } from '../tools';
+import { buildRuntimeToolSchemas } from '../tools';
 import { estimateActiveWindowUsage } from '../utils/contextWindow';
 import { WorkspaceBranding, ToolInvocationResult, LocalProviderId, MemoryFactInput } from '../utils/workspaceTypes';
 import { estimateTokenCount } from '../utils/tokens';
@@ -38,6 +38,10 @@ export interface ProviderOption {
 }
 
 interface ChatViewProps {
+  inputPrompt: string;
+  onDraftChange: (sessionId: string, value: string, expected?: string) => void;
+  thinkingEnabled?: boolean;
+  reasoningEffort?: 'low' | 'medium' | 'high';
   branding: WorkspaceBranding;
   session: WorkspaceSession;
   messages: WorkspaceMessage[];
@@ -80,6 +84,10 @@ const STARTER_ICONS: Record<(typeof CHAT_EMPTY_STATE_TEXT.starters)[number]['id'
 };
 
 export const ChatView: React.FC<ChatViewProps> = ({
+  inputPrompt,
+  onDraftChange,
+  thinkingEnabled = GENERATION_DEFAULTS.thinkingEnabled,
+  reasoningEffort = GENERATION_DEFAULTS.reasoningEffort,
   branding,
   session,
   messages,
@@ -113,7 +121,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   ttsSpeed
 }) => {
   const [tokenAnalyticsOpen, setTokenAnalyticsOpen] = useState(false);
-  const [inputPrompt, setInputPrompt] = useState('');
+  const setInputPrompt = (value: string) => onDraftChange(session.id, value);
   const [submitError, setSubmitError] = useState('');
   const [preparingSessionId, setPreparingSessionId] = useState<string | null>(null);
   const [autoScrollEnabled, setAutoScrollEnabled] = useState(true);
@@ -130,15 +138,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const stopTts = tts.stop;
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const allPlugins = AVAILABLE_PLUGINS;
   const nonSystemMessageCount = messages.filter((m) => m.role !== 'system').length;
   const effectiveModelId = session.modelId || activeModelId;
 
   const contextWindowUsage = useMemo(() => {
     const directiveTokens = selectPromptDirectives(memories).tokens;
-    const webToolIds = session.webSearchEnabled === true ? ['web_search'] : [];
-    const enabledToolIds = new Set([...webToolIds, ...(session.enabledPluginIds || [])]);
-    const schemas = buildCallableToolSchemas([...enabledToolIds]);
+    const schemas = buildRuntimeToolSchemas(session.webSearchEnabled === true);
     const schemaTokens = estimateTokenCount(JSON.stringify([...schemas, MEMORY_PROBE_TOOL_SCHEMA]));
     // Mirrors inference-side compaction: oldest turns are trimmed first and archived,
     // so the meter reflects the active window instead of staying pegged after offload.
@@ -202,7 +207,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       `- Session ID: ${session.id}`,
       `- Active Model: ${session.modelId || activeModelId || 'auto'}`,
       `- Temperature: ${session.temperature}`,
-      `- Thinking Enabled: ${session.thinkingEnabled ?? true} (${session.reasoningEffort || 'medium'})`,
+      `- Thinking Enabled: ${session.thinkingEnabled ?? thinkingEnabled} (${session.reasoningEffort ?? reasoningEffort})`,
       `- Enabled Tools: ${(session.enabledPluginIds || []).join(', ') || 'none'}`,
       ''
     ];
@@ -236,8 +241,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
         modelId: session.modelId || activeModelId,
         providerId: 'llamacpp',
         temperature: session.temperature,
-        thinkingEnabled: session.thinkingEnabled ?? true,
-        reasoningEffort: session.reasoningEffort ?? 'medium',
+        thinkingEnabled: session.thinkingEnabled ?? thinkingEnabled,
+        reasoningEffort: session.reasoningEffort ?? reasoningEffort,
         enabledPluginIds: session.enabledPluginIds,
         createdAt: session.createdAt,
         updatedAt: session.updatedAt
@@ -273,6 +278,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   return (
     <div className="flex flex-col flex-1 h-full min-h-0 min-w-0 bg-zinc-950 overflow-hidden">
       <ChatHeader
+        thinkingEnabled={thinkingEnabled}
+        reasoningEffort={reasoningEffort}
         session={session}
         providers={providers}
         providersLoaded={providersLoaded}
@@ -387,7 +394,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           <ChatMessageList
             messages={messages}
             isStreaming={isStreaming}
-            thinkingEnabled={session.thinkingEnabled}
+            thinkingEnabled={session.thinkingEnabled ?? thinkingEnabled}
             streamingText={streamingText}
             streamingStatus={streamingStatus}
             liveToolResults={liveToolResults}
@@ -426,8 +433,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
       </div>
 
       <ChatComposer
+        thinkingEnabled={thinkingEnabled}
+        reasoningEffort={reasoningEffort}
         session={session}
-        allPlugins={allPlugins}
         inputPrompt={inputPrompt}
         onChangePrompt={(value) => { draftRevision.current++; setInputPrompt(value); }}
         onSubmitPrompt={(event) => {
@@ -449,7 +457,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
             }
           };
           void submitChatDraft(inputPrompt, onSendMessage, () => {
-            if (draftRevision.current === revision && activeSessionRef.current === sessionId) setInputPrompt('');
+            if (draftRevision.current === revision && activeSessionRef.current === sessionId) {
+              onDraftChange(sessionId, '', inputPrompt);
+            }
             release();
           }, { sessionId, messages, save: onSaveMemoryCandidate }).catch((error: unknown) => {
             setSubmitError(error instanceof Error ? error.message : 'Failed to send message.');

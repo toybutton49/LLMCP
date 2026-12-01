@@ -132,10 +132,11 @@ export class ContextOffloadManager {
         if (remaining <= 0) return;
       }
     })();
-    this.activePendingPromise = drain.finally(() => {
-      if (this.activePendingPromise === drain) this.activePendingPromise = null;
+    const pending = drain.finally(() => {
+      if (this.activePendingPromise === pending) this.activePendingPromise = null;
     });
-    return this.activePendingPromise;
+    this.activePendingPromise = pending;
+    return pending;
   }
 
   /** Debounced indexPending for callers that fire on every workspace save. */

@@ -11,8 +11,11 @@ import { WorkspaceSession } from '../../data/seedData';
 import { WorkspaceBranding } from '../../utils/workspaceTypes';
 import { ProviderOption } from '../ChatView';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
+import { GENERATION_DEFAULTS } from '../../data/runtimeDefaults';
 
 interface ChatHeaderProps {
+  thinkingEnabled?: boolean;
+  reasoningEffort?: 'low' | 'medium' | 'high';
   session: WorkspaceSession;
   providers?: ProviderOption[];
   providersLoaded?: boolean;
@@ -32,6 +35,8 @@ interface ChatHeaderProps {
 }
 
 export const ChatHeader: React.FC<ChatHeaderProps> = ({
+  thinkingEnabled = GENERATION_DEFAULTS.thinkingEnabled,
+  reasoningEffort = GENERATION_DEFAULTS.reasoningEffort,
   session,
   messageCount = 0,
   onUpdateSession,
@@ -119,6 +124,26 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 max-w-full">
+        <label className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+          Thinking
+          <select
+            aria-label="Chat reasoning effort"
+            value={(session.thinkingEnabled ?? thinkingEnabled) ? (session.reasoningEffort ?? reasoningEffort) : 'off'}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value === 'off') onUpdateSession({ thinkingEnabled: false });
+              else if (value === 'low' || value === 'medium' || value === 'high') {
+                onUpdateSession({ thinkingEnabled: true, reasoningEffort: value });
+              }
+            }}
+            className="rounded-md border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-900 px-2 py-1 text-xs text-zinc-800 dark:text-zinc-200"
+          >
+            <option value="off">Off</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+        </label>
         {onOpenTokenAnalytics && (
           <button
             type="button"

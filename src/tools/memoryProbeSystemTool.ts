@@ -4,7 +4,7 @@ export const MEMORY_PROBE_TOOL_NAME = 'memory_probe';
 
 export const MEMORY_PROBE_TOOL_SCHEMA: CallableToolSchema = {
   name: MEMORY_PROBE_TOOL_NAME,
-  description: 'Search persistent memory: saved memory rules plus every archived chat turn from this and earlier conversations. Facts the user shared in earlier chats are found here.',
+  description: 'Search saved directives and archived chat turns when recall or missing context requires it. No permission needed.',
   parameters: {
     type: 'OBJECT',
     properties: {
@@ -14,7 +14,7 @@ export const MEMORY_PROBE_TOOL_SCHEMA: CallableToolSchema = {
       },
       scope: {
         type: 'STRING',
-        description: 'Optional. "all" (default) searches everything; "memories" searches only saved directives, never chat history; "conversations" searches only archived chat turns. Prefer "all".'
+        description: '"all" (default), "memories" (saved directives only), or "conversations" (archived turns only). Prefer "all".'
       },
       topK: {
         type: 'NUMBER',

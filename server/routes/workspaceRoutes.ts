@@ -16,6 +16,7 @@ import {
   normalizeAccentTheme,
   normalizeBranding,
   normalizeProviderId,
+  normalizeReasoningEffort,
   normalizeMemoryEmbeddingConfig,
   normalizeUiDensity,
   normalizeUiState,
@@ -173,11 +174,7 @@ export function registerWorkspaceRoutes(
             ? incoming.engineSettings.thinkingEnabled
             : localDb.engineSettings.thinkingEnabled ?? GENERATION_DEFAULTS.thinkingEnabled,
         reasoningEffort:
-          incoming.engineSettings.reasoningEffort === 'low' ||
-          incoming.engineSettings.reasoningEffort === 'medium' ||
-          incoming.engineSettings.reasoningEffort === 'high'
-            ? incoming.engineSettings.reasoningEffort
-            : localDb.engineSettings.reasoningEffort,
+          normalizeReasoningEffort(incoming.engineSettings.reasoningEffort, localDb.engineSettings.reasoningEffort),
         thinkingBudget:
           typeof incoming.engineSettings.thinkingBudget === 'number' &&
           Number.isFinite(incoming.engineSettings.thinkingBudget)
@@ -227,10 +224,7 @@ export function registerWorkspaceRoutes(
             .filter((id) => !['agent_file_ops', 'vector_rag_search', 'file_ops'].includes(id)),
           webSearchEnabled: typeof s.webSearchEnabled === 'boolean' ? s.webSearchEnabled : false,
           thinkingEnabled: typeof s.thinkingEnabled === 'boolean' ? s.thinkingEnabled : true,
-          reasoningEffort:
-            s.reasoningEffort === 'low' || s.reasoningEffort === 'high'
-              ? s.reasoningEffort
-              : 'medium'
+          reasoningEffort: normalizeReasoningEffort(s.reasoningEffort, 'medium')
         };
       });
     }
@@ -351,9 +345,7 @@ export function registerWorkspaceRoutes(
     if (typeof body.thinkingEnabled === 'boolean') {
       nextEngine.thinkingEnabled = body.thinkingEnabled;
     }
-    if (body.reasoningEffort === 'low' || body.reasoningEffort === 'medium' || body.reasoningEffort === 'high') {
-      nextEngine.reasoningEffort = body.reasoningEffort;
-    }
+    nextEngine.reasoningEffort = normalizeReasoningEffort(body.reasoningEffort, nextEngine.reasoningEffort);
     nextEngine.thinkingBudget = clampInt(
       body.thinkingBudget,
       GENERATION_DEFAULTS.minThinkingBudget,

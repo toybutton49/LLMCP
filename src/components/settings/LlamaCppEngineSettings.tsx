@@ -82,7 +82,7 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
   }));
 
   const effectiveSettings = props.settings || localSettings;
-  const { configError, configuredModel } = useModelHardwareSettings(
+  const { configError, configuredModel, maxCpuThreads } = useModelHardwareSettings(
     effectiveSettings.activeModelId, setLocalSettings, props.setSettings
   );
   const updateSettings: React.Dispatch<React.SetStateAction<AppSettings>> = (updater) => {
@@ -170,6 +170,7 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
       setSaveNotice({ message, kind: 'success' });
       return true;
     } catch (error) {
+      console.error('Global model settings could not be saved.', error);
       setSaveNotice({
         message: error instanceof Error ? error.message : 'Global model settings could not be saved.',
         kind: 'error'
@@ -180,6 +181,30 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
 
   const persistGlobalSettingsRef = useRef(handlePersistGlobalSettings);
   persistGlobalSettingsRef.current = handlePersistGlobalSettings;
+  const flushAutoSaveRef = useRef<() => void>(() => {});
+  flushAutoSaveRef.current = () => {
+    autoSaveQueueRef.current = autoSaveQueueRef.current.then(async () => {
+      const snapshot = currentAutoSaveRef.current;
+      if (lastAutoSavedRef.current?.modelId === snapshot.modelId &&
+          lastAutoSavedRef.current.fingerprint === snapshot.fingerprint) return;
+      const saved = await persistGlobalSettingsRef.current();
+      if (saved) lastAutoSavedRef.current = snapshot;
+    }).catch((error: unknown) => {
+      console.error('Global model settings could not be saved.', error);
+      setSaveNotice({
+        message: error instanceof Error ? error.message : 'Global model settings could not be saved.',
+        kind: 'error'
+      });
+    });
+  };
+
+  useEffect(() => () => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+      flushAutoSaveRef.current();
+    }
+  }, []);
 
   useEffect(() => {
     if (!validTimeout || (targetModelId && configuredModel !== targetModelId)) return;
@@ -193,18 +218,7 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
     autoSaveTimerRef.current = setTimeout(() => {
       autoSaveTimerRef.current = null;
       setSaveNotice({ message: 'Saving settings...', kind: 'saving' });
-      autoSaveQueueRef.current = autoSaveQueueRef.current.then(async () => {
-        const snapshot = currentAutoSaveRef.current;
-        if (lastAutoSavedRef.current?.modelId === snapshot.modelId &&
-            lastAutoSavedRef.current.fingerprint === snapshot.fingerprint) return;
-        const saved = await persistGlobalSettingsRef.current();
-        if (saved) lastAutoSavedRef.current = snapshot;
-      }).catch((error: unknown) => {
-        setSaveNotice({
-          message: error instanceof Error ? error.message : 'Global model settings could not be saved.',
-          kind: 'error'
-        });
-      });
+      flushAutoSaveRef.current();
     }, 900);
     return () => {
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
@@ -389,6 +403,7 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
         </div>
       )}
       <GgufAndHardwareSection
+        maxCpuThreads={maxCpuThreads}
         settings={effectiveSettings}
         setSettings={updateSettings}
         discoveredGgufs={status ? status.discoveredGgufs : (props.models || []).map((id) => ({ id, name: id }))}

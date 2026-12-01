@@ -8,13 +8,13 @@ import {
 import { WorkspaceSession } from '../../data/seedData';
 import { HARDWARE_DEFAULTS, TELEMETRY_DEFAULTS } from '../../data/runtimeDefaults';
 import { DIRECTIVE_TEXT } from '../../data/memoryUiText';
-import { PluginDefinition, ReasoningEffortLevel } from '../../utils/workspaceTypes';
 import { estimateTokenCount } from '../../utils/tokens';
-import { ChatToolsMenu } from './ChatToolsMenu';
 import { OctopusIcon } from '../layout/OctopusIcon';
 
 interface ChatComposerProps {
   session: WorkspaceSession;
+  thinkingEnabled?: boolean;
+  reasoningEffort?: 'low' | 'medium' | 'high';
   inputPrompt: string;
   onChangePrompt: (val: string) => void;
   onSubmitPrompt: (e: React.FormEvent) => void;
@@ -23,7 +23,6 @@ interface ChatComposerProps {
   isPreparing?: boolean;
   onStopStreaming?: () => void;
   onUpdateSession: (updates: Partial<WorkspaceSession>) => void;
-  allPlugins: PluginDefinition[];
   sessionUsedTokens?: number;
   contextTrimmed?: boolean;
   maxContextTokens?: number;
@@ -37,6 +36,8 @@ const chipClass = (active: boolean) => `inline-flex items-center gap-1 px-2 py-1
 
 export const ChatComposer: React.FC<ChatComposerProps> = ({
   session,
+  thinkingEnabled = true,
+  reasoningEffort = 'medium',
   inputPrompt,
   onChangePrompt,
   onSubmitPrompt,
@@ -45,15 +46,16 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   isPreparing = false,
   onStopStreaming,
   onUpdateSession,
-  allPlugins,
   sessionUsedTokens = 0,
   contextTrimmed = false,
   maxContextTokens = HARDWARE_DEFAULTS.contextSize
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const thinkingEnabled = session.thinkingEnabled ?? true;
-  const reasoningEffort: ReasoningEffortLevel = session.reasoningEffort ?? 'medium';
   const webSearchOn = session.webSearchEnabled === true;
+  const effort = session.reasoningEffort ?? reasoningEffort;
+  const reasoningLabel = (session.thinkingEnabled ?? thinkingEnabled)
+    ? effort.charAt(0).toUpperCase() + effort.slice(1)
+    : 'Off';
 
   const draftTokens = inputPrompt.trim() ? estimateTokenCount(inputPrompt) : 0;
   const combinedContextTokens = sessionUsedTokens + draftTokens;
@@ -116,52 +118,9 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 <span>Memory always on</span>
               </span>
 
-              {/* 3. Session reasoning control */}
-              <div
-                className="inline-flex items-center rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-800/90 px-1.5 py-0.5 gap-1"
-                title="Reasoning effort for this session"
-              >
-                <span className="text-[0.6875rem] font-mono text-zinc-500 dark:text-zinc-400 pl-0.5">
-                  Reason:
-                </span>
-                <select
-                  aria-label="Reasoning effort level"
-                  value={thinkingEnabled ? reasoningEffort : 'off'}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val === 'off') {
-                      onUpdateSession({ thinkingEnabled: false });
-                    } else {
-                      onUpdateSession({
-                        thinkingEnabled: true,
-                        reasoningEffort: val as ReasoningEffortLevel
-                      });
-                    }
-                  }}
-                  className="text-[0.75rem] font-mono bg-transparent text-accent font-semibold focus:outline-none cursor-pointer pr-1"
-                >
-                  <option value="low" className="bg-zinc-900 text-zinc-100">
-                    Low
-                  </option>
-                  <option value="medium" className="bg-zinc-900 text-zinc-100">
-                    Med
-                  </option>
-                  <option value="high" className="bg-zinc-900 text-zinc-100">
-                    High
-                  </option>
-                  <option value="off" className="bg-zinc-900 text-zinc-400">
-                    Off
-                  </option>
-                </select>
-              </div>
-
-              <ChatToolsMenu
-                allPlugins={allPlugins}
-                enabledPluginIds={session.enabledPluginIds ?? []}
-                webSearchEnabled={webSearchOn}
-                onToggleWebSearch={() => onUpdateSession({ webSearchEnabled: !webSearchOn })}
-                onChangePluginIds={(pluginIds) => onUpdateSession({ enabledPluginIds: pluginIds })}
-              />
+              <span className="px-2 py-1 text-[0.75rem] text-zinc-500 dark:text-zinc-400" title="Change thinking in the chat header">
+                Reasoning: {reasoningLabel}
+              </span>
 
               <button
                 type="button"

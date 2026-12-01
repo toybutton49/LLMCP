@@ -8,12 +8,9 @@ export function useModelHardwareSettings(
 ) {
   const [configError, setConfigError] = useState('');
   const [configuredModel, setConfiguredModel] = useState('');
+  const [maxCpuThreads, setMaxCpuThreads] = useState<number | null>(null);
 
   useEffect(() => {
-    if (!model) {
-      setConfiguredModel('');
-      return;
-    }
     const controller = new AbortController();
     setConfiguredModel('');
     setConfigError('');
@@ -25,16 +22,21 @@ export function useModelHardwareSettings(
             contextSize: number; gpuLayers: number | 'auto'; threads: number; flashAttention: boolean;
           }>;
           defaultConfig: { contextSize: number; gpuLayers: number | 'auto'; threads: number; flashAttention: boolean };
+          hardware: { maxThreads: number };
         }>;
       })
-      .then(({ configs, defaultConfig }) => {
+      .then(({ configs, defaultConfig, hardware }) => {
         if (controller.signal.aborted) return;
+        if (!hardware || !Number.isInteger(hardware.maxThreads) || hardware.maxThreads < 1) {
+          throw new Error('The server did not report a valid CPU thread limit.');
+        }
+        setMaxCpuThreads(hardware.maxThreads);
         const config = configs[model] || defaultConfig;
         const apply = (prev: AppSettings): AppSettings => ({
           ...prev,
           defaultContextLength: config?.contextSize ?? 8192,
           llamaGpuLayers: config?.gpuLayers === 'auto' ? -1 : config?.gpuLayers ?? -1,
-          llamaThreads: config?.threads ?? 8,
+          llamaThreads: Math.max(1, Math.min(hardware.maxThreads, config?.threads ?? 8)),
           flashAttention: config?.flashAttention ?? true
         });
         setLocalSettings(apply);
@@ -47,5 +49,5 @@ export function useModelHardwareSettings(
     return () => controller.abort();
   }, [model, setLocalSettings, setSettings]);
 
-  return { configError, configuredModel };
+  return { configError, configuredModel, maxCpuThreads };
 }

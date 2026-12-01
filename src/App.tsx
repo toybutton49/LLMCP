@@ -1,11 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import { Suspense, lazy, useState, useEffect } from 'react';
 import { Menu, Plus } from 'lucide-react';
 import { Sidebar } from './components/layout/Sidebar';
 import { ChatView } from './components/ChatView';
-import { MemoryAndPromptsView } from './components/MemoryAndPromptsView';
-import { PluginsAndGatewayView } from './components/tools/PluginsAndGatewayView';
-import { SettingsView } from './components/SettingsView';
-import { UsageAnalyticsView } from './components/analytics/UsageAnalyticsView';
 import { useWorkspaceState } from './hooks/useWorkspaceState';
 import { useChatController } from './hooks/useChatController';
 import { useAppHandlers } from './hooks/useAppHandlers';
@@ -14,9 +10,20 @@ import { RouterReadinessBanner } from './components/layout/RouterReadinessBanner
 import { VaultUnlockGate } from './components/layout/VaultUnlockGate';
 import { DuplicateDirectiveModal } from './components/memory/DuplicateDirectiveModal';
 
+const MemoryAndPromptsView = lazy(() =>
+  import('./components/MemoryAndPromptsView').then((module) => ({ default: module.MemoryAndPromptsView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((module) => ({ default: module.SettingsView }))
+);
+const UsageAnalyticsView = lazy(() =>
+  import('./components/analytics/UsageAnalyticsView').then((module) => ({ default: module.UsageAnalyticsView }))
+);
+
 export default function App() {
   const ws = useWorkspaceState();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [chatDrafts, setChatDrafts] = useState<Record<string, string>>({});
 
   const chat = useChatController({
     activeSession: ws.activeSession,
@@ -149,8 +156,16 @@ export default function App() {
         )}
 
         <main className="flex-1 flex min-h-0 overflow-hidden">
+          <Suspense fallback={<div role="status" className="m-auto p-6 text-zinc-500">Loading view...</div>}>
           {ws.activeTab === 'chat' && (
             <ChatView
+              inputPrompt={chatDrafts[ws.activeSession.id] || ''}
+              onDraftChange={(sessionId, value, expected) => setChatDrafts((previous) => {
+                if (expected !== undefined && (previous[sessionId] || '') !== expected) return previous;
+                return { ...previous, [sessionId]: value };
+              })}
+              thinkingEnabled={ws.thinkingEnabled}
+              reasoningEffort={ws.reasoningEffort}
               session={ws.activeSession}
               messages={ws.activeMessages}
               providers={ws.providers}
@@ -194,27 +209,6 @@ export default function App() {
               onToggleMemory={handlers.handleToggleMemory}
               onDeleteMemory={handlers.handleDeleteMemory}
               onImportMemories={handlers.handleImportMemories}
-            />
-          )}
-
-          {(ws.activeTab === 'tools' || ws.activeTab === 'plugins') && (
-            <PluginsAndGatewayView
-              chatTitle={ws.activeSession.title}
-              enabledPluginIds={ws.activeSession.enabledPluginIds}
-              webSearchEnabled={ws.activeSession.webSearchEnabled === true}
-              onToggleWebSearch={() => {
-                ws.handleUpdateSession({ webSearchEnabled: ws.activeSession.webSearchEnabled === false });
-              }}
-              onTogglePlugin={(pluginId) => {
-                const exists = ws.activeSession.enabledPluginIds.includes(pluginId);
-                const next = exists
-                  ? ws.activeSession.enabledPluginIds.filter((id) => id !== pluginId)
-                  : [...ws.activeSession.enabledPluginIds, pluginId];
-                ws.handleUpdateSession({ enabledPluginIds: next });
-              }}
-              onSetEnabledPlugins={(pluginIds) => {
-                ws.handleUpdateSession({ enabledPluginIds: pluginIds });
-              }}
             />
           )}
 
@@ -274,6 +268,7 @@ export default function App() {
               }}
             />
           )}
+          </Suspense>
         </main>
       </div>
     </div>

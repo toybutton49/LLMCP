@@ -23,9 +23,17 @@ const aliasRegistryMap = new Map(
   )
 );
 
-export const AVAILABLE_PLUGINS: PluginDefinition[] = DEFAULT_BUILT_IN_PLUGINS.map(
+export const AVAILABLE_PLUGINS: PluginDefinition[] = [webSearchPlugin].map(
   (plugin) => plugin.definition
 );
+
+export function buildRuntimeToolSchemas(webSearchEnabled = false): CallableToolSchema[] {
+  return buildCallableToolSchemas([
+    'system_context',
+    'precision_calculator',
+    ...(webSearchEnabled ? ['web_search'] : [])
+  ]);
+}
 
 export function getRegisteredToolPlugins(): Array<
   RegisteredToolPlugin & { id: string; name: string }

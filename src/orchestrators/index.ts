@@ -6,7 +6,6 @@ import type { VectorProbeHit, VectorProbeSummary } from '../utils/memory/octoVec
 import {
   PipelineTrace,
   StageTelemetry,
-  OrchestratorDiagnosticReport,
   AssembledContextOutput,
   OctopusTopologyReport
 } from './types';
@@ -20,7 +19,6 @@ import { AnalyticsOrchestrator } from './analyticsOrchestrator';
 import { StorageOrchestrator } from './storageOrchestrator';
 import { LoggingOrchestrator } from './loggingOrchestrator';
 import { PipelineTraceManager } from './traceManager';
-import { runOrchestratorDiagnostics } from './diagnostics';
 
 export * from './types';
 export * from './chatOrchestrator';
@@ -376,21 +374,6 @@ export class LLMCPOrchestrator {
     };
   }
 
-  public runDiagnostics(context: {
-    activeProviderId: LocalProviderId;
-    activeModelId: string;
-  }): OrchestratorDiagnosticReport {
-    return runOrchestratorDiagnostics({
-      chat: this.chatOrchestrator,
-      intake: this.intakeOrchestrator,
-      memory: this.memoryOrchestrator,
-      context: this.contextOrchestrator,
-      tools: this.toolOrchestrator,
-      analytics: this.analyticsOrchestrator,
-      storage: this.storageOrchestrator,
-      logging: this.loggingOrchestrator
-    }, context);
-  }
 }
 
 export const WorkspaceOrchestrator = LLMCPOrchestrator;

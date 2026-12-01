@@ -93,7 +93,7 @@ class FileReader {
   constructor(private readonly fd: number, private readonly size: number) {}
 
   private view(len: number): Buffer {
-    if (this.pos + len > this.size) throw new Error('GGUF truncated');
+    if (!Number.isSafeInteger(len) || len < 0 || this.pos + len > this.size) throw new Error('GGUF truncated');
     if (this.pos < this.start || this.pos + len > this.start + this.buf.length) {
       const want = Math.min(Math.max(len, CHUNK), this.size - this.pos);
       const next = Buffer.alloc(want);
@@ -112,11 +112,13 @@ class FileReader {
 
   u64(): number {
     const v = Number(this.view(8).readBigUInt64LE(0));
+    if (!Number.isSafeInteger(v)) throw new Error('GGUF integer exceeds supported range');
     this.pos += 8;
     return v;
   }
 
   skip(n: number): void {
+    if (!Number.isSafeInteger(n) || n < 0 || this.pos + n > this.size) throw new Error('GGUF truncated');
     this.pos += n;
   }
 
@@ -175,7 +177,8 @@ export function readGgufMetadata(filePath: string): GgufMetadata | null {
       });
       return null;
     }
-    r.u32();
+    const version = r.u32();
+    if (version !== 2 && version !== 3) return null;
     r.u64();
     const kvCount = Math.min(r.u64(), MAX_KEYS);
     const meta: GgufMetadata = { architecture: '', name: '', hasPooling: false, keys: [] };

@@ -305,6 +305,16 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
 
       {/* Main Message Body: Inline Editor or Human-Readable Markdown */}
       <div className="p-4 sm:p-5">
+        {!isUser && !isEditing && (
+          <SourceVerificationDrawer
+            message={message}
+            isStreaming={isStreaming}
+            reasoningContent={reasoningContent}
+            showReasoning={Boolean(reasoningContent) || (thinkingEnabled !== false && isStreaming && !cleanContent)}
+            reasoningStreaming={isStreaming && !cleanContent}
+            onVerifyWithWeb={isStreaming ? undefined : onVerifyWithWeb}
+          />
+        )}
         {isEditing ? (
           <div className="space-y-2.5" data-testid="inline-message-editor">
             <textarea
@@ -372,16 +382,6 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
                 <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
                 <span>{CHAT_NOTICES.responseTokenLimitReached}</span>
               </p>
-            )}
-            {!isUser && (
-              <SourceVerificationDrawer
-                message={message}
-                isStreaming={isStreaming}
-                reasoningContent={reasoningContent}
-                showReasoning={Boolean(reasoningContent) || (thinkingEnabled !== false && isStreaming && !cleanContent)}
-                reasoningStreaming={isStreaming && !cleanContent}
-                onVerifyWithWeb={isStreaming ? undefined : onVerifyWithWeb}
-              />
             )}
           </div>
         )}

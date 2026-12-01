@@ -2,11 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { RUNTIME_DEFAULTS } from '../src/data/runtimeDefaults';
-import { resetLocalDbToFreshInstall } from '../server/db/localDatabase';
+import { RUNTIME_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { resetLocalDbToFreshInstall } from '../db/localDatabase';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
-export const PROJECT_ROOT = path.resolve(SCRIPT_DIR, '..');
+export const PROJECT_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
 
 export interface CleanDataReport {
   removedFiles: string[];

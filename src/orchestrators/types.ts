@@ -161,22 +161,3 @@ export interface OctopusTopologyReport {
   mainHeart: OctopusHeartDescriptor;
   arms: OctopusArmDescriptor[];
 }
-
-export interface OrchestratorDiagnosticReport {
-  timestamp: string;
-  version: string;
-  health: 'healthy' | 'degraded' | 'offline';
-  status: 'healthy' | 'degraded' | 'offline';
-  modules: {
-    chat: { status: StageStatus; defaultToolsCount: number; details?: string };
-    intake: { status: StageStatus; estimatedTokens: number; details?: string };
-    context: { status: StageStatus; estimatedTokens: number; details?: string };
-    tool: { status: StageStatus; availableCount: number; activeCount: number; details?: string };
-    memory: { status: StageStatus; details?: string };
-    analytics: { status: StageStatus; details?: string };
-    storage: { status: StageStatus; schemaKeysCount: number; details?: string };
-    inference: { status: StageStatus; provider: LocalProviderId; model: string; details?: string };
-    logging: { status: StageStatus; bufferedLogs: number; details?: string };
-  };
-  latencyBaselineMs: number;
-}

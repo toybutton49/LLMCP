@@ -1,6 +1,6 @@
 import type { LocalDatabaseSchema } from '../db/localDatabase';
 import { HARDWARE_DEFAULTS } from '../../src/data/runtimeDefaults';
-import { buildCallableToolSchemas } from '../../src/tools';
+import { buildRuntimeToolSchemas } from '../../src/tools';
 import { estimateActiveWindowUsage, type ActiveWindowUsage } from '../../src/utils/contextWindow';
 import { estimateTokenCount } from '../../src/utils/tokens';
 import { selectPromptDirectives } from '../../src/utils/memory/directiveSelection';
@@ -103,12 +103,12 @@ export function estimateDirectiveOverheadTokens(memories?: LocalDatabaseSchema['
 
 function estimateToolSchemaTokens(session: LocalDatabaseSchema['sessions'][number] | undefined): number {
   if (!session) return 0;
-  const ids = [...(session.webSearchEnabled === true ? ['web_search'] : []), ...(session.enabledPluginIds || [])];
+  const ids = session.webSearchEnabled === true ? ['web_search'] : [];
   const key = ids.join('\0');
   const cached = toolSchemaTokenCache.get(key);
   if (cached !== undefined) return cached;
   const tokens = estimateTokenCount(
-    JSON.stringify([MEMORY_PROBE_TOOL_SCHEMA, ...buildCallableToolSchemas(ids)])
+    JSON.stringify([MEMORY_PROBE_TOOL_SCHEMA, ...buildRuntimeToolSchemas(session.webSearchEnabled === true)])
   );
   if (toolSchemaTokenCache.size >= MAX_TOOL_SCHEMA_CACHE_ENTRIES) {
     const oldest = toolSchemaTokenCache.keys().next().value;

@@ -1,10 +1,74 @@
 import { PipelineTrace, StageTelemetry, StageStatus } from './types';
 import { estimateTokenCount } from '../utils/tokens';
+import { TRACE_DEFAULTS } from '../data/traceDefaults';
+
+let persistenceStatus = 'Trace persistence has not started.';
+const persistenceListeners = new Set<() => void>();
+export const getTracePersistenceStatus = () => persistenceStatus;
+export const subscribeTracePersistence = (listener: () => void) => {
+  persistenceListeners.add(listener);
+  return () => { persistenceListeners.delete(listener); };
+};
+function reportPersistence(message: string): void {
+  persistenceStatus = message;
+  for (const listener of persistenceListeners) listener();
+}
 
 export class PipelineTraceManager {
   private latestTrace: PipelineTrace | null = null;
   private traceHistory: PipelineTrace[] = [];
   private listeners: Set<(trace: PipelineTrace) => void> = new Set();
+  private queue: Promise<void> = Promise.resolve();
+  private generation: string | null = null;
+  private clearVersion = 0;
+  private persistenceFailures = new Set<string>();
+
+  constructor(private readonly request: typeof fetch | null = typeof window === 'undefined' ? null : fetch.bind(globalThis)) {
+    const version = this.clearVersion;
+    if (request) this.enqueue(async () => {
+      const snapshot = await this.requestJson();
+      this.generation = snapshot.generation;
+      if (version !== this.clearVersion) return;
+      // Local traces always win over the initial server snapshot, including updates to the same turn.
+      const ids = new Set(this.traceHistory.map((trace) => trace.id));
+      this.traceHistory = [...this.traceHistory, ...snapshot.traces.filter((trace: PipelineTrace) => !ids.has(trace.id))]
+        .slice(0, TRACE_DEFAULTS.historyLimit);
+      this.latestTrace = this.traceHistory[0] ?? null;
+      if (this.latestTrace) this.notify(this.latestTrace);
+    }, 'restore');
+  }
+
+  public whenPersisted(): Promise<void> {
+    return this.queue;
+  }
+
+  private async requestJson(init?: RequestInit): Promise<{ generation: string; traces: PipelineTrace[] }> {
+    const response = await this.request!('/api/traces', { ...init, cache: 'no-store' });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body?.error || `HTTP ${response.status}`);
+    if (typeof body?.generation !== 'string' || (init?.method !== 'POST' && !Array.isArray(body?.traces))) {
+      throw new Error('Invalid server trace history response.');
+    }
+    return body;
+  }
+
+  private enqueue(action: () => Promise<void>, operation: string): void {
+    if (!this.request) return;
+    this.queue = this.queue.then(async () => {
+      reportPersistence(`Trace history: ${operation} pending.`);
+      try {
+        await action();
+        if (operation === 'clear') this.persistenceFailures.clear();
+        reportPersistence(`Server JSON trace ${operation} complete (retention: ${TRACE_DEFAULTS.historyLimit} turns).${
+          this.persistenceFailures.size ? ` Earlier failures: ${[...this.persistenceFailures].join(' ')}` : ''
+        }`);
+      } catch (error) {
+        const failure = `Trace history ${operation} failed: ${error instanceof Error ? error.message : String(error)}`;
+        this.persistenceFailures.add(failure);
+        reportPersistence(`${failure} Unsaved traces exist only in this tab and will be lost on refresh.`);
+      }
+    });
+  }
 
   public getLatestTrace(): PipelineTrace | null {
     return this.latestTrace;
@@ -15,8 +79,13 @@ export class PipelineTraceManager {
   }
 
   public clear(): void {
+    this.clearVersion++;
     this.latestTrace = null;
     this.traceHistory = [];
+    this.enqueue(async () => {
+      const snapshot = await this.requestJson({ method: 'DELETE' });
+      this.generation = snapshot.generation;
+    }, 'clear');
   }
 
   public recordTrace(trace: PipelineTrace): void {
@@ -45,11 +114,23 @@ export class PipelineTraceManager {
       this.traceHistory[idx] = cloned;
     } else {
       this.traceHistory.unshift(cloned);
-      if (this.traceHistory.length > 50) {
-        this.traceHistory.length = 50;
+      if (this.traceHistory.length > TRACE_DEFAULTS.historyLimit) {
+        this.traceHistory.length = TRACE_DEFAULTS.historyLimit;
       }
     }
     this.notify(cloned);
+    const version = this.clearVersion;
+    // Capture now, rather than allowing later mutations to change the queued payload.
+    const serialized = JSON.stringify(cloned);
+    this.enqueue(async () => {
+      if (version !== this.clearVersion) return;
+      if (!this.generation) throw new Error('Server history could not be restored; trace was not saved.');
+      await this.requestJson({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: `{"generation":${JSON.stringify(this.generation)},"trace":${serialized}}`
+      });
+    }, 'save');
   }
 
   public recordToolExecutionTrace(options: {

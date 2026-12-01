@@ -31,7 +31,7 @@ interface SourceVerificationDrawerProps {
 }
 
 /**
- * Activity footer under each Octopus answer: reasoning toggle, web search chip, memory probe
+ * Activity above each Octopus answer: reasoning toggle, web search chip, memory probe
  * chips and other tool chips on one row, with the expanded reasoning trace and sources below.
  */
 export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> = ({
@@ -91,7 +91,7 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
   const chip = 'inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-full text-[0.75rem] border transition-colors';
 
   return (
-    <div data-testid="response-activity-footer" className="mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800 space-y-2.5">
+    <div data-testid="response-activity-footer" className="mb-3 pb-3 border-b border-zinc-100 dark:border-zinc-800 space-y-2.5">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           {showReasoning && (

@@ -4,8 +4,9 @@ import path from 'path';
 import crypto from 'crypto';
 import { deduplicateModelIds, isAuxiliaryOrEmbeddingModel, isNomicEmbeddingModel } from '../../src/utils/modelIdResolver';
 import { APP_ENV, ensureModelsDirectory, WORKSPACE_ROOT } from '../config/env';
-import { classifyGgufRole } from './ggufMetadata';
+import { assertNotLfsPointer, classifyGgufRole, readGgufMetadata } from './ggufMetadata';
 import { SECURITY_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { serverLogger } from '../config/logger';
 
 export interface DiscoveredGgufFile {
   id: string;
@@ -28,12 +29,14 @@ export function scanLocalFilesystemModels(): {
   embeddingFiles: DiscoveredGgufFile[];
   octoHeartModel: string | null;
   modelsDirectory: string;
+  rejectedFiles: Array<{ fileName: string; relativePath: string; error: string }>;
 } {
   const rawDiskModels: string[] = [];
   const chatIds: string[] = [];
   const nonChatIds: string[] = [];
   const ggufFiles: DiscoveredGgufFile[] = [];
   const embeddingFiles: DiscoveredGgufFile[] = [];
+  const rejectedFiles: Array<{ fileName: string; relativePath: string; error: string }> = [];
   const seenFileNames = new Set<string>();
   const primaryDir = ensureModelsDirectory();
 
@@ -102,6 +105,17 @@ export function scanLocalFilesystemModels(): {
           continue;
         }
         if (!fileStat.isFile()) continue;
+        if (!readGgufMetadata(realFile)) {
+          let error = 'Invalid or unreadable GGUF header. Restore the complete model weights and scan again.';
+          try {
+            assertNotLfsPointer(realFile);
+          } catch (cause) {
+            error = cause instanceof Error ? cause.message : String(cause);
+          }
+          rejectedFiles.push({ fileName: ent.name, relativePath: path.relative(WORKSPACE_ROOT, fullPath), error });
+          serverLogger.warn('storage', `Ignoring model "${ent.name}": ${error}`);
+          continue;
+        }
 
         const lowerName = ent.name.toLowerCase();
         if (seenFileNames.has(lowerName)) continue;
@@ -118,7 +132,7 @@ export function scanLocalFilesystemModels(): {
           quantization: extractQuantTag(baseFile)
         };
 
-        // GGUF metadata decides projector/embedding/chat; filenames only classify files with unreadable headers.
+        // Filenames supplement valid GGUF metadata when it does not declare a role.
         const role = classifyGgufRole(realFile);
         if (role === 'projector') {
           nonChatIds.push(baseFile);
@@ -159,7 +173,8 @@ export function scanLocalFilesystemModels(): {
     embeddingModels,
     embeddingFiles,
     octoHeartModel: preferredHeart ? preferredHeart.fileName : null,
-    modelsDirectory: APP_ENV.modelsDir
+    modelsDirectory: APP_ENV.modelsDir,
+    rejectedFiles
   };
 }
 

@@ -4,7 +4,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
-import { ensureModelsDirectory, WORKSPACE_ROOT, APP_ENV } from '../config/env';
+import { WORKSPACE_ROOT, APP_ENV } from '../config/env';
 import { scanLocalFilesystemModels } from '../../server-db';
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { getModelComparisonStem } from '../../src/utils/modelIdResolver';
@@ -129,12 +129,6 @@ export function resolveModelFileOnDisk(rawModelId: string): {
   const fileName = trimmed.toLowerCase().endsWith('.gguf') ? trimmed : `${trimmed}.gguf`;
   const baseName = path.basename(fileName);
   const lowerBase = baseName.toLowerCase();
-  const primaryDir = ensureModelsDirectory();
-  const primaryCandidate = path.join(primaryDir, baseName);
-  if (fs.existsSync(primaryCandidate)) {
-    return { fullPath: primaryCandidate, canonicalId: baseName.slice(0, -5), fileName: baseName };
-  }
-
   const { ggufFiles } = scanLocalFilesystemModels();
   const targetStem = getModelComparisonStem(trimmed);
   for (const f of ggufFiles) {

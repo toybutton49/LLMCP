@@ -8,7 +8,6 @@ import { ProviderOption } from './ChatView';
 import { MemoryEmbeddingSettings } from './settings/MemoryEmbeddingSettings';
 import { LlamaCppEngineSettings } from './settings/LlamaCppEngineSettings';
 import { SecurityAndSnapshotsSettings } from './settings/SecurityAndSnapshotsSettings';
-import { DatabaseQuerySettings } from './settings/DatabaseQuerySettings';
 import { TtsModelSettings } from './settings/TtsModelSettings';
 import { OrchestratorSettingsSection } from './orchestrator/OrchestratorSettingsSection';
 import { saveWorkspaceSettings } from '../utils/workspaceRevision';
@@ -360,14 +359,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {activeCategory === 'diagnostics' && (
           <div className="space-y-6">
-            <OrchestratorSettingsSection activeProviderId="llamacpp" activeModelId={activeChatModelId || activeModelId} />
-            <section className="space-y-3">
-              <div>
-                <h2 className="text-sm font-semibold text-zinc-100">Local Database</h2>
-                <p className="mt-1 text-xs text-zinc-400">Inspect local records and verify saved workspace data.</p>
-              </div>
-              <DatabaseQuerySettings />
-            </section>
+            <OrchestratorSettingsSection />
           </div>
         )}
       </div>

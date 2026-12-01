@@ -95,8 +95,18 @@ export function memoryProbeLimitForRound(params: {
   const scale = Number.isFinite(params.calibrationScale) && params.calibrationScale > 0 ? params.calibrationScale : 1;
   const roundTokens = Math.round(params.roundMessages.reduce(
     (sum, message) => sum + estimateTokenCount(JSON.stringify(message)), 0) * scale);
+  let retained = params.fitted.messages;
+  while (retained.length > 1) {
+    const next = removeOldestConversationTurn(retained, true);
+    if (next.length === retained.length) break;
+    retained = next;
+  }
+  const retainedSet = new Set(retained);
+  const reclaimableTokens = Math.round(params.fitted.messages.reduce((sum, message) =>
+    sum + (retainedSet.has(message) ? 0 : estimateTokenCount(JSON.stringify(message))), 0) * scale);
+  // The next tool round can archive older turns instead of starving the requested evidence.
   const calibratedLimit = memoryProbeTokenBudget({
-    availableGenerationTokens: params.fitted.availableGenerationTokens - roundTokens,
+    availableGenerationTokens: params.fitted.availableGenerationTokens + reclaimableTokens - roundTokens,
     answerTokens: params.answerTokens,
     configuredMaxTokens: Math.round(params.configuredMaxTokens * scale)
   });

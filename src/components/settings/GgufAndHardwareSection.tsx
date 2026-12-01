@@ -31,6 +31,7 @@ export interface DiscoveredGguf {
 }
 
 interface GgufAndHardwareSectionProps {
+  maxCpuThreads: number | null;
   settings: AppSettings;
   setSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
   discoveredGgufs: DiscoveredGguf[];
@@ -53,6 +54,7 @@ function buildContextOptions(selected: number): number[] {
 }
 
 export function GgufAndHardwareSection({
+  maxCpuThreads,
   settings,
   setSettings,
   discoveredGgufs,
@@ -73,7 +75,7 @@ export function GgufAndHardwareSection({
   const modelsDir = settings.ggufModelsDir || RUNTIME_DEFAULTS.modelsDir;
   const selectedContext = settings.defaultContextLength || HARDWARE_DEFAULTS.contextSize;
   const gpuLayersValue = settings.llamaGpuLayers ?? HARDWARE_DEFAULTS.gpuLayers;
-  const threadsValue = settings.llamaThreads || HARDWARE_DEFAULTS.threads;
+  const threadsValue = Math.min(maxCpuThreads ?? 1, settings.llamaThreads || HARDWARE_DEFAULTS.threads);
   const formatGpuLayers = (layers: number) =>
     layers === HARDWARE_DEFAULTS.minGpuLayers ? 'All (full offload)' : layers === 0 ? '0 (CPU only)' : String(layers);
   const contextOptions = buildContextOptions(selectedContext);
@@ -218,13 +220,16 @@ export function GgufAndHardwareSection({
               id="settings-cpu-threads"
               type="range"
               min={HARDWARE_DEFAULTS.minThreads}
-              max={HARDWARE_DEFAULTS.maxThreads}
+              max={maxCpuThreads ?? 1}
+              disabled={maxCpuThreads === null}
               step={1}
               value={threadsValue}
               onChange={(e) => setSettings((prev) => ({ ...prev, llamaThreads: Number(e.target.value) }))}
               className="w-full accent-slider"
             />
-            <span className="text-[0.75rem] text-zinc-500 block">Physical core threads</span>
+            <span className="text-[0.75rem] text-zinc-500 block">
+              {maxCpuThreads === null ? 'Detecting server CPU capacity...' : `${maxCpuThreads} logical CPU cores available on this PC`}
+            </span>
           </div>
 
           <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-3.5 space-y-2">

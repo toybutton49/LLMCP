@@ -4,7 +4,7 @@ import { sanitizeJsonObject, sanitizeLoopbackEndpoint } from '../../src/utils/en
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { getLocalDbRelativePath, LocalDatabaseSchema, saveLocalDb, scanLocalFilesystemModels } from '../../server-db';
 import { APP_ENV } from '../config/env';
-import { getLlamaCppLoadOptions, normalizeModelConfigs, resolveModelConfig } from '../db/modelConfigs';
+import { getLlamaCppLoadOptions, getMaxCpuThreads, normalizeModelConfigs, resolveModelConfig } from '../db/modelConfigs';
 import { isInferenceLocked, tryAcquireInferenceLock } from '../llamacpp/inferenceLock';
 import { discoverInstalledModels } from '../llamacpp/llamaCppEngine';
 import {
@@ -200,9 +200,7 @@ export function registerNativeAndQueryRoutes(
     const localDb = getLocalDb();
     const scanResult = scanLocalFilesystemModels();
     const modelsDir = scanResult.modelsDirectory;
-    const merged = scanResult.ggufModels.length > 0
-      ? deduplicateModelIds(scanResult.ggufModels)
-      : deduplicateModelIds(localDb.engineSettings.customGgufModels || []);
+    const merged = deduplicateModelIds(scanResult.ggufModels);
     localDb.engineSettings.customGgufModels = merged;
     if (localDb.memoryEmbeddingConfig) {
       const currentEmbeddingModel = (localDb.memoryEmbeddingConfig.embeddingModel || '').trim();
@@ -218,9 +216,11 @@ export function registerNativeAndQueryRoutes(
       models: merged, ggufFiles: scanResult.ggufFiles,
       embeddingModels: scanResult.embeddingModels, embeddingFiles: scanResult.embeddingFiles,
       octoHeartModel: scanResult.octoHeartModel,
-      message: merged.length > 0 || scanResult.embeddingModels.length > 0
+      rejectedFiles: scanResult.rejectedFiles,
+      message: (merged.length > 0 || scanResult.embeddingModels.length > 0
         ? `Discovered ${merged.length} reasoning .gguf model(s) and ${scanResult.embeddingModels.length} embedding .gguf model(s) in ${modelsDir}.`
-        : `Zero .gguf files found in ${modelsDir}. Place a quantized .gguf model file inside ${modelsDir}.`
+        : `Zero valid .gguf files found in ${modelsDir}. Place a quantized .gguf model file inside ${modelsDir}.`) +
+        scanResult.rejectedFiles.map((file) => ` Rejected "${file.fileName}": ${file.error}`).join('')
     });
   }));
 
@@ -386,6 +386,7 @@ export function registerNativeAndQueryRoutes(
     const configs = localDb.engineSettings.modelConfigs || {};
     res.json({
       configs,
+      hardware: { maxThreads: getMaxCpuThreads() },
       defaultConfig: resolveModelConfig(configs, localDb.engineSettings.activeModelId)
     });
   });

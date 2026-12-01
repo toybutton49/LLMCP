@@ -48,6 +48,7 @@ export function useAppHandlers(
     (memInput: Omit<MemoryFactInput, 'id'>) => {
       ws.setStatusNotice(DUPLICATE_DIRECTIVE_TEXT.checking, 'info');
       void guardDirectiveSave(memInput.fact, (fact) => requestDirectiveDuplicates(fact, undefined, fetch, memInput.key)).then((decision) => {
+        ws.clearStatusNoticeMessage(DUPLICATE_DIRECTIVE_TEXT.checking);
         if (decision.kind === 'duplicate') {
           setPendingDuplicate({ directive: memInput, matches: decision.matches });
           return;

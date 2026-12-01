@@ -22,7 +22,7 @@ if (-not $runner) {
 Push-Location -LiteralPath $projectRoot
 try {
   Write-Host 'Cleaning all personal data, chats, prompts, memory vectors, and memories...'
-  & $runner scripts/clean-data.ts
+  & $runner server/maintenance/clean-data.ts
   $cleanExitCode = $LASTEXITCODE
 } finally {
   Pop-Location

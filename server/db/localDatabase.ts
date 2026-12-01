@@ -15,6 +15,7 @@ import { normalizeModelConfigs, type LlamaCppModelConfig } from './modelConfigs'
 import { GENERATION_DEFAULTS, MEMORY_EMBEDDING_DEFAULTS, RUNTIME_DEFAULTS, TTS_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { clampTtsSpeed, isKnownKokoroVoice } from '../../src/utils/ttsText';
 import { readMemoryEmbeddingConfigSource, stripLegacyWorkspaceFields } from '../../src/utils/legacyWorkspaceFields';
+import { atomicWriteJsonFile, readSettingsDatabase, writeSettingsDatabase } from './settingsStore';
 
 export { readMemoryEmbeddingConfigSource, stripLegacyWorkspaceFields };
 
@@ -44,7 +45,7 @@ export interface LocalEngineSettings {
 
 export * from './workspaceRevision';
 
-export const WORKSPACE_TABS = ['chat', 'memory', 'tools', 'plugins', 'analytics', 'gateway'] as const;
+export const WORKSPACE_TABS = ['chat', 'memory', 'analytics', 'gateway'] as const;
 
 export interface UiState {
   darkMode: boolean;
@@ -65,7 +66,6 @@ export interface LocalDatabaseSchema {
   memories: MemoryFactInput[];
 }
 
-const DEFAULT_DB_REL = path.join(...RUNTIME_DEFAULTS.localDbPath.split('/'));
 
 function isInsideDirectory(root: string, candidate: string): boolean {
   const normalizedRoot = path.resolve(root);
@@ -110,6 +110,9 @@ export function validateWorkspaceDatabasePath(
   if (!trimmed.toLowerCase().endsWith('.json')) {
     return { valid: false, error: 'Database file path must end with .json.' };
   }
+  if (['.json.settings.json', '.json.location.json'].some((suffix) => trimmed.toLowerCase().endsWith(suffix))) {
+    return { valid: false, error: 'Database file path must not use a reserved settings or location filename.' };
+  }
 
   const root = targetWorkspaceRoot ? path.resolve(targetWorkspaceRoot) : WORKSPACE_ROOT;
   const resolved = path.resolve(root, trimmed);
@@ -139,7 +142,11 @@ function resolveSafeLocalDbPath(
   const rawEnv = targetWorkspaceRoot
     ? RUNTIME_DEFAULTS.localDbPath
     : (process.env.LOCAL_DB_PATH?.trim() || APP_ENV.localDbPath);
-  const envCheck = validateWorkspaceDatabasePath(rawEnv, root);
+  const configuredPath = path.isAbsolute(rawEnv) ? path.relative(root, rawEnv) : rawEnv;
+  const envCheck = validateWorkspaceDatabasePath(configuredPath.replaceAll('\\', '/'), root);
+  if (!envCheck.valid) {
+    throw new Error(`Invalid LOCAL_DB_PATH: ${envCheck.error}`);
+  }
   if (envCheck.valid && envCheck.resolvedPath && envCheck.relativePath) {
     const candidate = envCheck.resolvedPath;
     const locationFile = `${candidate}.location.json`;
@@ -161,12 +168,7 @@ function resolveSafeLocalDbPath(
       relativePath: envCheck.relativePath
     };
   }
-  const fallbackFile = path.resolve(root, DEFAULT_DB_REL);
-  return {
-    dataDir: path.dirname(fallbackFile),
-    dbFile: fallbackFile,
-    relativePath: RUNTIME_DEFAULTS.localDbPath
-  };
+  throw new Error('Configured database path could not be resolved.');
 }
 
 export function getLocalDbRelativePath(): string {
@@ -239,6 +241,12 @@ export function normalizeUiDensity(raw?: string): UiDensityId {
   return 'comfortable';
 }
 
+export function normalizeReasoningEffort(raw: unknown, fallback: ReasoningEffortLevel = APP_ENV.reasoningEffort): ReasoningEffortLevel {
+  return typeof raw === 'string' && ['off', 'low', 'medium', 'high'].includes(raw)
+    ? raw as ReasoningEffortLevel
+    : fallback;
+}
+
 export function normalizeMemoryEmbeddingConfig(
   raw?: Partial<MemoryEmbeddingConfig> | null,
   fallback?: MemoryEmbeddingConfig
@@ -298,67 +306,42 @@ export function normalizeBranding(raw?: Partial<WorkspaceBranding>): WorkspaceBr
   };
 }
 
-let nextTempWriteId = 0;
-
-function cleanupTempFile(tmpFile: string): void {
-  try {
-    if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
-  } catch {
-    // Ignore cleanup error
-  }
-}
-
 function atomicWriteDbFile(dbFile: string, dataDir: string, payload: LocalDatabaseSchema): void {
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   }
-  const serialized = JSON.stringify({ ...payload, schemaVersion: 9 }, null, 2);
-  const tmpFile = `${dbFile}.${process.pid}.${Date.now()}.${++nextTempWriteId}.tmp`;
   const bakFile = dbFile.endsWith('.json')
     ? `${dbFile.slice(0, -5)}.bak.json`
     : `${dbFile}.bak.json`;
 
   if (fs.existsSync(dbFile)) {
-    try {
-      fs.copyFileSync(dbFile, bakFile);
-    } catch {
-      // Ignore backup copy errors
-    }
+    fs.copyFileSync(dbFile, bakFile);
   }
-
-  try {
-    fs.writeFileSync(tmpFile, serialized, {
-      encoding: 'utf-8',
-      mode: 0o600
-    });
-    try {
-      fs.renameSync(tmpFile, dbFile);
-    } catch {
-      fs.writeFileSync(dbFile, serialized, { encoding: 'utf-8', mode: 0o600 });
-    }
-  } finally {
-    cleanupTempFile(tmpFile);
-  }
+  atomicWriteJsonFile(dbFile, { ...payload, schemaVersion: 9 });
 }
 
 export function ensureLocalDb(): LocalDatabaseSchema {
   try {
     const { dataDir, dbFile } = resolveSafeLocalDbPath();
+    const settings = readSettingsDatabase(dbFile);
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     }
-    if (!fs.existsSync(dbFile)) {
-      const fresh = createDefaultDb();
-      atomicWriteDbFile(dbFile, dataDir, fresh);
-      return fresh;
-    }
-    const raw = fs.readFileSync(dbFile, 'utf-8');
+    const isNewWorkspace = !fs.existsSync(dbFile);
+    const raw = isNewWorkspace ? JSON.stringify(createDefaultDb()) : fs.readFileSync(dbFile, 'utf-8');
     const parsed = sanitizeJsonObject(
       JSON.parse(raw) as Partial<LocalDatabaseSchema> & Record<string, unknown>
     );
 
     if (parsed.schemaVersion !== 9) {
       throw new Error(`Unsupported local database schema: ${String(parsed.schemaVersion)}`);
+    }
+    // The workspace snapshot stays export/backward compatible; the sidecar is authoritative.
+    // Session navigation, messages, memories and vault state always belong to the workspace.
+    if (settings) {
+      parsed.engineSettings = settings.engineSettings;
+      parsed.memoryEmbeddingConfig = settings.memoryEmbeddingConfig;
+      parsed.uiState = { ...normalizeUiState(parsed.uiState), ...settings.uiPreferences };
     }
 
     const rawEngine: Partial<LocalEngineSettings> =
@@ -381,12 +364,6 @@ export function ensureLocalDb(): LocalDatabaseSchema {
       customGgufModels
     );
 
-    const dbPathCheck = validateWorkspaceDatabasePath(rawEngine.databaseFilePath);
-    const databaseFilePath =
-      dbPathCheck.valid && dbPathCheck.relativePath
-        ? dbPathCheck.relativePath
-        : APP_ENV.localDbPath;
-
     const memoryEmbeddingConfig = migrateMemoryEmbeddingConfig(parsed as Record<string, unknown>);
 
     const loadedMessagesBySession = parsed.messagesBySession || DEFAULT_DB.messagesBySession;
@@ -406,10 +383,8 @@ export function ensureLocalDb(): LocalDatabaseSchema {
             'agent_symbol_navigator', 'code_complexity_analyzer', 'vector_rag_search'].includes(id)
         ) {
           continue;
-        } else if (['system_context', 'sys_context', 'system_time'].includes(id)) {
-          canonicalSet.add('system_context');
-        } else if (['precision_calculator', 'calculator'].includes(id)) {
-          canonicalSet.add('precision_calculator');
+        } else if (['system_context', 'sys_context', 'system_time', 'precision_calculator', 'calculator'].includes(id)) {
+          continue;
         } else if (['python_sandbox', 'json_schema_validator', 'text_summarizer', 'code_sandbox', 'sandbox_compute'].includes(id)) {
           continue;
         } else {
@@ -422,14 +397,13 @@ export function ensureLocalDb(): LocalDatabaseSchema {
         providerId: 'llamacpp' as LocalProviderId,
         messageCount: Array.isArray(sessionMsgs) ? sessionMsgs.length : (s.messageCount ?? 0),
         thinkingEnabled: typeof s.thinkingEnabled === 'boolean' ? s.thinkingEnabled : true,
-        reasoningEffort:
-          s.reasoningEffort === 'low' || s.reasoningEffort === 'high' ? s.reasoningEffort : ('medium' as const),
+        reasoningEffort: normalizeReasoningEffort(s.reasoningEffort, 'medium'),
         enabledPluginIds: Array.from(canonicalSet),
         webSearchEnabled: typeof s.webSearchEnabled === 'boolean' ? s.webSearchEnabled : false
       };
     });
 
-    return {
+    const loaded: LocalDatabaseSchema = {
       schemaVersion: 9,
       vaultMasterHash: typeof parsed.vaultMasterHash === 'string' ? parsed.vaultMasterHash : null,
       vaultLocked: Boolean(parsed.vaultLocked),
@@ -443,7 +417,7 @@ export function ensureLocalDb(): LocalDatabaseSchema {
         maxTokens: typeof rawEngine.maxTokens === 'number' ? Math.max(GENERATION_DEFAULTS.minMaxTokens, Math.min(GENERATION_DEFAULTS.maxMaxTokens, Math.round(rawEngine.maxTokens))) : GENERATION_DEFAULTS.maxTokens,
         repeatPenalty: typeof rawEngine.repeatPenalty === 'number' ? Math.max(GENERATION_DEFAULTS.minRepeatPenalty, Math.min(GENERATION_DEFAULTS.maxRepeatPenalty, rawEngine.repeatPenalty)) : GENERATION_DEFAULTS.repeatPenalty,
         thinkingEnabled: typeof rawEngine.thinkingEnabled === 'boolean' ? rawEngine.thinkingEnabled : APP_ENV.enableThinking,
-        reasoningEffort: rawEngine.reasoningEffort === 'low' || rawEngine.reasoningEffort === 'medium' || rawEngine.reasoningEffort === 'high' ? rawEngine.reasoningEffort : APP_ENV.reasoningEffort,
+        reasoningEffort: normalizeReasoningEffort(rawEngine.reasoningEffort),
         thinkingBudget: typeof rawEngine.thinkingBudget === 'number' ? Math.max(GENERATION_DEFAULTS.minThinkingBudget, Math.min(GENERATION_DEFAULTS.maxThinkingBudget, Math.round(rawEngine.thinkingBudget))) : GENERATION_DEFAULTS.thinkingBudget,
         modelTtlSeconds:
           typeof rawEngine.modelTtlSeconds === 'number' && Number.isFinite(rawEngine.modelTtlSeconds) && rawEngine.modelTtlSeconds >= 0
@@ -457,7 +431,7 @@ export function ensureLocalDb(): LocalDatabaseSchema {
           rawEngine.preferredLocalPort <= RUNTIME_DEFAULTS.maxPort
             ? rawEngine.preferredLocalPort
             : APP_ENV.port,
-        databaseFilePath,
+        databaseFilePath: getLocalDbRelativePath(),
         ttsModelId:
           typeof rawEngine.ttsModelId === 'string' && rawEngine.ttsModelId.trim()
             ? rawEngine.ttsModelId.trim().slice(0, 120)
@@ -479,6 +453,9 @@ export function ensureLocalDb(): LocalDatabaseSchema {
       messagesBySession: parsed.messagesBySession || DEFAULT_DB.messagesBySession,
       memories: Array.isArray(parsed.memories) ? stripRetiredMemoryFields(parsed.memories) : DEFAULT_DB.memories
     };
+    if (isNewWorkspace) atomicWriteDbFile(dbFile, dataDir, loaded);
+    if (!settings) writeSettingsDatabase(dbFile, loaded);
+    return loaded;
   } catch (error) {
     throw new Error('Failed to load local database; existing data was not reset', { cause: error });
   }
@@ -509,11 +486,13 @@ function createDefaultDb(): LocalDatabaseSchema {
 }
 
 export function resetLocalDbToFreshInstall(targetWorkspaceRoot?: string): LocalDatabaseSchema {
-  const { dataDir, dbFile } = resolveSafeLocalDbPath(targetWorkspaceRoot);
+  const { dataDir, dbFile, relativePath } = resolveSafeLocalDbPath(targetWorkspaceRoot);
   const freshState = createDefaultDb();
+  freshState.engineSettings.databaseFilePath = relativePath;
   const bakFile = dbFile.endsWith('.json') ? `${dbFile.slice(0, -5)}.bak.json` : `${dbFile}.bak.json`;
   for (const target of [bakFile, dbFile]) fs.rmSync(target, { force: true });
   atomicWriteDbFile(dbFile, dataDir, freshState);
+  writeSettingsDatabase(dbFile, freshState);
   return freshState;
 }
 
@@ -531,19 +510,17 @@ export function saveLocalDb(nextState: LocalDatabaseSchema): void {
       target = check.resolvedPath;
       normalizedRel = check.relativePath;
     }
+    // Refuse to overwrite corrupt settings during ordinary saves, imports or path changes.
+    readSettingsDatabase(current.dbFile);
+    if (target !== current.dbFile) readSettingsDatabase(target);
     nextState.engineSettings.databaseFilePath = normalizedRel;
+    nextState.engineSettings.modelConfigs = normalizeModelConfigs(nextState.engineSettings.modelConfigs);
     atomicWriteDbFile(target, path.dirname(target), nextState);
+    writeSettingsDatabase(target, nextState);
     if (target !== current.dbFile) {
-      const bootstrap = path.resolve(WORKSPACE_ROOT, process.env.LOCAL_DB_PATH?.trim() || RUNTIME_DEFAULTS.localDbPath);
+      const bootstrap = path.resolve(WORKSPACE_ROOT, process.env.LOCAL_DB_PATH?.trim() || APP_ENV.localDbPath);
       const locationFile = `${bootstrap}.location.json`;
-      fs.mkdirSync(path.dirname(locationFile), { recursive: true, mode: 0o700 });
-      const tmp = `${locationFile}.${process.pid}.${Date.now()}.${++nextTempWriteId}.tmp`;
-      try {
-        fs.writeFileSync(tmp, JSON.stringify({ databaseFilePath: nextState.engineSettings.databaseFilePath }), { mode: 0o600 });
-        fs.renameSync(tmp, locationFile);
-      } finally {
-        cleanupTempFile(tmp);
-      }
+      atomicWriteJsonFile(locationFile, { databaseFilePath: normalizedRel });
     }
 
   } catch (err) {

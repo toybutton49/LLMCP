@@ -158,9 +158,10 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
       reasoningContent: liveThinking,
       createdAt: streamingCreatedAt,
       modelId: 'Built-in server',
-      memoryProbes: liveMemoryProbes
+      memoryProbes: liveMemoryProbes,
+      toolInvocations: liveToolResults
     }),
-    [liveCleanContent, liveThinking, streamingCreatedAt, liveMemoryProbes]
+    [liveCleanContent, liveThinking, streamingCreatedAt, liveMemoryProbes, liveToolResults]
   );
 
   return (

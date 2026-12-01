@@ -28,7 +28,7 @@ import { saveWorkspaceSettings, setKnownWorkspaceRevision, withBaseRevision, wor
 
 export { DEFAULT_MEMORY_EMBEDDING_CONFIG, DEFAULT_PROVIDERS };
 
-const WORKSPACE_TABS: readonly string[] = ['chat', 'memory', 'tools', 'plugins', 'analytics', 'gateway'];
+const WORKSPACE_TABS: readonly string[] = ['chat', 'memory', 'analytics', 'gateway'];
 
 /**
  * Workspace state is owned by the server (.local-data). The browser keeps nothing between
@@ -43,7 +43,7 @@ export function useWorkspaceState() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('chat');
   const [searchQuery, setSearchQuery] = useState('');
-  const { statusNotices, setStatusNotice, dismissStatusNotice } = useStatusNotices();
+  const { statusNotices, setStatusNotice, dismissStatusNotice, clearStatusNoticeMessage } = useStatusNotices();
 
   const [providers, setProviders] = useState<ProviderOption[]>(DEFAULT_PROVIDERS);
   const [providersLoaded, setProvidersLoaded] = useState(false);
@@ -540,7 +540,7 @@ export function useWorkspaceState() {
     isHydrated, hydrationError, vaultLocked, hasMasterPassphrase, unlockVault, handleVaultStateChanged,
     providersLoaded, darkMode, setDarkMode, accentTheme, setAccentTheme, uiDensity, setUiDensity,
     branding, setBranding, sidebarCollapsed, setSidebarCollapsed, activeTab, setActiveTab,
-    searchQuery, setSearchQuery, statusNotices, setStatusNotice, dismissStatusNotice, providers, activeProviderId,
+    searchQuery, setSearchQuery, statusNotices, setStatusNotice, dismissStatusNotice, clearStatusNoticeMessage, providers, activeProviderId,
     activeModelId, setActiveModelId, llamaCppBaseUrl, setLlamaCppBaseUrl, defaultTemperature, setDefaultTemperature,
     topP, setTopP, maxTokens, setMaxTokens, repeatPenalty, setRepeatPenalty,
     thinkingEnabled, setThinkingEnabled, reasoningEffort, setReasoningEffort, thinkingBudget, setThinkingBudget,

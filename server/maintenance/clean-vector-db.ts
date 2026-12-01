@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { APP_ENV, WORKSPACE_ROOT } from '../server/config/env';
-import { MEMORY_EMBEDDING_DEFAULTS, RUNTIME_DEFAULTS } from '../src/data/runtimeDefaults';
-import { VECTOR_DB_FILE_VERSION, validateVectorFileHeader, validateVectorRecord } from '../src/utils/memory/octoVectorSchema';
+import { APP_ENV, WORKSPACE_ROOT } from '../config/env';
+import { MEMORY_EMBEDDING_DEFAULTS, RUNTIME_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { VECTOR_DB_FILE_VERSION, validateVectorFileHeader, validateVectorRecord } from '../../src/utils/memory/octoVectorSchema';
 
 export interface VectorCleanupReport {
   filePath: string;

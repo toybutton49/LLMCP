@@ -1,6 +1,6 @@
 import React from 'react';
 import { MemoryFactInput } from '../utils/workspaceTypes';
-import { estimateTokenCount } from '../utils/tokens';
+import { computeMemoryStats } from '../utils/memory';
 import { MemoriesPanel } from './memory/MemoriesPanel';
 import { MemoryProbePanel } from './memory/MemoryProbePanel';
 import { OctopusIcon } from './layout/OctopusIcon';
@@ -22,9 +22,12 @@ export const MemoryAndPromptsView: React.FC<MemoryAndPromptsViewProps> = ({
   onDeleteMemory,
   onImportMemories
 }) => {
-  const totalActiveTokens = memories
-    .filter((m) => m.isActive)
-    .reduce((sum, m) => sum + estimateTokenCount(`${m.key}: ${m.fact}`), 0);
+  const { activeTokens } = computeMemoryStats(memories);
+  const [section, setSection] = React.useState('probe');
+  const sections = [
+    { id: 'probe', label: 'Probe & Query' },
+    { id: 'directives', label: 'Directives' }
+  ];
 
   return (
     <div className="flex-1 h-full overflow-y-auto bg-stone-50/30 dark:bg-zinc-950 p-4 sm:p-6">
@@ -44,21 +47,39 @@ export const MemoryAndPromptsView: React.FC<MemoryAndPromptsViewProps> = ({
 
           <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
             <span className="text-xs font-mono text-zinc-400 whitespace-nowrap">
-              Active Tokens: ~{totalActiveTokens}
+              Active Tokens: ~{activeTokens}
             </span>
           </div>
         </div>
 
-        <MemoryProbePanel onSaveDirective={onAddMemory} />
+        <p className="text-xs text-zinc-600 dark:text-zinc-400">
+          Probe &amp; Query searches everything you have saved: by meaning with the local Nomic model, or by
+          literal text, ID, or field value across chats, directives, and settings.
+          Directives are the persistent instructions you manage for chat.
+        </p>
+        <nav className="flex flex-wrap gap-2" aria-label="Memory sections">
+          {sections.map((item) => (
+            <button key={item.id} type="button" aria-current={section === item.id ? 'page' : undefined}
+              aria-controls={`memory-${item.id}`} onClick={() => setSection(item.id)}
+              className={`rounded-lg px-3 py-2 text-xs ${section === item.id ? 'bg-accent text-zinc-950 font-semibold' : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400'}`}>
+              {item.label}
+            </button>
+          ))}
+        </nav>
+        <div id="memory-probe" hidden={section !== 'probe'}>
+          <MemoryProbePanel memories={memories} onSaveDirective={onAddMemory} />
+        </div>
 
-        <MemoriesPanel
-          memories={memories}
-          onAddMemory={onAddMemory}
-          onUpdateMemory={onUpdateMemory}
-          onToggleMemory={onToggleMemory}
-          onDeleteMemory={onDeleteMemory}
-          onImportMemories={onImportMemories}
-        />
+        <div id="memory-directives" hidden={section !== 'directives'}>
+          <MemoriesPanel
+            memories={memories}
+            onAddMemory={onAddMemory}
+            onUpdateMemory={onUpdateMemory}
+            onToggleMemory={onToggleMemory}
+            onDeleteMemory={onDeleteMemory}
+            onImportMemories={onImportMemories}
+          />
+        </div>
       </div>
     </div>
   );

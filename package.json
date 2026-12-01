@@ -12,8 +12,8 @@
     "start": "tsx server.ts",
     "preview": "tsx server.ts --production",
     "clean": "node -e \"const fs = require('node:fs'); fs.rmSync('dist', { recursive: true, force: true }); fs.rmSync('server.js', { force: true });\"",
-    "clean:data": "tsx scripts/clean-data.ts",
-    "clean:vectors": "tsx scripts/clean-vector-db.ts",
+    "clean:data": "tsx server/maintenance/clean-data.ts",
+    "clean:vectors": "tsx server/maintenance/clean-vector-db.ts",
     "lint": "tsc --noEmit",
     "test": "node dev/run-tests.mjs"
   },

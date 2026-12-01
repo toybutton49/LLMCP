@@ -14,6 +14,7 @@ export interface OpenAiStreamOptions {
   thinkingBudget?: number;
   abortSignal: AbortSignal;
   onChunk: (text: string) => void;
+  onToolCallReady?: (call: import('./chatToolDetector').ParsedToolCall) => void;
 }
 
 export interface StreamTurnResult {
@@ -41,7 +42,8 @@ export {
 import {
   extractInlineGgufToolCalls,
   detectRawJsonToolCalls,
-  stripRawJsonToolCalls
+  stripRawJsonToolCalls,
+  isTopLevelJsonComplete
 } from './chatToolDetector';
 import { InlineToolStreamFilter, stripInlineXmlToolBlocks } from './inlineToolStreamFilter';
 import { resolveReasoningBudget } from '../../src/utils/reasoningBudget';
@@ -98,7 +100,7 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
     chat_template_kwargs: { enable_thinking: Boolean(thinkingEnabled) },
     reasoning_budget_tokens: reasoningBudget,
     ...(thinkingEnabled ? { reasoning_effort: reasoningEffort } : {}),
-    ...(allowTools && openAiTools.length > 0 ? { tools: openAiTools, tool_choice: 'auto' } : {})
+    ...(allowTools && openAiTools.length > 0 ? { tools: openAiTools, tool_choice: 'auto', parallel_tool_calls: true } : {})
   });
 
   let streamRes: Response | null = null;
@@ -214,6 +216,7 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
   let truncated = false;
   let streamUsage: { promptTokens?: number; completionTokens?: number } | undefined;
   const toolCallMap = new Map<number, { id: string; name: string; arguments: string }>();
+  const submittedCalls = new Map<number, string>();
   const toolFilter = new InlineToolStreamFilter(allowTools, allowedToolNames, onChunk);
 
   const closeReasoningIfNeeded = () => {
@@ -288,6 +291,15 @@ export async function streamOpenAiCompletion(options: OpenAiStreamOptions): Prom
               if (tc.function?.name) existing.name += tc.function.name;
               if (tc.function?.arguments) existing.arguments += tc.function.arguments;
               toolCallMap.set(idx, existing);
+              if (allowTools && options.onToolCallReady && existing.name && isTopLevelJsonComplete(existing.arguments)) {
+                const signature = JSON.stringify({ ...existing, arguments: JSON.parse(existing.arguments) });
+                const submitted = submittedCalls.get(idx);
+                if (submitted && submitted !== signature) throw new Error('Model changed a tool call after submitting its arguments.');
+                if (!submitted) {
+                  submittedCalls.set(idx, signature);
+                  options.onToolCallReady({ ...existing });
+                }
+              }
             }
           }
 

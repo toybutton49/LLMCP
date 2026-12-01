@@ -44,8 +44,9 @@ export const GENERATION_DEFAULTS = {
   modelTtlSeconds: 1800,
   maxModelTtlSeconds: 86400,
   // Unload-timeout presets in seconds; 0 loads on demand and unloads after each reply.
-  modelTtlOptions: [0, 60, 300, 600, 900, 1800, 3600, 7200, 14400, 43200, 86400],
+  modelTtlOptions: [0, 10, 20, 30, 60, 300, 600, 900, 1800, 3600, 7200, 14400, 43200, 86400],
   maxToolRounds: 4,
+  maxToolCallsPerRound: 4,
   safetyReserveTokens: 500,
   minGenerationTokens: 64,
   minHistoryWindowTokens: 512,

@@ -43,7 +43,10 @@ type SendRequest = (server: AuxiliaryLlamaServer, payload: object, endpoint?: st
 
 export function resolveEmbeddingModel(model: string): EmbeddingModel | null {
   if (!isNomicEmbeddingModel(model)) return null;
-  const file = scanLocalFilesystemModels().embeddingFiles.find((item) => item.fileName === model);
+  const discovered = scanLocalFilesystemModels();
+  const rejected = discovered.rejectedFiles.find((item) => item.fileName === model);
+  if (rejected) throw new Error(rejected.error);
+  const file = discovered.embeddingFiles.find((item) => item.fileName === model);
   if (!file) return null;
   const fullPath = path.resolve(process.cwd(), file.relativePath);
   assertNotLfsPointer(fullPath);

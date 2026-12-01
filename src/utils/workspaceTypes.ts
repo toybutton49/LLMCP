@@ -73,6 +73,7 @@ export interface MemoryStatsReport {
   active: number;
   byCategory: Record<MemoryCategory, number>;
   totalTokens: number;
+  activeTokens: number;
   avgImportance: number;
   topTags: Array<{ tag: string; count: number }>;
 }

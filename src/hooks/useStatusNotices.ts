@@ -28,5 +28,9 @@ export function useStatusNotices() {
     setStatusNotices((current) => current.filter((notice) => notice.id !== id));
   }, []);
 
-  return { statusNotices, setStatusNotice, dismissStatusNotice };
+  const clearStatusNoticeMessage = useCallback((message: string) => {
+    setStatusNotices((current) => current.filter((notice) => notice.message !== message));
+  }, []);
+
+  return { statusNotices, setStatusNotice, dismissStatusNotice, clearStatusNoticeMessage };
 }

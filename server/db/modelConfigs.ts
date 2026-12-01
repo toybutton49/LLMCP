@@ -1,4 +1,15 @@
+import os from 'node:os';
 import { HARDWARE_DEFAULTS } from '../../src/data/runtimeDefaults';
+
+/** Logical CPU cores available to this process (including OS affinity constraints). */
+export function getMaxCpuThreads(): number {
+  return os.availableParallelism();
+}
+
+function clampCpuThreads(value: number): number {
+  const threads = Number.isFinite(value) ? Math.round(value) : HARDWARE_DEFAULTS.threads;
+  return Math.max(HARDWARE_DEFAULTS.minThreads, Math.min(getMaxCpuThreads(), threads));
+}
 
 export interface LlamaCppModelConfig {
   contextSize: number;
@@ -11,7 +22,7 @@ export const DEFAULT_LLAMA_CPP_MODEL_CONFIG: LlamaCppModelConfig = {
   contextSize: HARDWARE_DEFAULTS.contextSize,
   gpuLayers: HARDWARE_DEFAULTS.gpuLayers,
   flashAttention: HARDWARE_DEFAULTS.flashAttention,
-  threads: HARDWARE_DEFAULTS.threads
+  threads: clampCpuThreads(HARDWARE_DEFAULTS.threads)
 };
 
 export function resolveModelConfig(
@@ -19,7 +30,8 @@ export function resolveModelConfig(
   modelId: string,
   defaultModelId = ''
 ): LlamaCppModelConfig {
-  return configs?.[modelId] ?? configs?.[defaultModelId] ?? DEFAULT_LLAMA_CPP_MODEL_CONFIG;
+  const config = configs?.[modelId] ?? configs?.[defaultModelId] ?? DEFAULT_LLAMA_CPP_MODEL_CONFIG;
+  return { ...config, threads: clampCpuThreads(config.threads) };
 }
 
 export function normalizeModelConfigs(raw: unknown): Record<string, LlamaCppModelConfig> {
@@ -46,10 +58,7 @@ export function normalizeModelConfigs(raw: unknown): Record<string, LlamaCppMode
             Math.min(HARDWARE_DEFAULTS.maxGpuLayers, number('gpuLayers', HARDWARE_DEFAULTS.gpuLayers))
           ),
       flashAttention: typeof config.flashAttention === 'boolean' ? config.flashAttention : DEFAULT_LLAMA_CPP_MODEL_CONFIG.flashAttention,
-      threads: Math.max(
-        HARDWARE_DEFAULTS.minThreads,
-        Math.min(HARDWARE_DEFAULTS.maxThreads, number('threads', DEFAULT_LLAMA_CPP_MODEL_CONFIG.threads))
-      )
+      threads: clampCpuThreads(number('threads', DEFAULT_LLAMA_CPP_MODEL_CONFIG.threads))
     };
   }
   return result;
@@ -60,7 +69,7 @@ export function getLlamaCppLoadOptions(config?: LlamaCppModelConfig) {
   return {
     contextSize: config.contextSize,
     gpuLayers: config.gpuLayers === 'auto' ? -1 : config.gpuLayers,
-    threads: config.threads,
+    threads: clampCpuThreads(config.threads),
     flashAttention: config.flashAttention
   };
 }

@@ -89,7 +89,7 @@ export async function persistGlobalModelSettings(
     activeModelId: targetModelId,
     defaultTemperature: settings.temperature,
     thinkingEnabled: settings.enableThinking,
-    reasoningEffort: settings.reasoningEffort || reasoningEffortFallback || 'medium',
+    reasoningEffort: settings.reasoningEffort ?? reasoningEffortFallback ?? GENERATION_DEFAULTS.reasoningEffort,
     thinkingBudget: settings.thinkingBudget || GENERATION_DEFAULTS.thinkingBudget,
     modelTtlSeconds: timeoutSeconds,
     contextSize,

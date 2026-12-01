@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  MessageSquare, Wrench, BarChart2, Settings,
+  MessageSquare, BarChart2, Settings,
   Plus, Pencil, Check, Trash2, Search, X, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
 import { WorkspaceSession } from '../../data/seedData';
@@ -9,7 +9,7 @@ import { LlmcpLogo } from './LlmcpLogo';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 import { OctopusIcon } from './OctopusIcon';
 
-export type WorkspaceTab = 'chat' | 'memory' | 'tools' | 'plugins' | 'analytics' | 'gateway';
+export type WorkspaceTab = 'chat' | 'memory' | 'analytics' | 'gateway';
 
 export interface SidebarProps {
   branding: WorkspaceBranding;
@@ -78,12 +78,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: OctopusIcon,
       badgeCount: activeMemoryCount,
       description: 'Global directives & AI roles'
-    },
-    {
-      id: 'tools',
-      label: 'Tools & Plugins',
-      icon: Wrench,
-      description: 'Callable AI tools, MCP filesystem & web search'
     },
     {
       id: 'analytics',

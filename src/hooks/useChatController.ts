@@ -48,8 +48,7 @@ export function useChatController({
       setLiveMemoryHits([]);
       setLiveMemoryProbeSummary(null);
       setLiveMemorySessionId(targetSessionId);
-      const selectedPluginIds = options?.forceEnabledPluginIds ?? activeSession.enabledPluginIds ?? [];
-      const effectivePluginIds = selectedPluginIds;
+      const effectivePluginIds: string[] = [];
       let baseHistory = activeMessages;
       if (truncateBeforeMsgId) {
         const idx = activeMessages.findIndex((m) => m.id === truncateBeforeMsgId);

@@ -1,6 +1,5 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import os from 'node:os';
 import path from 'path';
 import {defineConfig} from 'vite';
 
@@ -86,25 +85,6 @@ export default defineConfig(() => {
                       rel.startsWith('utils/') ||
                       rel.startsWith('tools/') ||
                       rel.startsWith('orchestrators/'))
-                  );
-                },
-              },
-              {
-                name: 'workspace-views',
-                priority: 10,
-                test: (id) => {
-                  const rel = getProjectSrcPath(id);
-                  return (
-                    rel !== null &&
-                    (rel.startsWith('components/settings/') ||
-                      rel === 'components/SettingsView.tsx' ||
-                      rel.startsWith('components/analytics/') ||
-                      rel.startsWith('components/memory/') ||
-                      rel === 'components/MemoryAndPromptsView.tsx' ||
-                      rel.startsWith('components/rag/') ||
-                      rel.startsWith('components/tools/') ||
-                      rel.startsWith('components/database/') ||
-                      rel.startsWith('components/orchestrator/'))
                   );
                 },
               },

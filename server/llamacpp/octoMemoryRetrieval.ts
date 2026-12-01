@@ -158,6 +158,9 @@ function formatProbeContext(
     });
     tokenCount += tokens;
   }
+  if (context.length === 0 && topHits.length > 1) {
+    return formatProbeContext(topHits.slice(0, -1), query, maxTokens, handleStart);
+  }
   return { context, references, tokenCount };
 }
 

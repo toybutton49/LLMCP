@@ -1,4 +1,4 @@
-import { AVAILABLE_PLUGINS, CallableToolSchema, buildCallableToolSchemas, invokeToolCallByName } from '../tools';
+import { getRegisteredToolPlugins, CallableToolSchema, buildRuntimeToolSchemas, invokeToolCallByName } from '../tools';
 import { PluginDefinition } from '../utils/workspaceTypes';
 import {
   ToolDispatchInput,
@@ -20,15 +20,11 @@ export class ToolOrchestrator {
     'POST /api/tools/web-context'
   ];
   public getAllAvailablePlugins(): PluginDefinition[] {
-    return [...AVAILABLE_PLUGINS];
+    return getRegisteredToolPlugins().map((plugin) => plugin.definition);
   }
 
-  public getCallableSchemas(enabledPluginIds: string[], webSearchEnabled = false): CallableToolSchema[] {
-    const filtered = enabledPluginIds.filter((id) => webSearchEnabled || (id !== 'web_search' && id !== 'live_search'));
-    const engineTools = webSearchEnabled
-      ? (filtered.includes('web_search') ? filtered : ['web_search', ...filtered])
-      : filtered;
-    return buildCallableToolSchemas(engineTools);
+  public getCallableSchemas(_enabledPluginIds: string[], webSearchEnabled = false): CallableToolSchema[] {
+    return buildRuntimeToolSchemas(webSearchEnabled);
   }
 
   /**
@@ -53,10 +49,10 @@ export class ToolOrchestrator {
       },
       telemetry: {
         stage: 'tool_dispatch',
-        label: 'Optional tool schemas',
+        label: 'System and web tool schemas',
         status: 'success',
         durationMs,
-        summary: `Prepared ${schemas.length} enabled tool schema(s) for model selection.`,
+        summary: `Prepared ${schemas.length} tool schema(s) for autonomous model selection.`,
         details: {
           schemaCount: schemas.length,
           activeTools: schemas.map((s) => s.name)

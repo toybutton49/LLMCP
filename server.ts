@@ -1,7 +1,6 @@
 import express from 'express';
 import http from 'http';
 import { createServer as createViteServer } from 'vite';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { APP_ENV, validateUiPort } from './server/config/env';
@@ -12,7 +11,9 @@ import {
 import { createVaultLockMiddleware } from './server/config/vaultLock';
 import { RUNTIME_DEFAULTS } from './src/data/runtimeDefaults';
 import { serverLogger, registerServerLogRoutes } from './server/config/logger';
-import { ensureLocalDb } from './server-db';
+import { ensureLocalDb, getLocalDbRelativePath } from './server-db';
+import { registerTraceRoutes } from './server/routes/traceRoutes';
+import { TraceStore } from './server/routes/traceStore';
 import { registerWebAndAgentToolRoutes } from './server-tools';
 import { registerWorkspaceRoutes } from './server/routes/workspaceRoutes';
 import { registerChatRoutes } from './server/routes/chatRoutes';
@@ -28,17 +29,10 @@ import { createGracefulShutdownHandler } from './server/config/gracefulShutdown'
 import { registerRuntimeRoutes } from './server/routes/runtimeRoutes';
 import { registerTtsRoutes } from './server/routes/ttsRoutes';
 import { registerMemoryMaintenanceRoutes } from './server/routes/memoryMaintenanceRoutes';
+import { AppError } from './src/utils/appErrors';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-process.on('uncaughtException', (err) => {
-  console.error('[server] Uncaught exception:', err);
-});
-
-process.on('unhandledRejection', (reason) => {
-  console.error('[server] Unhandled rejection:', reason);
-});
 
 process.on('exit', (code) => {
   console.log('[server] process.exit called with code:', code);
@@ -70,6 +64,7 @@ async function startServer() {
   });
   const server = http.createServer(app);
   const cleanupTasks: Array<() => void | Promise<void>> = [];
+  let fatalExitCode = 0;
   const handleShutdownSignal = createGracefulShutdownHandler({
     onBeforeClose: () => {
       ready = false;
@@ -89,9 +84,19 @@ async function startServer() {
       console.error('[server] Error during graceful shutdown:', err);
     },
     onExit: (code) => {
-      process.exit(code);
+      process.exit(fatalExitCode || code);
     }
   });
+  const onUncaughtException = (err: Error) => {
+    fatalExitCode = 1;
+    console.error('[server] Uncaught exception; shutting down:', err);
+    void handleShutdownSignal('uncaughtException');
+  };
+  const onUnhandledRejection = (reason: unknown) => {
+    fatalExitCode = 1;
+    console.error('[server] Unhandled rejection; shutting down:', reason);
+    void handleShutdownSignal('unhandledRejection');
+  };
   const onSigInt = () => {
     console.log('[server] received SIGINT, shutting down...');
     void handleShutdownSignal('SIGINT');
@@ -100,9 +105,13 @@ async function startServer() {
     console.log('[server] received SIGTERM, shutting down...');
     void handleShutdownSignal('SIGTERM');
   };
+  process.once('uncaughtException', onUncaughtException);
+  process.once('unhandledRejection', onUnhandledRejection);
   process.once('SIGINT', onSigInt);
   process.once('SIGTERM', onSigTerm);
   server.once('close', () => {
+    process.removeListener('uncaughtException', onUncaughtException);
+    process.removeListener('unhandledRejection', onUnhandledRejection);
     process.removeListener('SIGINT', onSigInt);
     process.removeListener('SIGTERM', onSigTerm);
   });
@@ -209,6 +218,7 @@ async function initializeServer(
 
   // 0. Structured Runtime Telemetry & Error Reporting Routes (/api/logs)
   registerServerLogRoutes(app);
+  registerTraceRoutes(app, new TraceStore(() => path.resolve(__dirname, getLocalDbRelativePath())));
   registerRuntimeRoutes(app, getLocalDb, contextOffloadManager);
 
   // 1. Workspace, Settings, Memory, GGUF Native Engine, and Encrypted Snapshot Routes
@@ -264,8 +274,18 @@ async function initializeServer(
       if (res.headersSent) {
         return next(err);
       }
+      if (err instanceof AppError) {
+        res.status(500).json({
+          error: err.message,
+          code: err.code,
+          feature: err.feature,
+          action: err.action
+        });
+        return;
+      }
+      const isProduction = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
       res.status(500).json({
-        error: err instanceof Error ? err.message : 'Internal server error'
+        error: !isProduction && err instanceof Error ? err.message : 'Internal server error'
       });
     }
   );

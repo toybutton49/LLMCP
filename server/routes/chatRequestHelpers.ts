@@ -32,13 +32,11 @@ export function normalizeChatGenerationParams(
   localDb: LocalDatabaseSchema,
   sessionId: string
 ): NormalizedChatGenerationParams {
-  const savedWebSearch = localDb.sessions.find((s) => s.id === sessionId)?.webSearchEnabled;
+  const session = localDb.sessions.find((s) => s.id === sessionId);
+  const savedWebSearch = session?.webSearchEnabled;
+  const requestedEffort = body.reasoningEffort ?? session?.reasoningEffort ?? localDb.engineSettings.reasoningEffort;
   const allowWebSearch =
     typeof body.webSearchEnabled === 'boolean' ? body.webSearchEnabled : savedWebSearch === true;
-
-  const rawEffort = String(
-    body.reasoningEffort || localDb.engineSettings.reasoningEffort || GENERATION_DEFAULTS.reasoningEffort
-  ).toLowerCase();
 
   return {
     allowWebSearch,
@@ -72,12 +70,11 @@ export function normalizeChatGenerationParams(
       GENERATION_DEFAULTS.maxThinkingBudget,
       localDb.engineSettings.thinkingBudget ?? GENERATION_DEFAULTS.thinkingBudget
     ),
-    thinkingEnabled:
-      typeof body.thinkingEnabled === 'boolean'
-        ? body.thinkingEnabled
-        : Boolean(localDb.engineSettings.thinkingEnabled),
-    reasoningEffort:
-      rawEffort === 'low' || rawEffort === 'high' ? rawEffort : GENERATION_DEFAULTS.reasoningEffort,
+    thinkingEnabled: typeof body.thinkingEnabled === 'boolean'
+      ? body.thinkingEnabled
+      : session?.thinkingEnabled ?? localDb.engineSettings.thinkingEnabled ?? GENERATION_DEFAULTS.thinkingEnabled,
+    reasoningEffort: requestedEffort === 'low' || requestedEffort === 'medium' || requestedEffort === 'high'
+      ? requestedEffort : GENERATION_DEFAULTS.reasoningEffort,
     ttlSeconds: clampInt(
       body.ttlSeconds,
       0,
@@ -100,6 +97,8 @@ export function buildRoundUnifiedSystemPrompt(params: {
   includeSystemTools: boolean;
   compactedSummary: string;
   generationTokens: number;
+  contextWindowTokens?: number;
+  activeContextBudgetTokens?: number;
   gen: NormalizedChatGenerationParams;
   startMs: number;
 }): string {
@@ -113,6 +112,8 @@ export function buildRoundUnifiedSystemPrompt(params: {
     currentTime: new Date(params.startMs),
     webSearchEnabled: params.gen.allowWebSearch,
     responseBudget: {
+      contextWindowTokens: params.contextWindowTokens,
+      activeContextBudgetTokens: params.activeContextBudgetTokens,
       maxGenerationTokens: params.generationTokens,
       reasoningBudgetTokens: resolveReasoningBudget({
         thinkingEnabled: params.gen.thinkingEnabled,
@@ -136,7 +137,7 @@ export async function prepareFittedChatRound(params: {
   hasAppendedRoleToolMessages: boolean;
   notifiedContextPressure: boolean;
   gen: NormalizedChatGenerationParams;
-  buildPrompt: (includeSystemTools: boolean, compactedSummary?: string, generationTokens?: number) => string;
+  buildPrompt: (includeSystemTools: boolean, compactedSummary?: string, generationTokens?: number, activeContextBudgetTokens?: number) => string;
   abortSignal: AbortSignal;
   sendContextPressureNotice: (message: string) => void;
 }) {
@@ -178,12 +179,15 @@ export async function prepareFittedChatRound(params: {
     params.sessionId
   );
   publishContextPressure(contextBudget.contextPressure);
+  unifiedSystemPrompt = params.buildPrompt(
+    !params.hasAppendedRoleToolMessages, '', params.gen.maxTokens, contextBudget.effectiveTokens
+  );
 
   let notified = params.notifiedContextPressure;
   if (contextBudget.pressureAdjusted && !notified) {
     notified = true;
     params.sendContextPressureNotice(
-      `Context length reached ${contextBudget.contextPressure.usedPercent}% of ${params.configuredContextTokens} max tokens (>= ${contextBudget.contextPressure.thresholdPercent}%); active prompt budget compacted to ${contextBudget.effectiveTokens} tokens.`
+      `Full chat history is ${contextBudget.contextPressure.usedPercent}% of ${params.configuredContextTokens} max tokens (>= ${contextBudget.contextPressure.thresholdPercent}%); active prompt budget compacted to ${contextBudget.effectiveTokens} tokens.`
     );
   }
 
@@ -216,7 +220,7 @@ export async function prepareFittedChatRound(params: {
         answerTokens: params.gen.maxTokens
       })
     ) {
-      const withSummaryPrompt = params.buildPrompt(!params.hasAppendedRoleToolMessages, summaryCandidate);
+      const withSummaryPrompt = params.buildPrompt(!params.hasAppendedRoleToolMessages, summaryCandidate, params.gen.maxTokens, contextBudget.effectiveTokens);
       const refitted = fitConversationToContext(
         params.normalizedConversation,
         withSummaryPrompt,
@@ -231,17 +235,20 @@ export async function prepareFittedChatRound(params: {
     }
   }
 
-  if (fittedContext.maxGenerationTokens !== params.gen.maxTokens) {
+  let describedGenerationTokens = params.gen.maxTokens;
+  while (fittedContext.maxGenerationTokens !== describedGenerationTokens) {
+    describedGenerationTokens = fittedContext.maxGenerationTokens;
     unifiedSystemPrompt = params.buildPrompt(
       !params.hasAppendedRoleToolMessages,
       compactedSummaryUsed,
-      fittedContext.maxGenerationTokens
+      describedGenerationTokens,
+      contextBudget.effectiveTokens
     );
     fittedContext = fitConversationToContext(
       params.normalizedConversation,
       unifiedSystemPrompt,
       params.activeToolSchemas,
-      fittedContext.maxGenerationTokens,
+      describedGenerationTokens,
       contextBudget.effectiveTokens,
       calibrationScale
     );

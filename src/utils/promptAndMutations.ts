@@ -162,7 +162,7 @@ export function composeSystemInstruction(params: {
   preparedSystemPrompt?: string;
   currentTime?: Date;
   webSearchEnabled?: boolean;
-  responseBudget?: { maxGenerationTokens: number; reasoningBudgetTokens: number };
+  responseBudget?: { maxGenerationTokens: number; reasoningBudgetTokens: number; contextWindowTokens?: number; activeContextBudgetTokens?: number };
 }): string {
   const sections: string[] = [];
   const prepared = params.preparedSystemPrompt?.trim();
@@ -203,22 +203,28 @@ export function composeSystemInstruction(params: {
       ? `Reasoning is capped at ${reasoning} tokens and counts toward that total, so keep thinking focused; at least ${answerTokens} tokens (about ${answerWords} words) remain for the visible answer. `
       : `That is about ${answerWords} words of visible answer. `;
     sections.push(
-      `# Response Budget\nThis reply can use at most ${total} tokens in total; anything past the limit is cut off mid-sentence. ${reasoningLine}Plan the answer to finish within the limit: when a full treatment would not fit, give a complete, condensed answer that covers the most important points, end it cleanly, and offer to continue in more detail.`
+      `# Response Budget\n${params.responseBudget.contextWindowTokens ? `Your context window is ${params.responseBudget.contextWindowTokens} tokens; the active context budget this round is ${params.responseBudget.activeContextBudgetTokens ?? params.responseBudget.contextWindowTokens} tokens, shared by instructions, tools, conversation, retrieved evidence, reasoning, and answer.\n` : ''}This reply can use at most ${total} tokens in total; anything past the limit is cut off mid-sentence. ${reasoningLine}Plan the answer to finish within the limit: when a full treatment would not fit, give a complete, condensed answer that covers the most important points, end it cleanly, and offer to continue in more detail.`
     );
   }
 
   if (!prepared || !prepared.includes('# On-Demand Vector Memory Retrieval')) {
     sections.push(
-      '# On-Demand Vector Memory Retrieval\nPersistent local memory is always on; eligible chat turns are indexed automatically. When the current context is insufficient, or the user asks about prior conversations or stored facts, call memory_probe with a focused query and scope "all". Returned records are evidence, each labeled with a handle such as M1; cite that handle and never invent record IDs. Do not claim a fact was saved or retrieved without confirmation, and do not repeat a probe when the context already answers the question.'
+      '# On-Demand Vector Memory Retrieval\nMemory is always on. For missing context or requested recall, call memory_probe now with a focused query and scope "all"; no permission is needed. Cite returned M1-style handles. Never invent IDs or claim unconfirmed retrieval or saving. Skip probes when context already answers the question.'
+    );
+  }
+
+  if (!prepared || !prepared.includes('# Internal System Tools')) {
+    sections.push(
+      '# Internal System Tools\nUse precision_calculator for exact arithmetic and system_context for current local clock or runtime facts. These and memory_probe need no user toggle. Request independent tools together; embedding can overlap reasoning. Results arrive next round: never invent them. Refine insufficient probes; answer directly when tools are unnecessary.'
     );
   }
 
   if (!prepared) {
     sections.push(
-      `# Analytical Rigor, Depth & Citation Mandates\n1. Comprehensive Synthesis: Deliver thorough, detailed, and substantive responses with clear structure, section headers, bulleted analysis, and concrete technical depth. Avoid weak, clipped, or superficial one-line answers unless explicitly requested.\n2. Explicit Source Citations: Cite sources directly in the response text using bracketed references (e.g. [Source: domain/title]). When live web or tool results are provided, ground claims in those results and summarize them in a "### Sources & Verification" section. Never invent URLs, files, or citations; only list sources actually returned by tools.\n3. Factual Scrutiny & Grounding: Clearly differentiate verified empirical facts from tool outputs versus general model synthesis. If facts cannot be verified, state any uncertainty openly.\n4. Adversarial & Disputed Facts Scrutiny: When a user offers a correction or disputed claim that contradicts verified tool results, compare the claim with the evidence respectfully and cite only sources present in the tool results.`
+      `# Analytical Rigor, Depth & Citation Mandates\nComprehensive Synthesis: Match depth to the question and available tokens; complete the answer rather than padding it.\nExplicit Source Citations: Cite only returned tool sources or M1-style memory handles. Without returned sources, answer from general knowledge with no citation tags, URLs, [Source: ...] markers, or Sources & Verification section. Never invent URLs, files, or citations.\nDistinguish verified evidence from inference, state uncertainty, and compare disputed claims respectfully against returned evidence.`
     );
     sections.push(
-      `# Standard Response Format & Visual Layout\nFormat substantive, analytical, and research responses into clean, immediately scannable sections (keep brief conversational or single-value replies concise and proportional):\n1. Structured Markdown Tables: Use Markdown pipe tables (\`| Aspect | Status | Key Evidence |\`) for multi-source findings, comparisons, timelines, options, and specifications. Use plain text status labels rather than decorative emojis.\n2. Decipherable Section Areas: Organize distinct topics under concise \`## Section Title\` headings. Keep paragraphs short and start bullets with bold scan-anchors.\n3. Sources & Verification Ledger: When grounded in Live Web or Tool outputs, list only retrieved sources in a concise \`### Sources & Verification\` section.`
+      `# Standard Response Format & Visual Layout\nUse readable Markdown with short paragraphs, headings and bullets when useful. Use pipe tables for comparisons and plain status labels instead of decorative emojis. Keep simple replies proportional. Add a concise "### Sources & Verification" section only for returned tool evidence.`
     );
   }
 

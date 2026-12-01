@@ -3,8 +3,8 @@ import { estimateTokenCount } from './tokens';
 import { ReasoningEffortLevel } from './workspaceTypes';
 
 export interface ProgrammaticPromptEnvelope {
-  schemaVersion: '2.0';
-  role: 'user';
+  readonly schemaVersion: '2.0';
+  readonly role: 'user';
   sessionId: string;
   modelId: string;
   prompt: string;
@@ -16,8 +16,8 @@ export interface ProgrammaticPromptEnvelope {
 }
 
 export interface ProgrammaticResponseEnvelope {
-  schemaVersion: '1.0';
-  role: 'assistant';
+  readonly schemaVersion: '1.0';
+  readonly role: 'assistant';
   sessionId: string;
   modelId: string;
   status: 'streaming' | 'completed' | 'aborted' | 'error';
@@ -58,6 +58,12 @@ function hasExactKeys(value: Record<string, unknown>, expected: string[]): boole
   return keys.length === expected.length && expected.every((key) => Object.hasOwn(value, key));
 }
 
+function sealEnvelope<T extends ProgrammaticPromptEnvelope | ProgrammaticResponseEnvelope>(value: T): T {
+  Object.defineProperty(value, 'schemaVersion', { writable: false });
+  Object.defineProperty(value, 'role', { writable: false });
+  return Object.seal(value);
+}
+
 export function parseProgrammaticPromptEnvelope(value: unknown): ProgrammaticPromptEnvelope {
   if (!isRecord(value)) {
     throw new Error('Chat prompt must use the exact structured JSON envelope.');
@@ -87,7 +93,18 @@ export function parseProgrammaticPromptEnvelope(value: unknown): ProgrammaticPro
   ) {
     throw new Error('Chat prompt contains invalid values for its structured JSON envelope.');
   }
-  return value as unknown as ProgrammaticPromptEnvelope;
+  return sealEnvelope<ProgrammaticPromptEnvelope>({
+    schemaVersion: value.schemaVersion,
+    role: value.role,
+    sessionId: value.sessionId,
+    modelId: value.modelId,
+    prompt: value.prompt,
+    temperature: value.temperature,
+    thinkingEnabled: value.thinkingEnabled,
+    reasoningEffort: value.reasoningEffort,
+    timestamp: value.timestamp,
+    ...(Array.isArray(value.enabledTools) ? { enabledTools: [...value.enabledTools] } : {})
+  });
 }
 
 export function buildProgrammaticPromptEnvelope(params: {
@@ -169,7 +186,7 @@ export function buildProgrammaticResponseEnvelope(params: {
   const tokPerSec =
     generationMs > 0 && tokens > 0 ? Number((tokens / (generationMs / 1000)).toFixed(1)) : 0;
 
-  return {
+  return parseProgrammaticResponseEnvelope({
     schemaVersion: '1.0',
     role: 'assistant',
     sessionId: String(params.sessionId || ''),
@@ -189,5 +206,39 @@ export function buildProgrammaticResponseEnvelope(params: {
       tokPerSec
     },
     timestamp: params.timestamp || new Date().toISOString()
-  };
+  });
+}
+
+export function parseProgrammaticResponseEnvelope(value: unknown): ProgrammaticResponseEnvelope {
+  if (!isRecord(value) || !hasExactKeys(value, [
+    'schemaVersion', 'role', 'sessionId', 'modelId', 'status', 'response', 'reasoning', 'tools', 'metrics', 'timestamp'
+  ]) || value.schemaVersion !== '1.0' || value.role !== 'assistant' ||
+    typeof value.sessionId !== 'string' || typeof value.modelId !== 'string' ||
+    (value.status !== 'streaming' && value.status !== 'completed' && value.status !== 'aborted' && value.status !== 'error') ||
+    typeof value.response !== 'string' || (value.reasoning !== null && typeof value.reasoning !== 'string') ||
+    !Array.isArray(value.tools) || !isRecord(value.metrics) ||
+    typeof value.timestamp !== 'string' || Number.isNaN(Date.parse(value.timestamp)) ||
+    new Date(value.timestamp).toISOString() !== value.timestamp) {
+    throw new Error('Chat response must use the exact structured JSON envelope.');
+  }
+  const validMetric = (metric: unknown): metric is number => typeof metric === 'number' && Number.isFinite(metric) && metric >= 0;
+  if (!hasExactKeys(value.metrics, ['tokens', 'latencyMs', 'tokPerSec']) ||
+    !validMetric(value.metrics.tokens) || !validMetric(value.metrics.latencyMs) || !validMetric(value.metrics.tokPerSec)) {
+    throw new Error('Chat response contains invalid metrics.');
+  }
+  const tools: ProgrammaticResponseEnvelope['tools'] = [];
+  for (const tool of value.tools) {
+    if (!isRecord(tool) || !hasExactKeys(tool, ['tool', 'input', 'output', 'durationMs']) ||
+      typeof tool.tool !== 'string' || typeof tool.input !== 'string' || typeof tool.output !== 'string' ||
+      typeof tool.durationMs !== 'number' || !Number.isFinite(tool.durationMs) || tool.durationMs < 0) {
+      throw new Error('Chat response contains an invalid tool result.');
+    }
+    tools.push(Object.seal({ tool: tool.tool, input: tool.input, output: tool.output, durationMs: tool.durationMs }));
+  }
+  return sealEnvelope<ProgrammaticResponseEnvelope>({
+    schemaVersion: value.schemaVersion, role: value.role, sessionId: value.sessionId, modelId: value.modelId,
+    status: value.status, response: value.response, reasoning: value.reasoning, tools,
+    metrics: Object.seal({ tokens: value.metrics.tokens, latencyMs: value.metrics.latencyMs, tokPerSec: value.metrics.tokPerSec }),
+    timestamp: value.timestamp
+  });
 }

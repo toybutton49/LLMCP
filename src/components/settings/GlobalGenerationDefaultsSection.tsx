@@ -67,7 +67,7 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
   const repeatPenalty = settings.repeatPenalty ?? GENERATION_DEFAULTS.repeatPenalty;
   const reasoningEffort = settings.reasoningEffort ?? GENERATION_DEFAULTS.reasoningEffort;
   const effectiveReasoningBudget = resolveReasoningBudget({
-    thinkingEnabled: Boolean(settings.enableThinking),
+    thinkingEnabled: settings.enableThinking,
     reasoningEffort,
     thinkingBudget: clampedThinkingBudget,
     maxTokens: clampedMaxOutput
@@ -158,33 +158,30 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
               <OctopusIcon className="w-3.5 h-3.5 text-accent" /> Reasoning &amp; Output
             </h5>
             <span className="text-[0.75rem] text-zinc-400" data-testid="effective-reasoning-budget">
-              {settings.enableThinking
-                ? `Reasoning cap this turn: ${effectiveReasoningBudget.toLocaleString()} of ${clampedMaxOutput.toLocaleString()} tokens`
-                : 'Reasoning disabled'}
+              {`Reasoning cap this turn: ${effectiveReasoningBudget.toLocaleString()} of ${clampedMaxOutput.toLocaleString()} tokens`}
             </span>
           </div>
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-zinc-200">Reasoning Mode</span>
+          <label className="flex items-center justify-between gap-3 text-xs text-zinc-300">
+            Thinking (default: Medium)
             <select
-              aria-label="Global reasoning mode"
+              aria-label="Default reasoning effort"
               value={settings.enableThinking ? reasoningEffort : 'off'}
               onChange={(event) => {
                 const value = event.target.value;
-                setSettings((previous) => ({
-                  ...previous,
-                  enableThinking: value !== 'off',
-                  reasoningEffort: value === 'off' ? previous.reasoningEffort ?? GENERATION_DEFAULTS.reasoningEffort : value as 'low' | 'medium' | 'high'
-                }));
+                if (value === 'off') setSettings((previous) => ({ ...previous, enableThinking: false }));
+                else if (value === 'low' || value === 'medium' || value === 'high') {
+                  setSettings((previous) => ({ ...previous, enableThinking: true, reasoningEffort: value }));
+                }
               }}
-              className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-zinc-100 focus-accent"
+              className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
             >
               <option value="off">Off</option>
               <option value="low">Low</option>
-              <option value="medium">Balanced</option>
+              <option value="medium">Medium</option>
               <option value="high">High</option>
             </select>
           </label>
-          {settings.enableThinking && (
+          {(
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2 text-xs text-zinc-300">
                 <SettingTooltip

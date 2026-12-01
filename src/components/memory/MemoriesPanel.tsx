@@ -147,7 +147,7 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
         </div>
         <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60">
           <div className="text-[0.75rem] font-medium text-zinc-500 dark:text-zinc-400">Active Tokens</div>
-          <div className="text-lg font-bold text-zinc-900 dark:text-zinc-100 mt-0.5">~{stats.totalTokens}</div>
+          <div className="text-lg font-bold text-zinc-900 dark:text-zinc-100 mt-0.5">~{stats.activeTokens}</div>
         </div>
       </div>
 

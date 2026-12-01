@@ -13,10 +13,31 @@ export const DIRECTIVE_TEXT = {
 } as const;
 
 export const MEMORY_PROBE_TEXT = {
-  heading: 'Probe',
-  description: 'Search the memory database the same way the model does: Nomic embeddings ranked by similarity.',
+  heading: 'Probe & Query',
+  description: 'Search memory by meaning, the same way the model does with Nomic embeddings, or by exact text across saved chats, directives, and settings.',
+  modeLabel: 'Search mode',
+  modes: [
+    { value: 'meaning', label: 'By meaning', hint: 'Nomic embeddings ranked by similarity' },
+    { value: 'exact', label: 'Exact text', hint: 'Literal match on saved records, no model needed' }
+  ],
   queryLabel: 'Probe query',
   queryPlaceholder: 'What do you want to find in memory?',
+  exactPlaceholder: 'Text, ID, or field value (leave empty to list newest records)',
+  collectionLabel: 'Records',
+  collections: [
+    { value: 'all', label: 'All records' },
+    { value: 'sessions', label: 'Chats' },
+    { value: 'messages', label: 'Messages' },
+    { value: 'memories', label: 'Directives' },
+    { value: 'engineSettings', label: 'Settings' }
+  ],
+  sortLabel: 'Sort order',
+  limitLabel: 'Record limit',
+  limitOptions: [10, 25, 50],
+  viewLabel: 'Result view',
+  querySubmit: 'Query',
+  queryRunning: 'Querying...',
+  queryFailed: 'Database query failed',
   scopeLabel: 'Scope',
   scopes: [
     { value: 'all', label: 'All memory' },

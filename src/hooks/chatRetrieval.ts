@@ -47,7 +47,7 @@ export async function prepareRuntimeContextBudget(
     const maxTok = status.model.configuredContextTokens;
     return {
       effectiveContextTokens: status.model.effectiveContextTokens,
-      notice: `Context length reached ${usedPct}% of ${maxTok.toLocaleString()} max tokens (>= ${status.offload.thresholdPercent}%). Active prompt budget compacted to ${status.model.effectiveContextTokens.toLocaleString()} tokens; archived-message indexing is ${status.offload.state}.`,
+      notice: `Full chat history is ${usedPct}% of ${maxTok.toLocaleString()} max tokens (>= ${status.offload.thresholdPercent}%). Active prompt budget compacted to ${status.model.effectiveContextTokens.toLocaleString()} tokens; archived-message indexing is ${status.offload.state}.`,
       noticeKind: 'warning'
     };
   }

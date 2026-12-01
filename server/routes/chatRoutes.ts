@@ -14,14 +14,14 @@ import { memoryProbeLimitForRound } from '../llamacpp/contextBudget';
 import { recordPromptTokenCalibration } from '../llamacpp/tokenEstimator';
 import { ACTIVE_CONTEXT_MESSAGES } from '../../src/utils/contextWindow';
 import { stripThinkingTags } from '../../src/utils/promptAndMutations';
-import { buildCallableToolSchemas } from '../../src/tools';
+import { buildRuntimeToolSchemas } from '../../src/tools';
 import { sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
-import { HARDWARE_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { HARDWARE_DEFAULTS, MEMORY_PROBE_DEFAULTS, GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { requireEmbeddingModel } from '../llamacpp/embeddingRetrieval';
 import { MEMORY_PROBE_TOOL_NAME, MEMORY_PROBE_TOOL_SCHEMA } from '../../src/tools/memoryProbeSystemTool';
 import type { CallableToolSchema } from '../../src/tools/types';
 import {
-  performBuiltInWebGrounding, prepareChatWebGroundingRequest, executeChatWebGrounding, parseToolArgsObject,
+  performBuiltInWebGrounding, prepareChatWebGroundingRequest, executeChatWebGrounding,
   extractInlineModelToolCalls, executeModelToolCallOnServer, describeMemoryProbeStatus
 } from './chatToolEnricher';
 import { streamOpenAiCompletion } from './chatStreamingEngine';
@@ -35,6 +35,7 @@ import {
   prepareFittedChatRound
 } from './chatRequestHelpers';
 import type { ContextOffloadManager, ContextOffloadStatus } from '../llamacpp/contextOffloadManager';
+import { StreamingToolRound } from './streamingToolRound';
 interface ChatStreamResponse {
   readonly writableEnded: boolean;
   statusCode?: number;
@@ -58,7 +59,8 @@ export function createChatHandler(
   getLocalDb: () => LocalDatabaseSchema,
   loadModel: typeof executeLlamaCppLoadWithTtl = executeLlamaCppLoadWithTtl,
   runWebGrounding: typeof performBuiltInWebGrounding = performBuiltInWebGrounding,
-  contextOffloadManager?: Pick<ContextOffloadManager, 'subscribeStatus'>
+  contextOffloadManager?: Pick<ContextOffloadManager, 'subscribeStatus'>,
+  runTool: typeof executeModelToolCallOnServer = executeModelToolCallOnServer
 ) {
   return async (req: Pick<Request, 'body'>, res: ChatStreamResponse): Promise<void> => {
     const startMs = Date.now();
@@ -225,7 +227,8 @@ export function createChatHandler(
     const buildCurrentUnifiedPrompt = (
       includeSystemTools: boolean,
       compactedSummary = '',
-      generationTokens = effectiveMaxTokens
+      generationTokens = effectiveMaxTokens,
+      activeContextBudgetTokens = modelConfig.contextSize
     ) =>
       buildRoundUnifiedSystemPrompt({
         preparedSystemPrompt: typeof preparedSystemPrompt === 'string' ? preparedSystemPrompt : '',
@@ -233,6 +236,8 @@ export function createChatHandler(
         includeSystemTools,
         compactedSummary,
         generationTokens,
+        contextWindowTokens: modelConfig.contextSize,
+        activeContextBudgetTokens,
         gen,
         startMs
       });
@@ -255,13 +260,7 @@ export function createChatHandler(
       runtimeModelId = loadResult.modelId;
       const configuredContextTokens = modelConfig.contextSize;
       if (abortController.signal.aborted) return;
-      const rawOptIds = [...new Set(enabledPluginIds.filter((id) =>
-        allowWebSearch || (id !== 'web_search' && id !== 'live_search')
-      ))];
-      const optionalToolSchemas = buildCallableToolSchemas(
-        allowWebSearch ? ['web_search', ...rawOptIds] : rawOptIds
-      );
-      const callableTools: CallableToolSchema[] = [MEMORY_PROBE_TOOL_SCHEMA, ...optionalToolSchemas];
+      const callableTools: CallableToolSchema[] = [MEMORY_PROBE_TOOL_SCHEMA, ...buildRuntimeToolSchemas(allowWebSearch)];
       const openAiTools = toLlamaCppTools(callableTools);
       const allowedTools = new Set(callableTools.map((tool) => tool.name));
 
@@ -317,32 +316,58 @@ export function createChatHandler(
           { role: 'system', content: unifiedSystemPrompt },
           ...fittedContext.messages
         ];
+        const memoryProbeMaxTokens = Math.max(1, Math.floor(memoryProbeLimitForRound({
+          fitted: fittedContext, roundMessages: [], answerTokens: effectiveMaxTokens,
+          configuredMaxTokens: APP_ENV.memoryProbeMaxTokens, calibrationScale
+        }) / GENERATION_DEFAULTS.maxToolCallsPerRound));
+        const activeMessageIds = hasIncomingIds ? collectRetainedMessageIds(fittedContext.messages, sourceIdsByTurn)
+          : estimateSessionContextUsage(localDb, sessionId, configuredContextTokens).activeMessageIds;
+        const toolRound = new StreamingToolRound(
+          toolsAllowed ? allowedTools : new Set<string>(),
+          executedCallSignatures,
+          async (call, args) => {
+            if (abortController.signal.aborted) throw new DOMException('Inference was cancelled.', 'AbortError');
+            sendEvent('status', { phase: 'tool_execution', message: `Octopus invoked tool "${call.name}"...` });
+            const handleStart = nextMemoryHandle;
+            if (call.name === MEMORY_PROBE_TOOL_NAME) nextMemoryHandle += MEMORY_PROBE_DEFAULTS.maxTopK;
+            return runTool(call.name, args, localDb, undefined, {
+              memoryProbeMaxTokens, currentSessionId: sessionId, activeMessageIds, nextMemoryHandle: handleStart
+            });
+          }
+        );
 
         // Text from an earlier tool round must not run into this round's answer.
         let roundSeparatorPending = earlierRoundShowedAnswerText;
-        const roundResult = await streamOpenAiCompletion({
-          endpointUrl: targetEndpoint,
-          modelName: loadResult.modelId,
-          messages: openAiMessages,
-          allowTools: toolsAllowed,
-          openAiTools: toolsAllowed ? openAiTools : [],
-          temperature: effectiveTemp,
-          topP: effectiveTopP,
-          maxTokens: fittedContext.maxGenerationTokens,
-          repeatPenalty: effectiveRepeatPenalty,
-          thinkingEnabled: effectiveThinkingEnabled,
-          reasoningEffort: effectiveReasoningEffort,
-          thinkingBudget: effectiveThinkingBudget,
-          abortSignal: abortController.signal,
-          onChunk: (text) => {
-            refreshActiveTtlTimer(runtimeModelId, effectiveTtlSeconds);
-            if (roundSeparatorPending) {
-              roundSeparatorPending = false;
-              sendEvent('chunk', { text: '\n\n' });
-            }
-            sendEvent('chunk', { text });
+        const roundResult = await (async () => {
+          try {
+            return await streamOpenAiCompletion({
+              endpointUrl: targetEndpoint,
+              modelName: loadResult.modelId,
+              messages: openAiMessages,
+              allowTools: toolsAllowed,
+              openAiTools: toolsAllowed ? openAiTools : [],
+              temperature: effectiveTemp,
+              topP: effectiveTopP,
+              maxTokens: fittedContext.maxGenerationTokens,
+              repeatPenalty: effectiveRepeatPenalty,
+              thinkingEnabled: effectiveThinkingEnabled,
+              reasoningEffort: effectiveReasoningEffort,
+              thinkingBudget: effectiveThinkingBudget,
+              abortSignal: abortController.signal,
+              onToolCallReady: toolRound.start,
+              onChunk: (text) => {
+                refreshActiveTtlTimer(runtimeModelId, effectiveTtlSeconds);
+                if (roundSeparatorPending) {
+                  roundSeparatorPending = false;
+                  sendEvent('chunk', { text: '\n\n' });
+                }
+                sendEvent('chunk', { text });
+              }
+            });
+          } finally {
+            await toolRound.settle();
           }
-        });
+        })();
         if (roundResult.contentText.trim()) {
           earlierRoundShowedAnswerText = true;
           answerText = appendRoundAnswerText(answerText, roundResult.contentText);
@@ -384,22 +409,18 @@ export function createChatHandler(
         if (requestedCalls.length === 0 && toolsAllowed) {
           requestedCalls = extractInlineModelToolCalls(roundResult.contentText);
         }
-        const novelToolCalls = requestedCalls.filter((tc) => {
-          const sig = `${tc.name}::${tc.arguments || '{}'}`;
-          if (executedCallSignatures.has(sig)) return false;
-          executedCallSignatures.add(sig);
-          return true;
-        });
-
-        if (novelToolCalls.length === 0) {
+        const completedCalls = await toolRound.finish(requestedCalls);
+        if (completedCalls.length === 0) {
+          if (requestedCalls.length > 0 && !roundResult.contentText.trim()) {
+            throw new Error('Model repeated tool calls without producing an answer.');
+          }
           break;
         }
 
-        const roundMessagesStart = normalizedConversation.length;
         normalizedConversation.push({
           role: 'assistant',
           content: roundResult.contentText || null,
-          tool_calls: novelToolCalls.map((tc) => ({
+          tool_calls: completedCalls.map(({ call: tc }) => ({
             id: tc.id,
             type: 'function',
             function: {
@@ -409,21 +430,7 @@ export function createChatHandler(
           }))
         });
 
-        for (const tc of novelToolCalls) {
-          if (!allowedTools.has(tc.name)) {
-            throw new Error(`Model requested an unauthorized tool: ${tc.name}`);
-          }
-          const parsedArgs = parseToolArgsObject(tc.arguments);
-          sendEvent('status', {
-            phase: 'tool_execution',
-            message: `Octopus invoked tool "${tc.name}"...`
-          });
-
-          const memoryProbeMaxTokens = memoryProbeLimitForRound({ fitted: fittedContext, roundMessages: normalizedConversation.slice(roundMessagesStart),
-            answerTokens: effectiveMaxTokens, configuredMaxTokens: APP_ENV.memoryProbeMaxTokens, calibrationScale });
-          const activeMessageIds = hasIncomingIds ? collectRetainedMessageIds(fittedContext.messages, sourceIdsByTurn) : estimateSessionContextUsage(localDb, sessionId, configuredContextTokens).activeMessageIds;
-          const invocation = await executeModelToolCallOnServer(tc.name, parsedArgs, localDb, undefined, { memoryProbeMaxTokens, currentSessionId: sessionId, activeMessageIds, nextMemoryHandle });
-          nextMemoryHandle += invocation.memoryProbe?.references.length ?? 0;
+        for (const { call: tc, value: invocation } of completedCalls) {
           if (abortController.signal.aborted) return;
           if (tc.name === MEMORY_PROBE_TOOL_NAME) {
             const probeStats = invocation.memoryProbe;
