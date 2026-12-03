@@ -7,89 +7,89 @@ export const DIRECTIVE_TEXT = {
   tag: 'directive',
   maxFactChars: 2000,
   importance: 4,
-  noTurnError: 'There is no completed turn to save yet. Type /directive followed by the text to save instead.',
+  noTurnError: 'There is no completed answer to save yet. Type /directive followed by the instruction you want to save.',
   tooLongError: (max: number) => `Directives are limited to ${max} characters.`,
-  composerHint: 'Type /directive <text> to save a directive, or /directive alone to save the latest turn.'
+  composerHint: 'Type /directive followed by an instruction to remember it. Use /directive by itself to save the latest answer.'
 } as const;
 
 export const MEMORY_PROBE_TEXT = {
-  heading: 'Probe & Query',
-  description: 'Search memory by meaning, the same way the model does with Nomic embeddings, or by exact text across saved chats, directives, and settings.',
+  heading: 'Search Memory',
+  description: 'Find saved information by meaning, or search chats, saved instructions, and settings for exact words.',
   modeLabel: 'Search mode',
   modes: [
-    { value: 'meaning', label: 'By meaning', hint: 'Nomic embeddings ranked by similarity' },
-    { value: 'exact', label: 'Exact text', hint: 'Literal match on saved records, no model needed' }
+    { value: 'meaning', label: 'By meaning', hint: 'Find related ideas, even when the wording is different' },
+    { value: 'exact', label: 'Exact text', hint: 'Find literal words, IDs, or field values' }
   ],
-  queryLabel: 'Probe query',
-  queryPlaceholder: 'What do you want to find in memory?',
-  exactPlaceholder: 'Text, ID, or field value (leave empty to list newest records)',
+  queryLabel: 'Memory search',
+  queryPlaceholder: 'What are you trying to find?',
+  exactPlaceholder: 'Enter words, an ID, or a field value (or leave blank for recent records)',
   collectionLabel: 'Records',
   collections: [
     { value: 'all', label: 'All records' },
     { value: 'sessions', label: 'Chats' },
     { value: 'messages', label: 'Messages' },
-    { value: 'memories', label: 'Directives' },
+    { value: 'memories', label: 'Instructions' },
     { value: 'engineSettings', label: 'Settings' }
   ],
   sortLabel: 'Sort order',
   limitLabel: 'Record limit',
   limitOptions: [10, 25, 50],
   viewLabel: 'Result view',
-  querySubmit: 'Query',
-  queryRunning: 'Querying...',
-  queryFailed: 'Database query failed',
+  querySubmit: 'Search',
+  queryRunning: 'Searching...',
+  queryFailed: 'Search could not be completed',
   scopeLabel: 'Scope',
   scopes: [
     { value: 'all', label: 'All memory' },
-    { value: 'memories', label: 'Directives' },
+    { value: 'memories', label: 'Instructions' },
     { value: 'conversations', label: 'Conversation turns' }
   ],
   topKLabel: 'Results',
   topKOption: (count: number) => `Top ${count}`,
-  submit: 'Probe',
-  running: 'Probing...',
-  saveAsDirective: 'Save as directive',
+  submit: 'Search',
+  running: 'Searching...',
+  saveAsDirective: 'Save as instruction',
   saved: 'Saved',
-  resultsListLabel: 'Probe results',
-  noHits: (searched: number, minScore: number) =>
-    `No records met the retrieval threshold (${minScore}) among ${searched} searched record(s).`,
-  summary: (searched: number, total: number, hits: number, durationMs: number, model: string, dimensions: number) =>
-    `Searched ${searched} of ${total} records with ${model} (${dimensions} dimensions) in ${durationMs} ms. ${hits} hit(s).`,
+  resultsListLabel: 'Memory search results',
+  noHits: (searched: number, _minScore: number) =>
+    `No close matches were found in ${searched} records. Lower the relevance threshold in Settings > Memory if needed.`,
+  summary: (searched: number, total: number, hits: number, durationMs: number, _model: string, _dimensions: number) =>
+    `Found ${hits} match${hits === 1 ? '' : 'es'} by searching ${searched} of ${total} records in ${durationMs} ms.`,
   recordTypeLabels: {
-    memory_directive: 'Directive',
+    memory_directive: 'Instruction',
     conversation_turn: 'Conversation turn'
   } as Record<string, string>,
   cosineLabel: 'cosine',
   hybridLabel: 'hybrid',
-  failed: 'Memory probe failed'
+  failed: 'Memory search failed'
 } as const;
 
 export const DIRECTIVE_SWITCH_TEXT = {
   on: 'On',
   off: 'Off',
-  turnOn: (key: string) => `Turn on directive "${key}" so it is added to the system prompt`,
-  turnOff: (key: string) => `Turn off directive "${key}" so it is no longer added to the system prompt`
+  turnOn: (key: string) => `Turn on "${key}" so Octopus can use it`,
+  turnOff: (key: string) => `Turn off "${key}" so it is no longer used automatically`
 } as const;
 
 export const DUPLICATE_DIRECTIVE_TEXT = {
-  title: 'Similar directive already saved',
-  description: 'Nomic found saved directives that say nearly the same thing. Update one of them, or save this as a new directive anyway.',
-  newLabel: 'New directive',
+  title: 'Similar instruction already saved',
+  description: 'This looks similar to something you already saved. Update the existing item, or keep both.',
+  newLabel: 'New instruction',
   similarity: (score: number) => `${Math.round(score * 100)}% similar`,
   offBadge: 'Off',
   updateExisting: 'Update this one',
   saveAnyway: 'Save anyway',
   cancel: 'Cancel',
   checking: 'Checking for similar directives...',
-  updated: (key: string) => `Updated directive "${key}" instead of saving a duplicate.`,
-  checkUnavailable: (error: string) => `Saved without a duplicate check: ${error}`
+  updated: (key: string) => `Updated "${key}" instead of saving a duplicate.`,
+  checkUnavailable: (error: string) => `Saved, but the duplicate check was unavailable: ${error}`
 } as const;
 
 export const REINDEX_TEXT = {
-  button: 'Re-index everything',
+  button: 'Refresh Memory Search',
   running: (done: number, total: number) => `Re-indexing ${done}/${total}`,
-  done: (total: number) => `Re-indexed ${total} record(s) with Nomic.`,
+  done: (total: number) => `Refreshed search data for ${total} record(s).`,
   failed: (error: string) => `Re-index failed: ${error}`,
   busy: 'A re-index is already running.',
-  title: 'Send every directive and conversation turn back through the Nomic embedder and refresh their stored vectors.'
+  title: 'Refresh the searchable index for saved directives and conversation turns.'
 } as const;

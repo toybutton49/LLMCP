@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Activity, AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
 import { fetchRuntimeStatus, type RuntimeStatusResponse } from '../../utils/runtimeTelemetry';
 import { TRACE_DEFAULTS } from '../../data/traceDefaults';
 
@@ -48,57 +49,149 @@ export function RuntimeDiagnosticsPanel() {
   }, [revision]);
 
   return (
-    <section aria-label="Runtime diagnostics" className="space-y-3 rounded-xl border border-zinc-800 p-4 text-xs text-zinc-400">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold text-zinc-100">Runtime Diagnostics</h2>
-        <button type="button" disabled={loading} onClick={() => setRevision((value) => value + 1)}
-          className="rounded-lg border border-zinc-700 px-3 py-2 text-zinc-200 disabled:opacity-50">
-          {loading ? 'Reading status...' : 'Refresh status'}
+    <section
+      aria-label="Runtime diagnostics"
+      className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/60 text-xs text-zinc-400"
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3 sm:px-5">
+        <div className="flex items-center gap-2">
+          <Activity className="h-4 w-4 text-accent" />
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-100">Runtime Diagnostics</h2>
+            <p className="mt-0.5 text-[0.75rem] text-zinc-500">Check the local server, model files, memory index, and GPU.</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => setRevision((value) => value + 1)}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-950/60 px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-600 hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          {loading ? 'Reading...' : 'Refresh'}
         </button>
       </div>
-      <p>Read-only checks of the running server and model files. No inference requests or model loads are sent.</p>
-      {errors.map((error) => <p role="alert" key={error} className="text-rose-400">{error}</p>)}
-      {runtime && (
-        <>
-          <dl className="grid gap-2 sm:grid-cols-2">
-            <div><dt>Router</dt><dd className="text-zinc-200">{runtime.router.state} | {runtime.router.baseUrl}</dd></div>
-            <div><dt>Selected / loaded model</dt><dd className="break-all text-zinc-200">{runtime.model.id || 'None'} / {runtime.model.loadedId || 'Not loaded'}</dd></div>
-            <div><dt>Context tokens: used / effective / configured</dt><dd className="text-zinc-200">{runtime.model.usedContextTokens ?? 'Unknown'} / {runtime.model.effectiveContextTokens} / {runtime.model.configuredContextTokens}</dd></div>
-            <div><dt>Memory indexing</dt><dd className="text-zinc-200">{runtime.offload.state} | Indexed: {runtime.offload.indexedRecords} | Pending: {runtime.offload.staleRecords}</dd></div>
-            <div><dt>Context offload threshold</dt><dd className="text-zinc-200">{runtime.offload.thresholdPercent}%</dd></div>
-            <div><dt>GPU telemetry</dt><dd className="text-zinc-200">{runtime.gpu.available ? runtime.gpu.pressure : 'Unavailable'}</dd></div>
-          </dl>
-          <p>Sampled: {runtime.sampledAt}. Context usage is the server default session estimate, not necessarily the currently open chat.</p>
-          {[runtime.router.error, runtime.offload.lastError, runtime.gpu.error].filter(Boolean).map((error, index) => (
-            <p key={index} role="alert" className="text-rose-400">{error}</p>
-          ))}
-          {runtime.models && Object.entries(runtime.models).map(([name, model]) => (
-            <div key={name}>
-              <span className="text-zinc-200">{name}: {model.available ? 'Files available' : 'Unavailable'}</span>
-              {model.error && <p role="alert" className="text-rose-400">{model.error} {model.action}</p>}
-            </div>
-          ))}
-          <details><summary className="cursor-pointer text-zinc-200">Full runtime status</summary>
-            <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(runtime, null, 2)}</pre>
-          </details>
-        </>
-      )}
-      <p>Trace limits: {TRACE_DEFAULTS.historyLimit} turns, {TRACE_DEFAULTS.maxStages} stages per trace, {TRACE_DEFAULTS.maxTraceBytes / 1024} KiB per trace. Stored as {TRACE_DEFAULTS.fileName} beside the selected workspace database. Traces may contain prompt and tool text.</p>
-      <details>
-        <summary className="cursor-pointer text-zinc-200">Recent server events ({logs.length}, up to 30; resets on server restart)</summary>
-        <div className="mt-2 max-h-80 space-y-2 overflow-auto">
-          {!loading && logs.length === 0 && <p>No server events returned.</p>}
-          {logs.map((entry) => (
-            <div key={entry.id} className="rounded border border-zinc-800 p-2">
-              <p className={entry.level === 'ERROR' || entry.level === 'WARN' ? 'text-rose-400' : 'text-zinc-200'}>
-                {entry.isoTimestamp} | {entry.level} | {entry.subsystem}
+
+      <div className="space-y-4 p-4 sm:p-5">
+        {errors.length > 0 && (
+          <div className="space-y-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-300">
+            {errors.map((error) => (
+              <p role="alert" key={error}>{error}</p>
+            ))}
+          </div>
+        )}
+
+        {runtime ? (
+          <>
+            <dl className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="rounded-lg border border-zinc-800 bg-zinc-950/50 px-3 py-2.5">
+                <dt className="text-[0.6875rem] font-medium uppercase tracking-wide text-zinc-500">Local Server</dt>
+                <dd className="mt-1 truncate text-zinc-200" title={runtime.router.baseUrl}>
+                  {runtime.router.state} · {runtime.router.baseUrl}
+                </dd>
+              </div>
+              <div className="rounded-lg border border-zinc-800 bg-zinc-950/50 px-3 py-2.5">
+                <dt className="text-[0.6875rem] font-medium uppercase tracking-wide text-zinc-500">Selected / Ready</dt>
+                <dd className="mt-1 break-all text-zinc-200">
+                  {runtime.model.id || 'None'} / {runtime.model.loadedId || 'Not loaded'}
+                </dd>
+              </div>
+              <div className="rounded-lg border border-zinc-800 bg-zinc-950/50 px-3 py-2.5">
+                <dt className="text-[0.6875rem] font-medium uppercase tracking-wide text-zinc-500">Conversation Space</dt>
+                <dd className="mt-1 tabular-nums text-zinc-200">
+                  {runtime.model.usedContextTokens ?? 'Unknown'} / {runtime.model.effectiveContextTokens} / {runtime.model.configuredContextTokens}
+                </dd>
+              </div>
+              <div className="rounded-lg border border-zinc-800 bg-zinc-950/50 px-3 py-2.5">
+                <dt className="text-[0.6875rem] font-medium uppercase tracking-wide text-zinc-500">Memory Index</dt>
+                <dd className="mt-1 tabular-nums text-zinc-200">
+                  {runtime.offload.state} · {runtime.offload.indexedRecords} indexed · {runtime.offload.staleRecords} pending
+                </dd>
+              </div>
+              <div className="rounded-lg border border-zinc-800 bg-zinc-950/50 px-3 py-2.5">
+                <dt className="text-[0.6875rem] font-medium uppercase tracking-wide text-zinc-500">Save Older Turns At</dt>
+                <dd className="mt-1 tabular-nums text-zinc-200">{runtime.offload.thresholdPercent}%</dd>
+              </div>
+              <div className="rounded-lg border border-zinc-800 bg-zinc-950/50 px-3 py-2.5">
+                <dt className="text-[0.6875rem] font-medium uppercase tracking-wide text-zinc-500">GPU Load</dt>
+                <dd className="mt-1 text-zinc-200">{runtime.gpu.available ? runtime.gpu.pressure : 'Unavailable'}</dd>
+              </div>
+            </dl>
+
+            <p className="text-[0.75rem] text-zinc-500">
+              Last checked {runtime.sampledAt}. Context use is a server estimate and may differ from the open chat.
+            </p>
+
+            {[runtime.router.error, runtime.offload.lastError, runtime.gpu.error].filter(Boolean).map((error, index) => (
+              <p key={index} role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-300">
+                {error}
               </p>
-              <p className="whitespace-pre-wrap break-words">{entry.message}</p>
-              {entry.metadata && <pre className="whitespace-pre-wrap break-words">{JSON.stringify(entry.metadata, null, 2)}</pre>}
-            </div>
-          ))}
-        </div>
-      </details>
+            ))}
+
+            {runtime.models && (
+              <div className="grid gap-2 sm:grid-cols-3">
+                {Object.entries(runtime.models).map(([name, model]) => (
+                  <div key={name} className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-3">
+                    <div className="flex items-center gap-1.5">
+                      {model.available ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
+                      )}
+                      <span className="font-medium capitalize text-zinc-200">{name}</span>
+                    </div>
+                    <p className="mt-1 text-[0.75rem] text-zinc-500">
+                      {model.available ? 'Ready to use' : 'Unavailable'}
+                    </p>
+                    {model.error && (
+                      <p role="alert" className="mt-2 text-rose-300">
+                        {model.error} {model.action}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <details className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
+              <summary className="cursor-pointer font-medium text-zinc-200">Detailed status (JSON)</summary>
+              <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[0.75rem] text-zinc-400">
+                {JSON.stringify(runtime, null, 2)}
+              </pre>
+            </details>
+          </>
+        ) : (
+          <div className="rounded-lg border border-dashed border-zinc-800 px-4 py-6 text-center text-zinc-500">
+            {loading ? 'Reading runtime status...' : 'Runtime status is unavailable.'}
+          </div>
+        )}
+
+        <p className="rounded-lg border border-zinc-800/80 bg-zinc-950/30 px-3 py-2 text-[0.75rem] leading-relaxed text-zinc-500">
+          Diagnostics keep the last {TRACE_DEFAULTS.historyLimit} turns for troubleshooting. These saved traces can contain prompts and tool results.
+        </p>
+
+        <details className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
+          <summary className="cursor-pointer font-medium text-zinc-200">
+            Recent activity ({logs.length}, up to 30; clears on restart)
+          </summary>
+          <div className="mt-3 max-h-80 space-y-2 overflow-auto pr-1">
+            {!loading && logs.length === 0 && <p>No server events returned.</p>}
+            {logs.map((entry) => (
+              <div key={entry.id} className="rounded-md border border-zinc-800 bg-zinc-900/70 p-2.5">
+                <p className={`font-mono text-[0.6875rem] ${entry.level === 'ERROR' || entry.level === 'WARN' ? 'text-rose-400' : 'text-zinc-300'}`}>
+                  {entry.isoTimestamp} · {entry.level} · {entry.subsystem}
+                </p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-zinc-400">{entry.message}</p>
+                {entry.metadata && (
+                  <pre className="mt-2 whitespace-pre-wrap break-words font-mono text-[0.6875rem] text-zinc-500">
+                    {JSON.stringify(entry.metadata, null, 2)}
+                  </pre>
+                )}
+              </div>
+            ))}
+          </div>
+        </details>
+      </div>
     </section>
   );
 }

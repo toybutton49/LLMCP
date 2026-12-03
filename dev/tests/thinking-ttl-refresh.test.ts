@@ -171,8 +171,71 @@ test('llama.cpp Model Scanner: Discovers GGUF reasoning and embedding models in 
   assert.equal(isAuxiliaryOrEmbeddingModel('bge-large-en-v1.5'), true);
   assert.equal(isAuxiliaryOrEmbeddingModel('granite-embedding-107m'), true);
   assert.equal(isAuxiliaryOrEmbeddingModel('all-MiniLM-L6-v2'), true);
+  assert.equal(isAuxiliaryOrEmbeddingModel('vieneu-v3-turbo-q8_0'), true);
   assert.equal(isAuxiliaryOrEmbeddingModel('Qwen3.5-4B-Q4_K_M'), false);
   assert.equal(isAuxiliaryOrEmbeddingModel('gemma-4-E2B-it-Q8_0'), false);
+});
+
+test('llama.cpp Model Scanner: Discovers models downloaded in llama cache snapshots', (t) => {
+  const root = path.join(process.cwd(), '.test-data');
+  fs.mkdirSync(root, { recursive: true });
+  const modelsDir = fs.mkdtempSync(path.join(root, 'scanner-cache-'));
+  const previous = process.env.LLMCP_MODELS_DIR;
+  process.env.LLMCP_MODELS_DIR = modelsDir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.LLMCP_MODELS_DIR;
+    else process.env.LLMCP_MODELS_DIR = previous;
+    fs.rmSync(modelsDir, { recursive: true, force: true });
+  });
+
+  const snapshotDir = path.join(
+    modelsDir,
+    'models--ggml-org--cached-chat-GGUF',
+    'snapshots',
+    '0123456789abcdef'
+  );
+  fs.mkdirSync(snapshotDir, { recursive: true });
+  fs.writeFileSync(path.join(snapshotDir, 'cached-chat-Q4_K_M.gguf'), ggufFixture());
+  fs.writeFileSync(path.join(snapshotDir, 'cached-chat-Q4_0.gguf'), ggufFixture());
+  fs.writeFileSync(path.join(snapshotDir, 'nomic-embed-cached.Q8_0.gguf'), ggufFixture('nomic-bert', true));
+  fs.writeFileSync(path.join(snapshotDir, 'vieneu-v3-turbo-q8_0.gguf'), ggufFixture());
+
+  const scanResult = scanLocalFilesystemModels();
+  assert.deepEqual(
+    [...scanResult.ggufModels].sort(),
+    ['cached-chat-Q4_0', 'cached-chat-Q4_K_M']
+  );
+  assert.deepEqual(scanResult.embeddingModels, ['nomic-embed-cached.Q8_0.gguf']);
+  assert.ok(scanResult.nonChatIds.includes('vieneu-v3-turbo-q8_0'));
+  assert.ok(
+    scanResult.ggufFiles[0].relativePath.includes('snapshots/0123456789abcdef/'),
+    'Cached model path should preserve the llama snapshot location'
+  );
+});
+
+test('first boot auto-selects the discovered Nomic embedding model', (t) => {
+  const root = path.join(process.cwd(), '.test-data');
+  fs.mkdirSync(root, { recursive: true });
+  const workspace = fs.mkdtempSync(path.join(root, 'first-boot-embedding-'));
+  const modelsDir = path.join(workspace, 'models');
+  const dbPath = path.join(workspace, 'llmcp-db.json');
+  fs.mkdirSync(modelsDir, { recursive: true });
+  fs.writeFileSync(path.join(modelsDir, 'nomic-embed-text-v1.5.Q8_0.gguf'), ggufFixture('nomic-bert', true));
+  const previousDb = process.env.LOCAL_DB_PATH;
+  const previousModels = process.env.LLMCP_MODELS_DIR;
+  process.env.LOCAL_DB_PATH = dbPath;
+  process.env.LLMCP_MODELS_DIR = modelsDir;
+  t.after(() => {
+    if (previousDb === undefined) delete process.env.LOCAL_DB_PATH;
+    else process.env.LOCAL_DB_PATH = previousDb;
+    if (previousModels === undefined) delete process.env.LLMCP_MODELS_DIR;
+    else process.env.LLMCP_MODELS_DIR = previousModels;
+    fs.rmSync(workspace, { recursive: true, force: true });
+  });
+
+  const database = ensureLocalDb();
+  assert.equal(database.memoryEmbeddingConfig.embeddingModel, 'nomic-embed-text-v1.5.Q8_0.gguf');
+  assert.ok(fs.existsSync(`${dbPath}.settings.json`));
 });
 
 test('Refresh Resilience: Preserves selected model across provider discovery', () => {

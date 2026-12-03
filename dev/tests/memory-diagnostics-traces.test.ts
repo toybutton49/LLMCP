@@ -13,7 +13,6 @@ import type { PipelineTrace } from '../../src/orchestrators/types';
 import { TRACE_DEFAULTS } from '../../src/data/traceDefaults';
 import { MemoryAndPromptsView } from '../../src/components/MemoryAndPromptsView';
 import { OrchestratorSettingsSection } from '../../src/components/orchestrator/OrchestratorSettingsSection';
-import { LLMCPOrchestrator } from '../../src/orchestrators';
 
 function trace(id = 'turn-1', prompt = 'Inspect local memory'): PipelineTrace {
   return {
@@ -248,12 +247,12 @@ test('trace HTTP routes validate requests and persist across independent clients
   }
 });
 
-test('Memory owns one combined probe/query search; Settings retains useful diagnostics and live traces', () => {
+test('Memory owns one combined probe/query search; Settings exposes compact runtime diagnostics', () => {
   const markup = renderToStaticMarkup(React.createElement(MemoryAndPromptsView, {
     memories: [], onAddMemory() {}, onUpdateMemory() {}, onToggleMemory() {}, onDeleteMemory() {}
   }));
   assert.ok(markup.includes('aria-label="Memory sections"'));
-  for (const label of ['Probe &amp; Query', 'Directives', 'By meaning', 'Exact text', 'literal text']) {
+  for (const label of ['Search', 'Instructions', 'By meaning', 'Exact text', 'saved information']) {
     assert.ok(markup.includes(label), `${label} is visible in the unified Memory interface`);
   }
   for (const removed of ['Semantic Memory Probe', 'Database Explorer']) {
@@ -267,12 +266,12 @@ test('Memory owns one combined probe/query search; Settings retains useful diagn
   assert.ok(probeSource.includes("fetch('/api/local-db/query'"), 'exact mode uses the literal record query endpoint');
   const settingsSource = fs.readFileSync('src/components/SettingsView.tsx', 'utf8');
   assert.equal(settingsSource.includes('DatabaseQuerySettings'), false, 'no duplicate query explorer in Settings');
-  const instance = new LLMCPOrchestrator();
-  instance.recordTrace(trace());
-  const diagnostics = renderToStaticMarkup(React.createElement(OrchestratorSettingsSection, { orchestratorInstance: instance }));
-  for (const text of ['Runtime Diagnostics', 'Live Turn Trace', 'Trace limits:', 'Memory failed', 'Stage details', 'Select a local Nomic model']) {
+  const diagnostics = renderToStaticMarkup(React.createElement(OrchestratorSettingsSection));
+  for (const text of ['Runtime Diagnostics', 'Check the local server, model files, memory index, and GPU.', 'Diagnostics keep the last', 'Recent activity']) {
     assert.ok(diagnostics.includes(text), `${text} is exposed by diagnostics`);
   }
+  assert.equal(diagnostics.includes('Live Turn Trace'), false);
+  assert.equal(diagnostics.includes('Stage details'), false);
   const runtimeSource = fs.readFileSync('src/components/orchestrator/RuntimeDiagnosticsPanel.tsx', 'utf8');
   assert.ok(runtimeSource.includes('fetchRuntimeStatus('));
   assert.ok(runtimeSource.includes("fetch('/api/logs?limit=30'"));
@@ -282,5 +281,6 @@ test('Memory owns one combined probe/query search; Settings retains useful diagn
   const traceSource = fs.readFileSync('src/orchestrators/traceManager.ts', 'utf8');
   assert.equal(traceSource.includes('localStorage'), false);
   const serverSource = fs.readFileSync('server.ts', 'utf8');
-  assert.ok(serverSource.indexOf('registerTraceRoutes(app,') > serverSource.indexOf("app.use('/api', createVaultLockMiddleware"));
+  assert.equal(serverSource.includes('createVaultLockMiddleware'), false);
+  assert.ok(serverSource.includes('registerTraceRoutes(app,'));
 });

@@ -1,109 +1,35 @@
-// Server-side live web search, guarded page fetch, and ranked page-context extraction
+// Server-side live web search (local DDGS MCP metasearch), guarded page fetch, and ranked page-context extraction
 
 import {
   WebContextResult, WebFetchResult, WebSearchResultItem,
-  buildWebContextFromPages, parseHtmlToReadableDocument, validateSafeWebUrl
+  buildWebContextFromPages, evaluateWebSearchRelevance, normalizeWebSearchQuery, parseHtmlToReadableDocument, validateSafeWebUrl
 } from '../../src/utils/webTools';
-import { stripHtmlTagsScanner } from '../../src/utils/structuredParsers';
 import { DEFAULT_MAX_REMOTE_RESPONSE_BYTES, readResponseTextWithLimit, safeFetchWithManualRedirects } from './safeWebFetch';
-import { serverLogger } from '../config/logger';
-import { searchDuckDuckGo } from './generalWebSearch';
+import { searchTextWithDdgs } from './ddgsMcpClient';
 import { WEB_SEARCH_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { serverLogger } from '../config/logger';
 
 export { readResponseTextWithLimit, safeFetchWithManualRedirects } from './safeWebFetch';
 
-function decodeXmlEntities(raw: string): string {
-  if (!raw) return '';
-  let text = raw.trim();
-  if (text.startsWith('<![CDATA[') && text.endsWith(']]>')) {
-    text = text.slice(9, -3).trim();
-  }
-  return text
-    .replaceAll('&quot;', '"').replaceAll('&apos;', "'").replaceAll('&#39;', "'")
-    .replaceAll('&#x27;', "'").replaceAll('&lt;', '<').replaceAll('&gt;', '>')
-    .replaceAll('&nbsp;', ' ').replaceAll('&amp;', '&').trim();
-}
-
-function extractXmlTagValue(itemXml: string, tagName: string): string {
-  const lower = itemXml.toLowerCase();
-  const openTag = `<${tagName.toLowerCase()}`;
-  const openIdx = lower.indexOf(openTag);
-  if (openIdx === -1) return '';
-  const gtIdx = itemXml.indexOf('>', openIdx + openTag.length);
-  if (gtIdx === -1) return '';
-  const closeTag = `</${tagName.toLowerCase()}>`;
-  const closeIdx = lower.indexOf(closeTag, gtIdx + 1);
-  if (closeIdx === -1) return '';
-  return decodeXmlEntities(itemXml.slice(gtIdx + 1, closeIdx));
-}
-
-function unwrapRedirectTargetUrl(rawUrl: string): string {
-  const cleaned = decodeXmlEntities(rawUrl);
-  if (!cleaned) return '';
-  for (const marker of ['&url=', '?url=']) {
-    const idx = cleaned.indexOf(marker);
-    if (idx !== -1) {
-      const start = idx + marker.length;
-      const ampIdx = cleaned.indexOf('&', start);
-      const encodedTarget = ampIdx === -1 ? cleaned.slice(start) : cleaned.slice(start, ampIdx);
-      try {
-        const decoded = decodeURIComponent(encodedTarget);
-        if (decoded.startsWith('http://') || decoded.startsWith('https://')) {
-          return decoded;
-        }
-      } catch {
-        // Keep original URL if decoding fails
+function canonicalizeSearchResultUrl(rawUrl: string): string {
+  try {
+    const url = new URL(rawUrl);
+    for (const key of [...url.searchParams.keys()]) {
+      const normalized = key.toLowerCase();
+      if (
+        normalized.startsWith('utm_') ||
+        normalized === 'gclid' ||
+        normalized === 'fbclid' ||
+        normalized === '_guid_iss_'
+      ) {
+        url.searchParams.delete(key);
       }
     }
+    url.hash = '';
+    return url.toString();
+  } catch {
+    return rawUrl.trim();
   }
-  return cleaned;
-}
-
-interface ParsedRssItem {
-  title: string;
-  url: string;
-  description: string;
-  pubDate: string;
-  publisher: string;
-}
-
-function parseRssFeedItems(xmlText: string, maxItems: number = 6): ParsedRssItem[] {
-  const items: ParsedRssItem[] = [];
-  if (!xmlText) return items;
-  const lower = xmlText.toLowerCase();
-  let cursor = 0;
-
-  while (items.length < maxItems && cursor < xmlText.length) {
-    const itemStart = lower.indexOf('<item>', cursor);
-    const itemStartAttr = lower.indexOf('<item ', cursor);
-    let openIdx = -1;
-    if (itemStart !== -1 && itemStartAttr !== -1) {
-      openIdx = Math.min(itemStart, itemStartAttr);
-    } else {
-      openIdx = itemStart !== -1 ? itemStart : itemStartAttr;
-    }
-    if (openIdx === -1) break;
-
-    const closeIdx = lower.indexOf('</item>', openIdx + 5);
-    if (closeIdx === -1) break;
-
-    const block = xmlText.slice(openIdx, closeIdx + 7);
-    cursor = closeIdx + 7;
-
-    const title = stripHtmlTagsScanner(extractXmlTagValue(block, 'title'));
-    const rawLink = extractXmlTagValue(block, 'link');
-    const url = unwrapRedirectTargetUrl(rawLink);
-    const description = stripHtmlTagsScanner(extractXmlTagValue(block, 'description'));
-    const pubDate = stripHtmlTagsScanner(extractXmlTagValue(block, 'pubDate'));
-    const publisher =
-      stripHtmlTagsScanner(extractXmlTagValue(block, 'News:Source')) ||
-      stripHtmlTagsScanner(extractXmlTagValue(block, 'source'));
-
-    if (title && url) {
-      items.push({ title, url, description, pubDate, publisher });
-    }
-  }
-  return items;
 }
 
 export async function performWebSearch(
@@ -113,84 +39,49 @@ export async function performWebSearch(
   const cleanQuery = (query || '').trim().slice(0, 300);
   if (!cleanQuery) return [];
   const boundedMax = Math.max(1, Math.min(12, Number(maxResults) || 6));
-  const results: WebSearchResultItem[] = [];
-  const failures: string[] = [];
-  let successfulFeeds = 0;
-  const recordFailure = (source: string, error: unknown) => {
-    failures.push(`${source}: ${error instanceof Error ? error.message : String(error)}`);
-  };
-  const encoded = encodeURIComponent(cleanQuery);
-  const browserUa =
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+  const providerQuery = normalizeWebSearchQuery(cleanQuery);
+  const found = await searchTextWithDdgs(providerQuery, boundedMax);
 
-  const duckDuckGoPromise = (async () => {
-    try {
-      const parsed = await searchDuckDuckGo(cleanQuery, boundedMax);
-      successfulFeeds++;
-      parsed.forEach((item, idx) => {
-        results.push({
-          id: `duckduckgo_${idx}`,
-          title: item.title,
-          url: item.url,
-          snippet: item.snippet,
-          source: 'duckduckgo',
-          score: Number((1 - idx * 0.01).toFixed(2))
-        });
-      });
-    } catch (error) {
-      recordFailure('DuckDuckGo', error);
-    }
-  })();
-
-  const bingWebPromise = (async () => {
-    try {
-      const url = `https://www.bing.com/search?q=${encoded}&format=rss`;
-      const { response: resp } = await safeFetchWithManualRedirects(url, {
-        headers: { 'User-Agent': browserUa },
-        signal: AbortSignal.timeout(WEB_SEARCH_DEFAULTS.providerTimeoutMs)
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const xml = await readResponseTextWithLimit(resp, DEFAULT_MAX_REMOTE_RESPONSE_BYTES);
-      if (!xml.toLowerCase().includes('<rss')) throw new Error('Search provider returned an unrecognized feed.');
-      const parsed = parseRssFeedItems(xml, boundedMax);
-      successfulFeeds++;
-      parsed.forEach((item, idx) => {
-        const snippetBody = item.description || item.title;
-        const metaPrefix = item.pubDate ? `[${item.pubDate}] ` : '';
-        results.push({
-          id: `live_web_${idx}`,
-          title: item.title,
-          url: item.url,
-          snippet: `${metaPrefix}${snippetBody}`.slice(0, 650),
-          source: 'live-web',
-          score: Number((1 - idx * 0.01).toFixed(2))
-        });
-      });
-    } catch (error) {
-      recordFailure('Bing Search', error);
-    }
-  })();
-
-  await Promise.all([duckDuckGoPromise, bingWebPromise]);
-  if (successfulFeeds === 0) throw new Error(`All web search providers failed: ${failures.join('; ')}`);
-  if (failures.length) serverLogger.warn('tool', 'Some web search providers failed.', { failures });
-
-  // Deduplicate by URL.
   const seenUrls = new Set<string>();
-  const deduped: WebSearchResultItem[] = [];
-  results.sort((a, b) => {
-    if (a.source !== b.source) return a.source === 'duckduckgo' ? -1 : 1;
-    return b.score - a.score;
-  });
-  for (const item of results) {
-    const key = item.url.toLowerCase();
+  const candidates: Array<WebSearchResultItem & { relevance: number }> = [];
+  for (const item of found) {
+    const canonicalUrl = canonicalizeSearchResultUrl(item.href);
+    const key = canonicalUrl.toLowerCase();
     if (seenUrls.has(key)) continue;
     seenUrls.add(key);
-    deduped.push(item);
-    if (deduped.length >= boundedMax) break;
+    const result = {
+      id: `ddgs_${candidates.length}`,
+      title: item.title,
+      url: canonicalUrl,
+      snippet: (item.body || item.title).slice(0, 650),
+      source: 'ddgs',
+      score: 0
+    };
+    const relevance = evaluateWebSearchRelevance(cleanQuery, result);
+    candidates.push({ ...result, relevance });
+    if (candidates.length >= boundedMax) break;
   }
-
-  return deduped;
+  candidates.sort((a, b) => b.relevance - a.relevance);
+  const relevant = candidates.filter((item) => item.relevance >= 0.28);
+  const selected = relevant.length > 0 ? relevant : [];
+  if (selected.length === 0 && candidates.length > 0) {
+    const best = candidates[0];
+    throw new Error(
+      `Web search returned only off-topic results for "${cleanQuery}" ` +
+      `(best match relevance ${Math.round(best.relevance * 100)}%: "${best.title}").`
+    );
+  }
+  if (candidates.length !== selected.length) {
+    serverLogger.warn('tool', 'Discarded off-topic DDGS search results.', {
+      query: cleanQuery,
+      returned: candidates.length,
+      retained: selected.length
+    });
+  }
+  return selected.map(({ relevance, ...result }, index) => ({
+    ...result,
+    score: Number(Math.max(0.01, relevance - index * 0.01).toFixed(3))
+  }));
 }
 
 export async function performWebFetch(

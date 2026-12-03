@@ -22,6 +22,48 @@ export interface WebSearchResultItem {
   score: number;
 }
 
+const SEARCH_RELEVANCE_STOP_WORDS = new Set([
+  'the', 'a', 'an', 'and', 'or', 'of', 'to', 'for', 'in', 'on', 'at', 'is', 'are',
+  'was', 'were', 'be', 'what', 'who', 'when', 'where', 'why', 'how', 'current',
+  'latest', 'today', 'now', 'please', 'tell', 'about', 'corporation', 'company'
+]);
+const SEARCH_GENERIC_ONLY_TERMS = new Set([
+  'weather', 'temperature', 'forecast', 'news', 'update', 'release', 'details',
+  'information', 'guide', 'reference', 'documentation', 'official', 'website'
+]);
+
+export function evaluateWebSearchRelevance(
+  query: string,
+  result: Pick<WebSearchResultItem, 'title' | 'snippet' | 'url'>
+): number {
+  const terms = Array.from(new Set(tokenizeWords(query, 3)))
+    .filter((term) => !SEARCH_RELEVANCE_STOP_WORDS.has(term) && !term.split('').every((ch) => ch >= '0' && ch <= '9'));
+  if (terms.length === 0) return 0.5;
+  const haystackTokens = new Set(tokenizeWords(
+    `${result.title} ${result.snippet} ${result.url}`.toLowerCase(),
+    2
+  ));
+  const matchedTerms = terms.filter((term) => haystackTokens.has(term));
+  if (terms.length > 1 && matchedTerms.length === 1 && SEARCH_GENERIC_ONLY_TERMS.has(matchedTerms[0])) {
+    return 0;
+  }
+  const coverage = matchedTerms.length / terms.length;
+  const titleTokens = new Set(tokenizeWords(result.title.toLowerCase(), 2));
+  const titleCoverage = terms.filter((term) => titleTokens.has(term)).length / terms.length;
+  return Number(Math.min(1, coverage * 0.85 + titleCoverage * 0.15).toFixed(3));
+}
+
+export function normalizeWebSearchQuery(query: string): string {
+  const trimmed = query.trim();
+  const lower = trimmed.toLowerCase();
+  const questionPrefix = ['who ', 'what ', 'when ', 'where ', 'why ', 'how ']
+    .some((prefix) => lower.startsWith(prefix));
+  if (lower.startsWith('echo ') || (!trimmed.endsWith('?') && !questionPrefix)) return trimmed;
+  const terms = tokenizeWords(query.toLowerCase(), 3)
+    .filter((term) => !SEARCH_RELEVANCE_STOP_WORDS.has(term) && !term.split('').every((ch) => ch >= '0' && ch <= '9'));
+  return terms.slice(0, 12).join(' ') || trimmed;
+}
+
 export interface WebFetchResult {
   url: string;
   title: string;

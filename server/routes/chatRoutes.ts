@@ -1,7 +1,7 @@
 import type { Express, Request } from 'express';
 import { APP_ENV } from '../config/env';
 import { serverLogger } from '../config/logger';
-import type { LocalDatabaseSchema } from '../db/localDatabase';
+import { saveLocalDb, type LocalDatabaseSchema } from '../db/localDatabase';
 import { getLlamaCppLoadOptions, resolveModelConfig } from '../db/modelConfigs';
 import { acquireInferenceLock } from '../llamacpp/inferenceLock';
 import { scanLocalFilesystemModels } from '../../server-db';
@@ -28,14 +28,18 @@ import { streamOpenAiCompletion } from './chatStreamingEngine';
 import { generateSessionTitle } from '../llamacpp/sessionTitleGenerator';
 import { AppError, toAppErrorPayload } from '../../src/utils/appErrors';
 import { parseChatPromptRequestForHttp } from './chatPromptRequest';
-import { appendRoundAnswerText, collectRetainedMessageIds, normalizeConversationWithSourceIds, pruneChatHistory } from './chatHistoryPruning';
+import { collectRetainedMessageIds, normalizeConversationWithSourceIds, pruneChatHistory } from './chatHistoryPruning';
 import {
   buildRoundUnifiedSystemPrompt,
+  buildToolRoundPromptMessages,
   normalizeChatGenerationParams,
-  prepareFittedChatRound
+  prepareFittedChatRound,
+  shouldRetryExplicitCalculatorRequest
 } from './chatRequestHelpers';
 import type { ContextOffloadManager, ContextOffloadStatus } from '../llamacpp/contextOffloadManager';
 import { StreamingToolRound } from './streamingToolRound';
+import { persistInterruptedChatReply } from './chatInterruptedReply';
+import { resolveChatTurnBudget } from './chatTurnBudget';
 interface ChatStreamResponse {
   readonly writableEnded: boolean;
   statusCode?: number;
@@ -55,12 +59,14 @@ export function registerChatRoutes(
     void handler(req, res).catch(next);
   });
 }
+
 export function createChatHandler(
   getLocalDb: () => LocalDatabaseSchema,
   loadModel: typeof executeLlamaCppLoadWithTtl = executeLlamaCppLoadWithTtl,
   runWebGrounding: typeof performBuiltInWebGrounding = performBuiltInWebGrounding,
   contextOffloadManager?: Pick<ContextOffloadManager, 'subscribeStatus'>,
-  runTool: typeof executeModelToolCallOnServer = executeModelToolCallOnServer
+  runTool: typeof executeModelToolCallOnServer = executeModelToolCallOnServer,
+  persistDb: typeof saveLocalDb = saveLocalDb
 ) {
   return async (req: Pick<Request, 'body'>, res: ChatStreamResponse): Promise<void> => {
     const startMs = Date.now();
@@ -74,7 +80,7 @@ export function createChatHandler(
     const gen = normalizeChatGenerationParams(req.body as Record<string, unknown>, localDb, sessionId);
     const {
       allowWebSearch, temperature: effectiveTemp, topP: effectiveTopP, maxTokens: effectiveMaxTokens,
-      repeatPenalty: effectiveRepeatPenalty, thinkingBudget: effectiveThinkingBudget,
+      repeatPenalty: effectiveRepeatPenalty,
       thinkingEnabled: effectiveThinkingEnabled, reasoningEffort: effectiveReasoningEffort,
       ttlSeconds: effectiveTtlSeconds
     } = gen;
@@ -133,7 +139,10 @@ export function createChatHandler(
     });
     res.on('close', () => {
       unsubscribeOffload?.();
-      if (!res.writableEnded) abortController.abort();
+      if (!res.writableEnded) {
+        persistInterruptedReply();
+        abortController.abort();
+      }
     });
     if (!modelId || discoveredGgufs.length === 0) {
       const error = !modelId
@@ -186,6 +195,22 @@ export function createChatHandler(
 
     const lastUserMsg =
       [...prunedMessages].reverse().find((m) => m.role === 'user')?.content || '';
+    let recoveryText = '';
+    let responseCompleted = false;
+    const recoveryMessageId = `assistant_recovery_${sessionId}_${startMs}`;
+    const persistInterruptedReply = () => {
+      if (responseCompleted || !recoveryText.trim() || res.writableEnded) return;
+      persistInterruptedChatReply({
+        getLocalDb,
+        persistDb,
+        sessionId,
+        modelId,
+        startMs,
+        recoveryMessageId,
+        recoveryText,
+        messages
+      });
+    };
 
     const toolInvocations: Array<{
       pluginId: string;
@@ -228,7 +253,8 @@ export function createChatHandler(
       includeSystemTools: boolean,
       compactedSummary = '',
       generationTokens = effectiveMaxTokens,
-      activeContextBudgetTokens = modelConfig.contextSize
+      activeContextBudgetTokens = modelConfig.contextSize,
+      contextPressure?: Parameters<typeof buildRoundUnifiedSystemPrompt>[0]['contextPressure']
     ) =>
       buildRoundUnifiedSystemPrompt({
         preparedSystemPrompt: typeof preparedSystemPrompt === 'string' ? preparedSystemPrompt : '',
@@ -238,6 +264,7 @@ export function createChatHandler(
         generationTokens,
         contextWindowTokens: modelConfig.contextSize,
         activeContextBudgetTokens,
+        contextPressure,
         gen,
         startMs
       });
@@ -246,9 +273,10 @@ export function createChatHandler(
     let runtimeModelId = modelId;
     let releaseInference: (() => void) | undefined;
     try {
-      sendEvent('status', { phase: 'model_queue', message: 'Waiting for the local model runtime...' });
+      sendEvent('status', { phase: 'model_queue', message: 'Checking the local model runtime...' });
       releaseInference = await acquireInferenceLock(abortController.signal);
       if (abortController.signal.aborted) return;
+      sendEvent('status', { phase: 'model_load', message: `Starting ${modelId}...` });
       beginActiveInferenceStream();
       activeStream = true;
       const loadOptions = getLlamaCppLoadOptions(modelConfig);
@@ -258,26 +286,51 @@ export function createChatHandler(
         throw new Error(`Failed to load model: ${loadResult.error || 'llama.cpp unavailable'}; offline fallback is disabled.`);
       }
       runtimeModelId = loadResult.modelId;
+      sendEvent('status', { phase: 'context_preparation', message: 'Preparing the prompt and active context...' });
       const configuredContextTokens = modelConfig.contextSize;
       if (abortController.signal.aborted) return;
       const callableTools: CallableToolSchema[] = [MEMORY_PROBE_TOOL_SCHEMA, ...buildRuntimeToolSchemas(allowWebSearch)];
       const openAiTools = toLlamaCppTools(callableTools);
       const allowedTools = new Set(callableTools.map((tool) => tool.name));
-
       const { messages: normalizedTurns, sourceIdsByTurn, hasIncomingIds } = normalizeConversationWithSourceIds(prunedMessages, Math.max(1, prunedMessages.length));
       const normalizedConversation: Array<Record<string, unknown>> = normalizedTurns;
-
       const MAX_TOOL_ROUNDS = APP_ENV.maxToolRounds;
       const executedCallSignatures = new Set<string>();
       let nextMemoryHandle = 1;
       let hasAppendedRoleToolMessages = false;
       let notifiedContextPressure = false;
-      let latestPromptTokens: number | undefined, totalCompletionTokens = 0, answerText = '';
-      let earlierRoundShowedAnswerText = false;
+      let latestPromptTokens: number | undefined;
+      let totalCompletionTokens = 0;
+      let totalReasoningTokens = 0;
+      let answerText = '';
+      let earlierRoundShowedText = false;
       let responseTruncated = false;
-
+      let reasoningTruncated = false;
+      let calculatorUsed = false;
+      let calculatorRetryIssued = false;
+      // One extra round is allowed when the model returns nothing; after tool results it must answer without tools.
+      let emptyRoundRetried = false, answerOnlyRetry = false;
       for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-        const toolsAllowed = round < MAX_TOOL_ROUNDS && openAiTools.length > 0;
+        const budget = resolveChatTurnBudget(
+          gen,
+          totalCompletionTokens,
+          totalReasoningTokens,
+          !answerOnlyRetry && round < MAX_TOOL_ROUNDS && openAiTools.length > 0
+        );
+        if (!budget) {
+          responseTruncated = true;
+          serverLogger.warn('inference', 'chat.stream.turn_budget_exhausted', {
+            sessionId,
+            modelId: runtimeModelId,
+            requestedMaxTokens: effectiveMaxTokens,
+            totalCompletionTokens
+          });
+          break;
+        }
+        const { roundGen, toolsAllowed, remainingGenerationTokens, remainingReasoningTokens, roundGenerationTokens } = budget;
+        const effectiveRoundGen = emptyRoundRetried
+          ? { ...roundGen, thinkingEnabled: false, thinkingBudget: 0 }
+          : roundGen;
         const activeToolSchemas = toolsAllowed ? openAiTools : [];
         const preparedRound = await prepareFittedChatRound({
           round,
@@ -290,7 +343,7 @@ export function createChatHandler(
           activeToolSchemas,
           hasAppendedRoleToolMessages,
           notifiedContextPressure,
-          gen,
+          gen: effectiveRoundGen,
           buildPrompt: buildCurrentUnifiedPrompt,
           abortSignal: abortController.signal,
           sendContextPressureNotice: (message) => {
@@ -309,14 +362,18 @@ export function createChatHandler(
         serverLogger.info('context', 'chat.round.budget', {
           sessionId, round, prunedMessages: fittedContext.prunedCount, usedTokens: fittedContext.usedTokens,
           budgetTokens: contextBudget.effectiveTokens, maxGenerationTokens: fittedContext.maxGenerationTokens,
-          requestedMaxTokens: effectiveMaxTokens, contextSummaryIncluded: unifiedSystemPrompt.includes('Preserved Context Summary')
+          requestedMaxTokens: effectiveMaxTokens,
+          remainingGenerationTokens,
+          roundGenerationTokens,
+          remainingReasoningTokens,
+          contextSummaryIncluded: unifiedSystemPrompt.includes('Preserved Context Summary')
         });
         const openAiMessages = [
           { role: 'system', content: unifiedSystemPrompt },
           ...fittedContext.messages
         ];
         const memoryProbeMaxTokens = Math.max(1, Math.floor(memoryProbeLimitForRound({
-          fitted: fittedContext, roundMessages: [], answerTokens: effectiveMaxTokens,
+          fitted: fittedContext, roundMessages: [], answerTokens: effectiveRoundGen.maxTokens,
           configuredMaxTokens: APP_ENV.memoryProbeMaxTokens, calibrationScale
         }) / GENERATION_DEFAULTS.maxToolCallsPerRound));
         const activeMessageIds = hasIncomingIds ? collectRetainedMessageIds(fittedContext.messages, sourceIdsByTurn)
@@ -335,10 +392,15 @@ export function createChatHandler(
           }
         );
 
-        // Text from an earlier tool round must not run into this round's answer.
-        let roundSeparatorPending = earlierRoundShowedAnswerText;
+        // Text from an earlier tool round is provisional: the round after the tool results restates the
+        // full answer, so the client is told to drop the earlier text instead of keeping both copies.
+        let answerResetPending = earlierRoundShowedText;
         const roundResult = await (async () => {
           try {
+            sendEvent('status', {
+              phase: 'model_response',
+              message: round > 0 ? 'Waiting for the model to answer with tool results...' : 'Waiting for the first model token...'
+            });
             return await streamOpenAiCompletion({
               endpointUrl: targetEndpoint,
               modelName: loadResult.modelId,
@@ -349,17 +411,19 @@ export function createChatHandler(
               topP: effectiveTopP,
               maxTokens: fittedContext.maxGenerationTokens,
               repeatPenalty: effectiveRepeatPenalty,
-              thinkingEnabled: effectiveThinkingEnabled,
-              reasoningEffort: effectiveReasoningEffort,
-              thinkingBudget: effectiveThinkingBudget,
+              thinkingEnabled: effectiveRoundGen.thinkingEnabled,
+              reasoningEffort: effectiveRoundGen.reasoningEffort,
+              thinkingBudget: effectiveRoundGen.thinkingBudget,
               abortSignal: abortController.signal,
               onToolCallReady: toolRound.start,
               onChunk: (text) => {
                 refreshActiveTtlTimer(runtimeModelId, effectiveTtlSeconds);
-                if (roundSeparatorPending) {
-                  roundSeparatorPending = false;
-                  sendEvent('chunk', { text: '\n\n' });
+                if (answerResetPending) {
+                  answerResetPending = false;
+                  recoveryText = '';
+                  sendEvent('answer_reset', { reason: 'tool_round' });
                 }
+                recoveryText += text;
                 sendEvent('chunk', { text });
               }
             });
@@ -367,11 +431,27 @@ export function createChatHandler(
             await toolRound.settle();
           }
         })();
+        if (roundResult.contentText.trim() || roundResult.accumulatedText.trim()) {
+          earlierRoundShowedText = true;
+        }
         if (roundResult.contentText.trim()) {
-          earlierRoundShowedAnswerText = true;
-          answerText = appendRoundAnswerText(answerText, roundResult.contentText);
+          answerText = roundResult.contentText;
         }
         if (abortController.signal.aborted) return;
+        if (roundResult.reasoningTruncated) {
+          reasoningTruncated = true;
+          serverLogger.warn('inference', 'chat.reasoning_budget_trimmed', {
+            modelId: runtimeModelId,
+            sessionId,
+            round,
+            reasoningBudget: effectiveRoundGen.thinkingBudget,
+            retainedReasoningTokens: roundResult.estimatedReasoningTokens
+          });
+          sendEvent('status', {
+            phase: 'reasoning_limit',
+            message: `Reasoning trace reached its ${effectiveRoundGen.thinkingBudget}-token turn budget; continuing with the remaining response budget.`
+          });
+        }
         if (roundResult.usage?.promptTokens && roundResult.usage.promptTokens > 0) {
           latestPromptTokens = roundResult.usage.promptTokens;
           recordPromptTokenCalibration(
@@ -384,14 +464,24 @@ export function createChatHandler(
             usedPercent: Math.round((roundResult.usage.promptTokens / configuredContextTokens) * 1000) / 10
           });
         }
-        if (roundResult.usage?.completionTokens && roundResult.usage.completionTokens > 0) {
-          totalCompletionTokens += roundResult.usage.completionTokens;
+        totalCompletionTokens += roundResult.usage?.completionTokens && roundResult.usage.completionTokens > 0
+          ? roundResult.usage.completionTokens
+          : roundResult.estimatedCompletionTokens;
+        totalReasoningTokens += roundResult.estimatedReasoningTokens;
+        const totalStreamedText = roundResult.accumulatedText, roundHasStructuredText = stripThinkingTags(totalStreamedText).trim().length > 0, visibleRoundText = stripThinkingTags(roundResult.contentText).trim(), placeholderAnswer = visibleRoundText.toLowerCase() === 'model response';
+        const emptyRound = roundResult.toolCalls.length === 0 && (!roundResult.streamedAny || !roundHasStructuredText || !visibleRoundText || placeholderAnswer);
+        if (emptyRound && !emptyRoundRetried && !roundResult.truncated) {
+          emptyRoundRetried = true; answerOnlyRetry = hasAppendedRoleToolMessages;
+          if (placeholderAnswer) normalizedConversation.push({ role: 'user', content: 'Correction: do not answer with the placeholder "Model Response". Produce the substantive answer to the user request using the retrieved evidence.' });
+          serverLogger.warn('inference', 'chat.round.empty_retry', { modelId: runtimeModelId, sessionId, round, answerOnly: answerOnlyRetry });
+          sendEvent('status', { phase: 'retry', message: 'The model returned an empty reply; asking it to answer again...' });
+          round--;
+          continue;
         }
         if (!roundResult.streamedAny && roundResult.toolCalls.length === 0) {
-          throw new Error('Inference returned no response; offline fallback is disabled.');
+          throw new Error('Inference returned no answer; offline fallback is disabled.');
         }
-        const totalStreamedText = roundResult.accumulatedText;
-        if (!stripThinkingTags(totalStreamedText).trim() && roundResult.toolCalls.length === 0) {
+        if ((!visibleRoundText || (placeholderAnswer && emptyRoundRetried)) && roundResult.toolCalls.length === 0) {
           throw new Error('Inference returned no answer; offline fallback is disabled.');
         }
         if (roundResult.truncated) {
@@ -409,26 +499,42 @@ export function createChatHandler(
           requestedCalls = extractInlineModelToolCalls(roundResult.contentText);
         }
         const completedCalls = await toolRound.finish(requestedCalls);
+        if (completedCalls.some(({ call }) => call.name === 'precision_calculator')) {
+          calculatorUsed = true;
+        }
         if (completedCalls.length === 0) {
+          if (
+            shouldRetryExplicitCalculatorRequest(
+              lastUserMsg,
+              calculatorUsed,
+              calculatorRetryIssued,
+              round,
+              MAX_TOOL_ROUNDS
+            )
+          ) {
+            calculatorRetryIssued = true;
+            normalizedConversation.push({
+              role: 'user',
+              content:
+                'Tool-use correction: the user explicitly required precision_calculator. Call it with the exact requested expression before producing the final answer.'
+            });
+            earlierRoundShowedText = true;
+            serverLogger.warn('tool', 'chat.calculator_required_retry', {
+              sessionId,
+              round,
+              prompt: lastUserMsg.slice(0, 160)
+            });
+            continue;
+          }
           if (requestedCalls.length > 0 && !roundResult.contentText.trim()) {
             throw new Error('Model repeated tool calls without producing an answer.');
           }
           break;
         }
 
-        normalizedConversation.push({
-          role: 'assistant',
-          content: roundResult.contentText || null,
-          tool_calls: completedCalls.map(({ call: tc }) => ({
-            id: tc.id,
-            type: 'function',
-            function: {
-              name: tc.name,
-              arguments: tc.arguments || '{}'
-            }
-          }))
-        });
-
+        normalizedConversation.push(
+          ...buildToolRoundPromptMessages(roundResult.contentText, completedCalls)
+        );
         for (const { call: tc, value: invocation } of completedCalls) {
           if (abortController.signal.aborted) return;
           if (tc.name === MEMORY_PROBE_TOOL_NAME) {
@@ -441,12 +547,6 @@ export function createChatHandler(
             sendEvent('tool', invocation);
           }
 
-          normalizedConversation.push({
-            role: 'tool',
-            tool_call_id: tc.id,
-            name: tc.name,
-            content: invocation.outputSummary
-          });
           hasAppendedRoleToolMessages = true;
         }
       }
@@ -457,6 +557,7 @@ export function createChatHandler(
       if (title) sendEvent('title', { title });
       activeStream = false;
       await endActiveInferenceStream(runtimeModelId, effectiveTtlSeconds);
+      responseCompleted = true;
       sendEvent('done', {
         providerId: 'llamacpp',
         modelId,
@@ -465,6 +566,7 @@ export function createChatHandler(
         ttlSeconds: effectiveTtlSeconds,
         ...(typeof latestPromptTokens === 'number' ? { promptTokens: latestPromptTokens } : {}),
         ...(totalCompletionTokens > 0 ? { completionTokens: totalCompletionTokens } : {}),
+        ...(reasoningTruncated ? { reasoningTruncated: true } : {}),
         ...(responseTruncated ? { truncated: true, finishReason: 'length' } : {})
       });
       res.end();

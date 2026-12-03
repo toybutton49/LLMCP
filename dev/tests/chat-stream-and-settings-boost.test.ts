@@ -7,6 +7,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Window } from 'happy-dom';
 import { LlamaCppEngineSettings } from '../../src/components/settings/LlamaCppEngineSettings';
 import { ChatHeader } from '../../src/components/chat/ChatHeader';
+import { TokenAnalyticsModal } from '../../src/components/analytics/TokenAnalyticsModal';
+import { selectPromptDirectives } from '../../src/utils/memory/directiveSelection';
+import { recordMemoryProbeStage } from '../../src/hooks/chatStreamEvents';
+import type { PipelineTrace } from '../../src/orchestrators/types';
 import { MemoryCard } from '../../src/components/memory/MemoryCard';
 import { MemoryProbePanel } from '../../src/components/memory/MemoryProbePanel';
 import { RouterReadinessBanner } from '../../src/components/layout/RouterReadinessBanner';
@@ -97,7 +101,7 @@ test('Boost 2 & 8: Think tokens changeable in global settings and persisted to l
 
   const defaultsPath = path.join(ROOT_DIR, 'src', 'components', 'settings', 'GlobalGenerationDefaultsSection.tsx');
   const defaultsContent = fs.readFileSync(defaultsPath, 'utf-8');
-  assert.ok(defaultsContent.includes('Reasoning Token Budget'), 'Global generation settings must expose the reasoning budget');
+  assert.ok(defaultsContent.includes('Thinking Space'), 'Global generation settings must expose the thinking budget');
   assert.ok(defaultsContent.includes('thinkingBudget'), 'GlobalGenerationDefaultsSection must bind thinkingBudget');
 });
 
@@ -106,7 +110,7 @@ test('Boost 3: Global Settings manager controls model and generation while ChatH
   const globalContent = fs.readFileSync(globalPath, 'utf-8');
   const headerPath = path.join(ROOT_DIR, 'src', 'components', 'chat', 'ChatHeader.tsx');
   const headerContent = fs.readFileSync(headerPath, 'utf-8');
-  assert.ok(globalContent.includes('Global Generation Defaults'), 'Global controls must be clearly labeled');
+  assert.ok(globalContent.includes('Default Reply Settings'), 'Global controls must be clearly labeled');
   assert.equal(globalContent.includes('Active Persona'), false, 'Persona controls must be removed from global settings');
   assert.equal(headerContent.includes('Select Model for this Chat'), false, 'Per-chat model dropdown must be removed from ChatHeader');
   assert.equal(headerContent.includes('Select Active Persona'), false, 'Per-chat persona dropdown must be removed from ChatHeader');
@@ -132,6 +136,8 @@ test('ChatHeader exposes thinking while keeping model and persona controls out o
   assert.ok(markup.includes('Download'));
   assert.ok(markup.includes('Reset'));
   assert.ok(markup.includes('aria-label="Chat reasoning effort"'));
+  assert.ok(markup.includes('data-testid="chat-thinking-control"'));
+  assert.ok(markup.includes('Thinking:'));
   assert.ok(markup.includes('data-testid="chat-memory-status"'));
   assert.ok(markup.includes('aria-label="Memory is always on"'));
   assert.ok(markup.includes('memory-indicator-pulse'));
@@ -151,6 +157,106 @@ test('ChatHeader exposes thinking while keeping model and persona controls out o
     onOpenTokenAnalytics: () => {}
   }));
   assert.ok(searchOff.includes('aria-pressed="false"'));
+});
+
+test('Live chat status describes changing phases instead of one runtime wait label', () => {
+  const controller = fs.readFileSync(
+    path.join(ROOT_DIR, 'src', 'hooks', 'useChatController.ts'),
+    'utf-8'
+  );
+  const routes = fs.readFileSync(
+    path.join(ROOT_DIR, 'server', 'routes', 'chatRoutes.ts'),
+    'utf-8'
+  );
+  assert.equal(routes.includes('Waiting for the local model runtime...'), false);
+  assert.ok(routes.includes("phase: 'model_load'"));
+  assert.ok(routes.includes("phase: 'context_preparation'"));
+  assert.ok(routes.includes("phase: 'model_response'"));
+  assert.ok(controller.includes('Reasoning with the selected model...'));
+  assert.ok(controller.includes('Writing the response...'));
+});
+
+test('Token analytics renders a live, itemized context allocation', () => {
+  const memories = [{
+    id: 'analytics-directive',
+    key: 'Project codename',
+    fact: 'Always call this project Sapphire Harbor.',
+    category: 'project' as const,
+    promptType: 'user' as const,
+    isActive: true
+  }];
+  const markup = renderToStaticMarkup(React.createElement(TokenAnalyticsModal, {
+    isOpen: true,
+    onClose: () => {},
+    session: { ...INITIAL_SESSIONS[0], id: 'analytics-live', title: 'Live analytics' },
+    messages: [{
+      id: 'user-live',
+      sessionId: 'analytics-live',
+      role: 'user' as const,
+      content: 'Analyze this request in detail.',
+      tokenCount: 12,
+      createdAt: '2026-01-01T00:00:00.000Z'
+    }],
+    memories,
+    activeModelId: 'selected.gguf',
+    isStreaming: true,
+    streamingText: 'Partial response',
+    maxContextTokens: 8192
+  }));
+
+  assert.ok(markup.includes('Token Use &amp; Context'));
+  assert.ok(markup.includes('· Live'));
+  for (const label of ['System:', 'Directives:', 'History:', 'Current prompt:', 'Tools:', 'System overhead:', 'Current reply:']) {
+    assert.ok(markup.includes(label), `${label} must be visible in the context allocation`);
+  }
+  assert.ok(markup.includes(`Directives: ${selectPromptDirectives(memories).tokens.toLocaleString()} tok`));
+});
+
+test('Chat debug download gathers verbose application and runtime evidence', () => {
+  const source = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'ChatView.tsx'), 'utf-8');
+  assert.ok(source.includes("fetchDebugJson('/api/traces'"));
+  assert.ok(source.includes("fetchDebugJson('/api/logs?limit=300'"));
+  assert.ok(source.includes('fetchRuntimeStatus(effectiveModelId, session.id, undefined, true)'));
+  assert.ok(source.includes('whenTracesPersisted()'));
+  assert.ok(source.includes('pipelineTraces: sessionTraces'));
+  assert.ok(source.includes('currentGeneration:'));
+  assert.ok(source.includes('runtimeSnapshot'));
+  assert.ok(source.includes('memoryProbeCalls:'));
+  assert.ok(source.includes('### Memory Probe:'));
+  assert.ok(source.includes('Built-in Tools: memory_probe'));
+});
+
+test('Memory probes are counted and recorded as pipeline tool stages', () => {
+  const trace: PipelineTrace = {
+    id: 'memory-stage',
+    sessionId: 'session-memory-stage',
+    prompt: 'Recall the codename',
+    providerId: 'llamacpp',
+    modelId: 'test',
+    startedAt: new Date().toISOString(),
+    totalLatencyMs: 1,
+    stages: [],
+    tokenBreakdown: {
+      systemTokens: 0,
+      userTokens: 1,
+      completionTokens: 0,
+      totalTokens: 1,
+      headroomPct: 100
+    },
+    toolsExecuted: 0
+  };
+  recordMemoryProbeStage(trace, {
+    query: 'project codename',
+    scope: 'memories',
+    searchedRecords: 4,
+    totalIndexedRecords: 8,
+    hits: 1
+  }, 7);
+  assert.equal(trace.toolsExecuted, 1);
+  assert.equal(trace.stages.length, 1);
+  assert.equal(trace.stages[0].stage, 'tool_dispatch');
+  assert.equal(trace.stages[0].label, 'Tool: Memory Probe');
+  assert.equal(trace.stages[0].details?.hits, 1);
 });
 
 test('provider refresh keeps global-model sessions implicit and reconciles stale selections to server state', () => {
@@ -177,14 +283,14 @@ test('Boost 4: Model lifecycle uses one timeout control for on-demand and idle u
   for (const seconds of [10, 20, 30]) {
     const markup = render(seconds);
     assert.ok(markup.includes(`<option value="${seconds}" selected`), `${seconds}s is a selectable unload timeout`);
-    assert.ok(markup.includes(`${seconds} seconds idle`));
+    assert.ok(markup.includes(`${seconds} seconds after use`));
   }
   assert.ok(ttlMarkup.includes('value="437" selected'), 'a saved non-preset timeout stays selected');
   assert.equal(ttlMarkup.includes('type="number"'), false);
   assert.equal(ttlMarkup.split('data-testid="gateway-ttl-input"').length - 1, 1);
   const jitMarkup = render(0);
   assert.ok(jitMarkup.includes('value="0" selected'));
-  assert.ok(jitMarkup.includes('0 loads on demand and unloads after each response'));
+  assert.ok(jitMarkup.includes('Only when needed'));
   assert.equal(jitMarkup.split('data-testid="gateway-ttl-input"').length - 1, 1);
   assert.equal(jitMarkup.includes('type="radio"'), false);
 });
@@ -236,13 +342,13 @@ test('Boost 7: Unified JIT & TTL timeout never interrupts active inference strea
   assert.equal(getActiveLoadedLlamaModel(), null, 'Zero TTL must cleanly evict after stream ends');
 });
 
-test('Boost 9: Octo Heart Embedding Model Parameters descriptions are clear and plain English', () => {
+test('Boost 9: Memory search settings use clear and plain English', () => {
   const memorySettingsPath = path.join(ROOT_DIR, 'src', 'components', 'settings', 'MemoryEmbeddingSettings.tsx');
   const content = fs.readFileSync(memorySettingsPath, 'utf-8');
 
-  assert.ok(content.includes('Vector Detail (Dimensions)'), 'Must use human-friendly Vector Detail label');
-  assert.ok(content.includes('Embedding Batch Size'), 'Must use clear Embedding Batch Size label');
-  assert.ok(content.includes('Score Normalization'), 'Must use clear Score Normalization label');
+  assert.ok(content.includes('Memory Detail'), 'Must use a human-friendly detail label');
+  assert.ok(content.includes('Indexing Batch Size'), 'Must describe indexing in plain language');
+  assert.ok(content.includes('Consistent Scores'), 'Must use a clear score label');
   assert.equal(content.includes('Matryoshka vector width'), false, 'Confusing jargon Matryoshka vector width must be removed');
   assert.equal(content.includes('Unit-sphere scaling'), false, 'Confusing jargon Unit-sphere scaling must be removed');
 });

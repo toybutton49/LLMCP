@@ -14,10 +14,13 @@ export const RUNTIME_DEFAULTS = {
   vectorDbFileName: 'octo-vector-db.json',
   defaultSessionId: 'session_default_1',
   maxJsonPayloadBytes: 10 * 1024 * 1024,
-  maxSnapshotPayloadBytes: 64 * 1024 * 1024
+  maxWorkspacePayloadBytes: 64 * 1024 * 1024
 } as const;
 
 export const GENERATION_DEFAULTS = {
+  // llama.cpp streams: allow slow prompt processing/model loads, then fail only on silence.
+  streamFirstResponseTimeoutMs: 300_000,
+  streamIdleTimeoutMs: 120_000,
   temperature: 0.7,
   minTemperature: 0,
   maxTemperature: 1.5,
@@ -49,7 +52,8 @@ export const GENERATION_DEFAULTS = {
   // Unload-timeout presets in seconds; 0 loads on demand and unloads after each reply.
   modelTtlOptions: [0, 10, 20, 30, 60, 300, 600, 900, 1800, 3600, 7200, 14400, 43200, 86400],
   maxToolRounds: 4,
-  maxToolCallsPerRound: 4,
+  maxToolCallsPerRound: 12,
+  toolResultContextTokens: 2048,
   safetyReserveTokens: 500,
   minGenerationTokens: 64,
   minHistoryWindowTokens: 512,
@@ -88,9 +92,10 @@ export const MEMORY_EMBEDDING_DEFAULTS = {
   normalizeEmbeddings: true,
   hybridDenseWeight: 0.55,
   hybridDenseWeightStep: 0.05,
-  minScore: 0.45,
+  minScore: 0.28,
   minScoreStep: 0.01,
   legacyPreNomicMinScore: 0.08,
+  legacyStrictMinScore: 0.45,
   minAllowedScore: 0.01,
   maxAllowedScore: 0.8
 } as const;
@@ -136,14 +141,6 @@ export const MEMORY_PROBE_DEFAULTS = {
   maxEmbeddedRecordChars: 1800,
   recordChunkOverlapChars: 120,
   recordChunkSize: 2000
-} as const;
-
-export const SECURITY_DEFAULTS = {
-  pbkdf2Iterations: 100_000,
-  pbkdf2KeyBytes: 32,
-  pbkdf2Digest: 'sha256',
-  vaultAlgorithm: 'AES-256-GCM',
-  vaultKdf: 'PBKDF2-SHA256-100000'
 } as const;
 
 export const TELEMETRY_DEFAULTS = {
@@ -192,8 +189,12 @@ export const WEB_SEARCH_DEFAULTS = {
   pagesToRead: 4,
   pageFetchChars: 12000,
   pageFetchTimeoutMs: 4500,
-  providerTimeoutMs: 3200,
-  duckDuckGoTimeoutMs: 5000,
+  ddgsStartupTimeoutMs: 20000,
+  ddgsSearchTimeoutMs: 20000,
+  // One search per entry; later entries are retries. DDGS "auto" can drop in-flight engines when
+  // another engine errors first, and single engines are often rate-limited, so retries rotate
+  // through explicit pairs of the most consistently reachable engines.
+  ddgsBackendAttempts: ['auto', 'brave', 'mojeek', 'yahoo', 'grokipedia', 'wikipedia'],
   passageTargetChars: 420,
   excerptChars: 640,
   contextTopK: 4,

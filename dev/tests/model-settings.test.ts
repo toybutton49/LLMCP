@@ -13,7 +13,7 @@ import {
   buildRouterPreset, ensureLlamaRouter, hasManagedRouter, stopManagedRouterAsync, stopRouterChildProcess
 } from '../../server/llamacpp/llamaRouter';
 import { stopLlamaChildProcess } from '../../server/llamacpp/processLifecycle';
-import type { DiscoveredGgufFile } from '../../server/db/cryptoAndModels';
+import type { DiscoveredGgufFile } from '../../server/db/modelScanner';
 import { registerNativeAndQueryRoutes } from '../../server/routes/nativeAndQueryRoutes';
 
 type ConfigRouteHandler = (

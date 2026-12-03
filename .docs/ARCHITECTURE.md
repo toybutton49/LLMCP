@@ -71,8 +71,9 @@ the latest user message.
 When Web Search is off, `web_search` is omitted from that chat's prompt and
 model tool definitions, and the UI does not offer **Verify with web**. This
 does not disable direct web-tool API endpoints or other chats. When a search
-actually runs, its queries are sent to DuckDuckGo and Bing and selected result
-pages may also be contacted. Missing or failing required embedding models are
+actually runs, its queries are sent through the local DDGS MCP server
+(`ddgs mcp`, a stdio child process started on first use), which queries
+public search engines; selected result pages may also be contacted. Missing or failing required embedding models are
 reported rather than silently replaced by keyword-only retrieval.
 
 ## Context and memory
@@ -95,10 +96,10 @@ reported rather than silently replaced by keyword-only retrieval.
 - Memory records use CUID identities. Long turns are chunked with overlap;
   aborted or diagnostic turns are excluded. The default vector size is 768,
   with 512, 256, 128, and 64 also selectable in **Settings > Memory**.
-- In **Memory > Probe & Query**, **By meaning** calls
+- In **Memory > Search**, **By meaning** calls
   `POST /api/memory/probe` and requires the selected Nomic model. **Exact
   text** calls `POST /api/local-db/query` to inspect workspace records.
-  **Memory > Directives > Re-index everything** re-embeds the stored records
+  **Memory > Instructions > Refresh Memory Search** rebuilds the searchable index
   and reports progress.
 - Records whose source chats or directives are deleted are retained in vector
   storage rather than removed. A deleted chat's detached records can still be
@@ -136,8 +137,7 @@ context, memory, inference, and storage modules support active workflows.
    runtime telemetry.
 8. **Storage** (`src/orchestrators/storageOrchestrator.ts`): creates and
    parses workspace snapshots. The server is the source of truth for workspace
-   data, persists it in a local JSON database, and handles encrypted snapshot
-   routes.
+   data and persists it in a local JSON database.
 9. **Logging** (`src/orchestrators/loggingOrchestrator.ts`): client-side
     structured log buffer; the server has a separate bounded runtime log at
     `/api/logs`.
@@ -148,6 +148,30 @@ The server is the workspace source of truth. By default, the workspace is
 `.local-data/llmcp-db.json`, with a settings sidecar. Browser pages hydrate
 from the server, and revision-guarded sync rejects stale writes.
 
+The data files have distinct jobs:
+
+- `llmcp-db.json` is the authoritative workspace store for sessions, chat
+  messages, and active directive/memory records. It also carries a compatibility
+  copy of settings for snapshots and exports.
+- `llmcp-db.json.settings.json` is the authoritative settings sidecar for
+  engine/model configuration, embedding configuration, and durable UI
+  preferences. On load, this sidecar wins over the settings copy in the main
+  workspace file.
+- `octo-vector-db.json` is the semantic search index. It stores vectors,
+  source record identity, and retrieval metadata derived from directives,
+  conversations, and archived context. It is not a replacement for the
+  editable source records in the workspace store.
+- `turn-traces.json` stores bounded pipeline execution traces used by
+  debugging and analytics.
+
+There is no third, standalone "memory database": memory records live in the
+workspace store, while their embeddings and vector-search metadata live in
+the vector store. A single physical database engine could eventually own all
+of these as separate tables, but merging the logical records and derived
+index into one table would make re-indexing, backups, snapshots, and failure
+recovery less reliable. The current split keeps authoritative user data
+separate from a rebuildable semantic index and operational traces.
+
 The vector store is a separate file: `LLMCP_VECTOR_DB_PATH` if set, otherwise
 `octo-vector-db.json` beside the base `LOCAL_DB_PATH` (default `.local-data`).
 Changing the database location in Settings does not automatically move this
@@ -155,9 +179,8 @@ vector path. Turn traces are stored beside the selected workspace database.
 Vector files use two-space-indented JSON. Existing compact files remain
 readable and are formatted on their next write.
 
-Plain and encrypted workspace snapshots omit vectors, traces, and model
-weights; deleted-chat vectors cannot be rebuilt from a workspace snapshot.
-The vault lock does not encrypt live files. See
+Workspace snapshots are plain JSON and omit vectors, traces, and model weights;
+deleted-chat vectors cannot be rebuilt from a workspace snapshot. See
 [backup and restore](./SETUP_AND_MAINTENANCE.md#backup-and-restore).
 
 The developer [user-data wipe](../dev/wipe-data.ts) removes workspace data,
@@ -183,7 +206,6 @@ The main handlers are registered by `server.ts` and `server/routes/`:
 | `GET`, `POST` | `/api/memory/reindex` | Re-index progress and start. |
 | `GET` | `/api/local-db` | Workspace hydration. |
 | `POST` | `/api/local-db/sync`, `/api/local-db/query`, `/api/local-db/reset` | Revision-guarded sync, exact queries, and reset. |
-| `POST` | `/api/local-db/encrypt-export`, `/api/local-db/decrypt-import` | Encrypted workspace snapshot export and restore. |
 | `GET` | `/api/tools/registry`, `/api/tts/status`, `/api/logs`, `/api/logs/stream` | Tool registry, speech status, and runtime logs. |
 | `POST` | `/api/tools/call`, `/api/tools/execute`, `/api/tts/scan`, `/api/tts/speak`, `/api/logs/client` | Tool dispatch, speech, and client log entries. |
 

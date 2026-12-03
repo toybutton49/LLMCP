@@ -56,7 +56,7 @@ test('new chats default web search on and restore preserves on/off prompt gating
 test('server web permission honors request, saved choice, then default', () => {
   const session = orchestrator.chatOrchestrator.createFreshDefaultSession('test-model');
   const db: LocalDatabaseSchema = {
-    schemaVersion: 9, vaultMasterHash: null, vaultLocked: false,
+    schemaVersion: 9,
     uiState: normalizeUiState(null), memories: [], messagesBySession: {},
     memoryEmbeddingConfig: DEFAULT_MEMORY_EMBEDDING_CONFIG,
     sessions: [session],
@@ -64,7 +64,7 @@ test('server web permission honors request, saved choice, then default', () => {
       activeProviderId: 'llamacpp', activeModelId: 'test-model', llamaCppBaseUrl: 'http://127.0.0.1:8080',
       defaultTemperature: 0.3, topP: 0.9, maxTokens: 512, repeatPenalty: 1.1,
       customGgufModels: [], preferredLocalPort: 3000,
-      accentTheme: 'copper', uiDensity: 'comfortable', branding: DEFAULT_BRANDING
+      branding: DEFAULT_BRANDING
     }
   };
   const normalize = (body: Record<string, unknown>) =>

@@ -6,7 +6,6 @@ import http from 'node:http';
 import express, { type Express } from 'express';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { serverLogger } from '../../server/config/logger';
 import { executeModelToolCallOnServer, performBuiltInWebGrounding } from '../../server/routes/chatToolEnricher';
 import { registerWebAndAgentToolRoutes } from '../../server/tools/mcpAndAgentRoutes';
 import { registerWorkspaceRoutes } from '../../server/routes/workspaceRoutes';
@@ -130,12 +129,10 @@ test('web endpoints report upstream failures instead of substituting local conte
     return new Response('unavailable', { status: 503 });
   });
   const callRoute = createRouteHarness();
-  const search = await callRoute('/api/tools/web-search', { query: 'example' });
+  const search = await callRoute('/api/tools/web-search', { query: 'provider-down' });
   assert.equal(search.statusCode, 500);
-  assert.ok(String((search.body as { error: string }).error).includes('All web search providers failed'));
-  assert.equal(requestedUrls.length, 2);
-  assert.ok(requestedUrls.some((url) => url.includes('html.duckduckgo.com')));
-  assert.ok(requestedUrls.some((url) => url.includes('bing.com/search')));
+  assert.ok(String((search.body as { error: string }).error).includes('No results found.'));
+  assert.equal(requestedUrls.length, 0, 'a failed DDGS search must not fall back to scraping another provider');
 
   requestedUrls.length = 0;
   const context = await callRoute('/api/tools/web-context', {
@@ -146,16 +143,10 @@ test('web endpoints report upstream failures instead of substituting local conte
   assert.deepEqual(requestedUrls, ['https://example.com/']);
 });
 
-test('web search permits a successful provider with no results', async (t) => {
-  const warnings = t.mock.method(serverLogger, 'warn');
-  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) =>
-    String(input).includes('bing.com/search')
-      ? new Response('<rss><channel></channel></rss>')
-      : new Response('unavailable', { status: 503 }));
+test('web search permits a successful provider with no results', async () => {
   const response = await createRouteHarness()('/api/tools/web-search', { query: 'example' });
   assert.equal(response.statusCode, 200);
   assert.deepEqual((response.body as { results: unknown[] }).results, []);
-  assert.ok(warnings.mock.calls.some((call) => call.arguments[1] === 'Some web search providers failed.'));
   await assert.rejects(performBuiltInWebGrounding('example'), (error: Error) =>
     error.message.includes('No web passages were available for verification.'));
 });
@@ -163,11 +154,6 @@ test('web search permits a successful provider with no results', async (t) => {
 test('web endpoints return provider results and explicitly requested page content', async (t) => {
   t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
     const url = String(input);
-    if (url.includes('bing.com/search')) {
-      return new Response('<rss><channel><item><title>Example finding</title>' +
-        '<link>https://example.com/article</link><description>Example finding details</description>' +
-        '</item></channel></rss>');
-    }
     if (url === 'https://example.com/article') {
       return Response.json({ content: 'Example finding details are available on this page.' });
     }
@@ -179,7 +165,7 @@ test('web endpoints return provider results and explicitly requested page conten
   const results = (search.body as { results: Array<{ url: string; source: string }> }).results;
   assert.equal(results.length, 1);
   assert.equal(results[0].url, 'https://example.com/article');
-  assert.equal(results[0].source, 'live-web');
+  assert.equal(results[0].source, 'ddgs');
 
   const context = await callRoute('/api/tools/web-context', {
     query: 'example finding', urls: ['https://example.com/article']
@@ -232,8 +218,7 @@ test('workspace routes preserve embedding selection, do not register removed doc
     '/api/engine/ttl',
     '/api/local-db/query',
     '/api/native/load',
-    '/api/native/model-configs',
-    '/api/local-auth/verify'
+    '/api/native/model-configs'
   ]) {
     const res = await fetch(`${base}${endpoint}`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]'
@@ -315,6 +300,16 @@ test('runtime telemetry, memory scanner, streaming reasoning toggle, and multi-t
     extractDiamondMemoryCandidate('According to my Sapphire Labs invoice #9842 and memory directive, state the project codename and calculate 1250 * 1.08.'),
     null
   );
+  assert.equal(
+    extractDiamondMemoryCandidate('Recall the CEDAR BASKET standing directive and verified scope, but do not web-search.'),
+    null,
+    'recalling an existing directive is not a new directive'
+  );
+  assert.equal(
+    extractDiamondMemoryCandidate('Use memory_probe to reconcile the CEDAR BASKET project across chats. Do not web-search.'),
+    null,
+    'asking for a memory probe is not a memory rule'
+  );
   assert.ok(extractDiamondMemoryCandidate('Remember that this repo uses strict TypeScript without regular expressions.'));
   for (const question of [
     'Search your memory: what project codename and launch city did I give you at the very start of this chat? Cite the memory records you used.',
@@ -343,6 +338,20 @@ test('runtime telemetry, memory scanner, streaming reasoning toggle, and multi-t
       { pluginId: 'web_search', pluginName: 'Web Search', inputSummary: 'first', outputSummary: '[News] First\nhttps://example.com/1', durationMs: 10 },
       { pluginId: 'web_fetch', pluginName: 'Web Fetch', inputSummary: 'https://example.com/2', outputSummary: '   ', durationMs: 10 }
     ]
+  });
+
+  test('memory extraction recognizes durable language and rejects ordinary task requests', () => {
+    const durable = extractDiamondMemoryCandidate('From now on, use metric units in every answer.');
+    assert.ok(durable);
+    assert.equal(durable.candidate.promptType, 'user');
+    assert.ok(durable.candidate.fact.toLowerCase().includes('metric'));
+    for (const prompt of [
+      'Write the full SQL schema for this application.',
+      'Can you explain the database architecture?',
+      'Create a project plan for the repository.'
+    ]) {
+      assert.equal(extractDiamondMemoryCandidate(prompt), null, prompt);
+    }
   });
   assert.equal(grounding.sources.length, 2);
 });

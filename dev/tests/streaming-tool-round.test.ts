@@ -6,8 +6,15 @@ import { buildRuntimeToolSchemas } from '../../src/tools';
 import { MEMORY_PROBE_TOOL_SCHEMA } from '../../src/tools/memoryProbeSystemTool';
 import { toLlamaCppTools } from '../../server/llamacpp/llamaCppEngine';
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
-import { normalizeChatGenerationParams, buildRoundUnifiedSystemPrompt } from '../../server/routes/chatRequestHelpers';
+import { normalizeChatGenerationParams, buildRoundUnifiedSystemPrompt, shouldRetryExplicitCalculatorRequest } from '../../server/routes/chatRequestHelpers';
 import { ensureLocalDb } from '../../server/db/localDatabase';
+
+test('explicit calculator wording requires one enforced tool-use retry', () => {
+  assert.equal(shouldRetryExplicitCalculatorRequest('Use precision_calculator for 2 * 3.', false, false, 1, 4), true);
+  assert.equal(shouldRetryExplicitCalculatorRequest('Use precision_calculator for 2 * 3.', true, false, 1, 4), false);
+  assert.equal(shouldRetryExplicitCalculatorRequest('Use precision_calculator for 2 * 3.', false, true, 1, 4), false);
+  assert.equal(shouldRetryExplicitCalculatorRequest('Explain calculator design.', false, false, 1, 4), false);
+});
 
 test('complete memory calls run concurrently with reasoning; fragmented calls wait for complete JSON', { timeout: 5000 }, async (t) => {
   const started: string[] = [];
@@ -86,6 +93,11 @@ test('tool rounds reject unauthorized or changed calls, bound fan-out, deduplica
   failed.start(clock);
   await failed.settle();
   await assert.rejects(failed.finish([clock]), (error: Error) => error.message === 'retrieval unavailable');
+  const practicalFanOut = new StreamingToolRound(new Set(['system_context']), new Set(), async (call) => call.id);
+  const practicalCalls = Array.from({ length: 8 }, (_, index) =>
+    ({ id: `p${index}`, name: 'system_context', arguments: JSON.stringify({ index }) }));
+  assert.equal((await practicalFanOut.finish(practicalCalls)).length, 8,
+    'real multi-step research and budget plans can use more than four independent tools');
   const bounded = new StreamingToolRound(new Set(['system_context']), new Set(), async () => 'clock');
   const many = Array.from({ length: GENERATION_DEFAULTS.maxToolCallsPerRound + 1 }, (_, index) =>
     ({ id: `c${index}`, name: 'system_context', arguments: JSON.stringify({ index }) }));
@@ -105,12 +117,26 @@ test('selected reasoning and exact context/output/thinking caps reach the model 
   assert.deepEqual(buildRuntimeToolSchemas(false).map((tool) => tool.name), ['system_context', 'precision_calculator']);
   const prompt = buildRoundUnifiedSystemPrompt({
     gen, preparedSystemPrompt: '', toolInvocations: [], includeSystemTools: true,
-    compactedSummary: '', generationTokens: 512, contextWindowTokens: 8192, activeContextBudgetTokens: 6144, startMs: 0
+    compactedSummary: '', generationTokens: 512, contextWindowTokens: 8192, activeContextBudgetTokens: 6144,
+    contextPressure: {
+      usedTokens: 5529,
+      rawUsedTokens: 7120,
+      usedPercent: 86.9,
+      thresholdPercent: 90,
+      pressure: 'normal',
+      pressureAdjusted: true,
+      compactedMessageCount: 7
+    },
+    startMs: 0
   });
   assert.ok(prompt.includes('context window is 8192 tokens'));
   assert.ok(prompt.includes('active context budget this round is 6144 tokens'));
   assert.ok(prompt.includes('at most 512 tokens in total'));
   assert.ok(prompt.includes('Reasoning is capped at 332 tokens'));
   assert.ok(prompt.includes('at least 180 tokens'));
+  assert.ok(prompt.includes('Measured context pressure before generation: 5529 used tokens (86.9%)'));
+  assert.ok(prompt.includes('pressure is normal with a 90% threshold'));
+  assert.ok(prompt.includes('7 older message(s)'));
+  assert.ok(prompt.includes('active prompt budget was reduced'));
   assert.ok(prompt.includes('complete, condensed answer'));
 });

@@ -38,6 +38,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   const draftTokens = inputPrompt.trim() ? estimateTokenCount(inputPrompt) : 0;
   const combinedContextTokens = sessionUsedTokens + draftTokens;
   const safeMaxContext = Math.max(HARDWARE_DEFAULTS.minContextSize, maxContextTokens);
+  const displayedContextTokens = Math.min(combinedContextTokens, safeMaxContext);
+  const contextOverflowTokens = Math.max(0, combinedContextTokens - safeMaxContext);
   const contextUsedPct = Math.min(100, Math.round((combinedContextTokens / safeMaxContext) * 1000) / 10);
   const isHighContextPressure =
     (combinedContextTokens / safeMaxContext) * 100 >= TELEMETRY_DEFAULTS.contextPressureThresholdPercent;
@@ -46,12 +48,12 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(220, Math.max(72, el.scrollHeight))}px`;
+    el.style.height = `${Math.min(180, Math.max(64, el.scrollHeight))}px`;
   }, [inputPrompt]);
 
   return (
     <div className="chat-composer-safe-area px-4 sm:px-6 py-3 border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shrink-0">
-      <form onSubmit={onSubmitPrompt} className="max-w-5xl mx-auto">
+      <form onSubmit={onSubmitPrompt} className="max-w-4xl mx-auto">
         <div
           data-testid="structured-json-composer"
           data-schema-version="2.0"
@@ -72,7 +74,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                   }
                 }
               }}
-              placeholder="Message Octopus... (Shift+Enter for newline)"
+              placeholder="Message Octopus... (Shift+Enter for a new line)"
               aria-label="Prompt input"
               title={DIRECTIVE_TEXT.composerHint}
               className="w-full px-1 py-1 text-base sm:text-sm bg-transparent text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none resize-none leading-relaxed max-h-56 overflow-y-auto"
@@ -93,10 +95,10 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 data-testid="composer-context-meter"
                 title={
                   isHighContextPressure
-                    ? `Context pressure >= ${TELEMETRY_DEFAULTS.contextPressureThresholdPercent}% (${combinedContextTokens.toLocaleString()} / ${safeMaxContext.toLocaleString()} tokens). Older turns will compact and index via Nomic.`
+                    ? `The chat is using ${contextUsedPct}% of its available context. Older turns will be saved for later recall.`
                     : contextTrimmed
-                    ? `Context compacted: oldest turns were trimmed from the active window and indexed to the vector DB via Nomic. Active context: ${combinedContextTokens.toLocaleString()} / ${safeMaxContext.toLocaleString()} tokens (${contextUsedPct}%).`
-                    : `Estimated active context: ${combinedContextTokens.toLocaleString()} / ${safeMaxContext.toLocaleString()} tokens (${contextUsedPct}%).`
+                    ? `Older turns were saved for later recall to keep this chat responsive. Active context: ${combinedContextTokens.toLocaleString()} / ${safeMaxContext.toLocaleString()} tokens.`
+                    : `Estimated context used: ${combinedContextTokens.toLocaleString()} / ${safeMaxContext.toLocaleString()} tokens (${contextUsedPct}%).${contextOverflowTokens > 0 ? ` This draft is ${contextOverflowTokens.toLocaleString()} tokens too long and should be split up.` : ''}`
                 }
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs tabular-nums border select-none ${
                   isHighContextPressure
@@ -108,13 +110,17 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               >
                 <Gauge className="w-3 h-3 shrink-0" />
                 <span>
-                  {combinedContextTokens.toLocaleString()} / {safeMaxContext.toLocaleString()} ({contextUsedPct}%)
+                  {displayedContextTokens.toLocaleString()} / {safeMaxContext.toLocaleString()} ({contextUsedPct}%)
                 </span>
               </div>
               {isStreaming && onStopStreaming ? (
                 <button
+                  key="stop"
                   type="button"
-                  onClick={onStopStreaming}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    onStopStreaming();
+                  }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-600 hover:bg-rose-500 text-white transition-colors shadow-xs cursor-pointer"
                 >
                   <Square className="w-3 h-3 fill-current" />
@@ -122,10 +128,11 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 </button>
               ) : (
                 <button
+                  key="send"
                   type="submit"
                   disabled={!inputPrompt.trim() || isPreparing || busyInOtherChat}
                   aria-label="Send prompt"
-                  title={busyInOtherChat ? 'Another chat is responding. Wait for it to finish or press Stop there.' : undefined}
+                  title={busyInOtherChat ? 'Another chat is still replying. Wait for it to finish or stop that response.' : undefined}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-accent text-zinc-950 disabled:opacity-40 disabled:pointer-events-none transition-all shadow-xs cursor-pointer"
                 >
                   <span>{busyInOtherChat ? 'Busy elsewhere' : 'Send'}</span>
@@ -134,6 +141,16 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               )}
             </div>
           </div>
+          {contextOverflowTokens > 0 && (
+            <p role="alert" className="w-full text-[0.75rem] text-rose-600 dark:text-rose-300">
+              This draft is {contextOverflowTokens.toLocaleString()} tokens too long. Split it into smaller messages before sending.
+            </p>
+          )}
+          {busyInOtherChat && (
+            <p role="status" className="w-full text-[0.75rem] text-zinc-600 dark:text-zinc-300">
+              Another chat is still replying. Your draft is safe here; wait for that response to finish or stop it.
+            </p>
+          )}
         </div>
       </form>
     </div>

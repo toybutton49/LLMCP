@@ -5,7 +5,7 @@ import {
   INITIAL_SESSIONS,
   INITIAL_MEMORIES
 } from '../data/seedData';
-import { WorkspaceBranding, MemoryEmbeddingConfig, MemoryFactInput, WorkbenchAccentId, UiDensityId } from '../utils/workspaceTypes';
+import { WorkspaceBranding, MemoryEmbeddingConfig, MemoryFactInput } from '../utils/workspaceTypes';
 import {
   GENERATION_DEFAULTS, HARDWARE_DEFAULTS, RUNTIME_DEFAULTS, TTS_DEFAULTS,
   createDefaultMemoryEmbeddingConfig
@@ -18,7 +18,6 @@ export interface WorkspaceSnapshot {
   activeSessionId?: string;
   activeTab?: string;
   sidebarCollapsed?: boolean;
-  darkMode?: boolean;
   branding: WorkspaceBranding;
   engineSettings: {
     activeProviderId: 'llamacpp';
@@ -38,8 +37,6 @@ export interface WorkspaceSnapshot {
     contextSize?: number;
     modelConfigs?: Record<string, { contextSize?: number }>;
     preferredLocalPort?: number;
-    accentTheme: WorkbenchAccentId;
-    uiDensity: UiDensityId;
   };
   memoryEmbeddingConfig: MemoryEmbeddingConfig;
   sessions: WorkspaceSession[];
@@ -57,10 +54,7 @@ export class StorageOrchestrator {
   public readonly suctionCups = [
     'GET /api/local-db',
     'POST /api/local-db/sync',
-    'POST /api/local-db/reset',
-    'POST /api/local-db/encrypt-export',
-    'POST /api/local-db/decrypt-import',
-    'POST /api/local-auth/verify'
+    'POST /api/local-db/reset'
   ];
 
   public createFreshInstallSnapshot(): WorkspaceSnapshot {
@@ -97,8 +91,6 @@ export class StorageOrchestrator {
         ttsSpeed: TTS_DEFAULTS.speed,
         contextSize: HARDWARE_DEFAULTS.contextSize,
         preferredLocalPort: RUNTIME_DEFAULTS.uiPort,
-        accentTheme: 'copper',
-        uiDensity: 'comfortable'
       },
       memoryEmbeddingConfig: createDefaultMemoryEmbeddingConfig(),
       sessions: [cleanSession],

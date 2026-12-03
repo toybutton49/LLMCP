@@ -1,3 +1,3 @@
-// Barrel re-export for Local Database Persistence and Vault Cryptography
-export * from './server/db/cryptoAndModels';
+// Barrel re-export for Local Database Persistence and Model Discovery
+export * from './server/db/modelScanner';
 export * from './server/db/localDatabase';

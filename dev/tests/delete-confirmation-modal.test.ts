@@ -57,18 +57,13 @@ test('Delete Confirmation Modal: Integrated into active application delete and c
     },
     {
       fileRelPath: 'src/components/memory/MemoryCard.tsx',
-      titleKeyword: 'Delete Directive?',
-      descriptionKeyword: 'Are you sure you want to delete this memory directive?'
+      titleKeyword: 'Delete Instruction?',
+      descriptionKeyword: 'Remove this saved instruction?'
     },
     {
       fileRelPath: 'src/components/analytics/RuntimeLogsPanel.tsx',
-      titleKeyword: 'Clear Runtime Logs?',
-      descriptionKeyword: 'Are you sure you want to clear all runtime event logs?'
-    },
-    {
-      fileRelPath: 'src/components/orchestrator/OrchestratorSettingsSection.tsx',
-      titleKeyword: 'Clear Execution Traces?',
-      descriptionKeyword: 'Are you sure you want to clear execution trace history?'
+      titleKeyword: 'Clear Recent Activity?',
+      descriptionKeyword: 'This clears the recent activity shown here.'
     }
   ];
 

@@ -118,13 +118,13 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
       data-schema-version="1.0"
       className={`group rounded-lg border transition-colors overflow-hidden ${
         isUser
-          ? 'bg-zinc-900 border-zinc-800 text-stone-100 ml-auto max-w-5xl'
-          : 'bg-white dark:bg-zinc-900/90 border-stone-200 dark:border-zinc-800 text-zinc-900 dark:text-stone-100 max-w-5xl'
+          ? 'bg-zinc-900 border-zinc-800 text-stone-100 ml-auto max-w-3xl'
+          : 'bg-white dark:bg-zinc-900/90 border-stone-200 dark:border-zinc-800 text-zinc-900 dark:text-stone-100 max-w-4xl'
       }`}
     >
       {/* Message Header Bar */}
       <div
-        className={`flex items-center justify-between gap-2 px-4 py-2 border-b text-xs tabular-nums ${
+        className={`flex items-center justify-between gap-2 px-3 py-1.5 border-b text-xs tabular-nums ${
           isUser
             ? 'bg-zinc-950/70 border-zinc-800/80 text-zinc-400'
             : 'bg-stone-50 dark:bg-zinc-950/70 border-stone-200 dark:border-zinc-800/90 text-zinc-500 dark:text-zinc-400'
@@ -144,8 +144,11 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
             {isUser ? 'Prompt' : message.modelId || 'Built-in server'}
           </span>
           {!isUser && (
-            <span className="text-xs text-zinc-500 hidden sm:inline tabular-nums">
-              · {(responseEnvelope?.metrics.tokens || 0).toLocaleString()} tok
+            <span
+              className="text-xs text-zinc-500 hidden sm:inline tabular-nums"
+              title="Total tokens used to produce this reply, including thinking that may not appear in the answer."
+            >
+              · {(responseEnvelope?.metrics.tokens || 0).toLocaleString()} gen tok
               {message.latencyMs ? ` · ${message.latencyMs.toLocaleString()} ms` : ''}
               {tokPerSec ? ` · ${tokPerSec} tok/s` : ''}
             </span>
@@ -241,7 +244,7 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
               type="button"
               onClick={() => onSaveMemory(message)}
               className="p-1 rounded text-zinc-400 hover:text-accent hover:bg-zinc-200/60 dark:hover:bg-zinc-800 cursor-pointer"
-              title="Save this response to Memory"
+              title="Save this response as remembered information"
             >
               <BookmarkPlus className="w-3 h-3" />
             </button>
@@ -252,7 +255,7 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
               type="button"
               onClick={() => onFork(message.id)}
               className="p-1 rounded text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 cursor-pointer"
-              title="Branch conversation from here"
+              title="Start a new chat from this point"
             >
               <GitBranch className="w-3 h-3" />
             </button>
@@ -276,7 +279,7 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
           role="status"
           aria-live="polite"
           data-testid="assistant-live-status"
-          className="flex items-center gap-1.5 px-4 py-1.5 border-b border-stone-200 dark:border-zinc-800/90 bg-accent/5 text-[0.75rem] font-mono text-zinc-600 dark:text-zinc-300"
+          className="flex items-center gap-1.5 px-3 py-1.5 border-b border-stone-200 dark:border-zinc-800/90 bg-accent/5 text-[0.75rem] font-mono text-zinc-600 dark:text-zinc-300"
         >
           <Loader2 className="w-3 h-3 animate-spin text-accent shrink-0" />
           <span className="truncate">{liveStatus}</span>
@@ -304,7 +307,7 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
       )}
 
       {/* Main Message Body: Inline Editor or Human-Readable Markdown */}
-      <div className="p-3 sm:p-4">
+      <div className="p-3">
         {!isUser && !isEditing && (
           <SourceVerificationDrawer
             message={message}
@@ -368,11 +371,18 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
           </div>
         ) : (
           <div className="text-[0.8125rem] leading-relaxed">
-            <MarkdownContent
-              content={
-                cleanContent || (isStreaming ? 'Generating response...' : '')
-              }
-            />
+            {isUser ? (
+              <p
+                data-testid="literal-user-prompt"
+                className="whitespace-pre-wrap break-words"
+              >
+                {cleanContent}
+              </p>
+            ) : (
+              <MarkdownContent
+                content={cleanContent || (isStreaming ? 'Generating response...' : '')}
+              />
+            )}
             {!isUser && !isStreaming && message.truncated && (
               <p
                 role="note"

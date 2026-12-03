@@ -31,7 +31,8 @@ export function useAppHandlers(
   const commitAddMemory = useCallback(
     (memInput: Omit<MemoryFactInput, 'id'>) => {
       ws.setMemories((prev) => orchestrator.memoryOrchestrator.addMemory(prev, memInput));
-      ws.setStatusNotice(`Saved rule "${memInput.key}" to Persistent Memory.`, 'success');
+      const label = memInput.category === 'reference' ? 'reference' : 'rule';
+      ws.setStatusNotice(`Saved ${label} "${memInput.key}" for future chats.`, 'success');
     },
     [ws]
   );
@@ -77,7 +78,7 @@ export function useAppHandlers(
       ws.setMemories((prev) =>
         orchestrator.memoryOrchestrator.updateMemory(prev, id, updates)
       );
-      ws.setStatusNotice('Memory rule updated.', 'success');
+      ws.setStatusNotice('Saved instruction updated.', 'success');
     },
     [ws]
   );
@@ -92,7 +93,7 @@ export function useAppHandlers(
   const handleDeleteMemory = useCallback(
     (id: string) => {
       ws.setMemories((prev) => orchestrator.memoryOrchestrator.deleteMemory(prev, id));
-      ws.setStatusNotice('Memory rule deleted.', 'success');
+      ws.setStatusNotice('Saved instruction removed.', 'success');
     },
     [ws]
   );
@@ -100,7 +101,7 @@ export function useAppHandlers(
   const handleImportMemories = useCallback(
     (imported: MemoryFactInput[]) => {
       ws.setMemories(imported);
-      ws.setStatusNotice(`Imported ${imported.length} directive(s) into Persistent Memory.`, 'success');
+      ws.setStatusNotice(`Imported ${imported.length} saved instruction(s).`, 'success');
     },
     [ws]
   );
@@ -122,9 +123,7 @@ export function useAppHandlers(
         reasoningEffort: ws.reasoningEffort,
         thinkingBudget: ws.thinkingBudget,
         modelTtlSeconds: ws.modelTtlSeconds,
-        contextSize: ws.maxContextTokens,
-        accentTheme: ws.accentTheme,
-        uiDensity: ws.uiDensity
+        contextSize: ws.maxContextTokens
       },
       memoryEmbeddingConfig: ws.memoryEmbeddingConfig,
       sessions: ws.sessions,
@@ -140,7 +139,7 @@ export function useAppHandlers(
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    ws.setStatusNotice('Exported local database snapshot (.json).', 'success');
+    ws.setStatusNotice('Workspace backup exported as JSON.', 'success');
   }, [ws]);
 
   const handleImportWorkspaceJson = useCallback(
@@ -171,8 +170,6 @@ export function useAppHandlers(
         const importedCfg = parsed.engineSettings.modelConfigs?.[parsed.engineSettings.activeModelId || ''] ?? Object.values(parsed.engineSettings.modelConfigs || {})[0];
         const importedContextSize = parsed.engineSettings.contextSize ?? importedCfg?.contextSize;
         if (typeof importedContextSize === 'number' && Number.isFinite(importedContextSize)) ws.setMaxContextTokens(importedContextSize);
-        if (parsed.engineSettings.accentTheme) ws.setAccentTheme(parsed.engineSettings.accentTheme);
-        if (parsed.engineSettings.uiDensity) ws.setUiDensity(parsed.engineSettings.uiDensity);
       }
       const importedEmbeddingConfig = readMemoryEmbeddingConfigSource(parsed as Record<string, unknown>);
       if (importedEmbeddingConfig && typeof importedEmbeddingConfig === 'object' && !Array.isArray(importedEmbeddingConfig)) {
@@ -194,7 +191,7 @@ export function useAppHandlers(
         ws.setMessagesBySession(parsed.messagesBySession);
       }
       if (Array.isArray(parsed.memories)) ws.setMemories(parsed.memories);
-      ws.setStatusNotice('Imported local database snapshot.', 'success');
+      ws.setStatusNotice('Workspace backup imported.', 'success');
     },
     [ws]
   );

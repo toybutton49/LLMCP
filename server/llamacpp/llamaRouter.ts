@@ -8,7 +8,7 @@ import { HARDWARE_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { resolveLlamaServerBinary } from './llamaCppTtl';
 import { stopLlamaChildProcess } from './processLifecycle';
 import { getModelComparisonStem } from '../../src/utils/modelIdResolver';
-import type { DiscoveredGgufFile } from '../db/cryptoAndModels';
+import type { DiscoveredGgufFile } from '../db/modelScanner';
 import {
   resolveModelConfig,
   type LlamaCppModelConfig

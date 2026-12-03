@@ -107,9 +107,28 @@ test('existing router is discovered without ownership and loads only the request
   assert.ok(before.embeddingModels.some((id) => id.includes('nomic-embed')));
   assert.equal(await loadRouterModel(base, 'Qwen3.5-4B-Q4_K_M'), 'Qwen3.5-4B-Q4_K_M');
   assert.equal(loads, 1);
-  assert.deepEqual((await discoverInstalledModels(db)).liveChatModels, ['Qwen3.5-4B-Q4_K_M']);
+  const liveDiscovery = await discoverInstalledModels(db);
+  assert.deepEqual(liveDiscovery.liveChatModels, ['Qwen3.5-4B-Q4_K_M']);
   await assert.rejects(loadRouterModel(base, 'missing-model'), (error: Error) => error.message.includes('not available in LLMCP'));
   assert.equal(loads, 1);
+});
+
+test('runtime model cache entries are not selectable when no GGUF exists on disk', async (t) => {
+  const modelDir = fs.mkdtempSync(path.join(process.cwd(), '.test-data', 'runtime-cache-only-'));
+  const previousModels = process.env.LLMCP_MODELS_DIR;
+  process.env.LLMCP_MODELS_DIR = modelDir;
+  t.after(() => {
+    if (previousModels === undefined) delete process.env.LLMCP_MODELS_DIR;
+    else process.env.LLMCP_MODELS_DIR = previousModels;
+    fs.rmSync(modelDir, { recursive: true, force: true });
+  });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    data: [{ id: 'cache-only-model', status: { value: 'loaded' } }]
+  }));
+  const db = structuredClone(ensureLocalDb());
+  const discovery = await discoverInstalledModels(db);
+  assert.deepEqual(discovery.liveChatModels, ['cache-only-model']);
+  assert.deepEqual(discovery.ggufModels, []);
 });
 
 test('incompatible occupied port is reported without replacing its service', async (t) => {

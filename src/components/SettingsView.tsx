@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Activity, Cpu, HardDrive } from 'lucide-react';
 import type {
-  GlobalModelSettings, GlobalWorkflowSettings, LocalProviderId, WorkbenchAccentId, UiDensityId,
-  MemoryEmbeddingConfig
+  GlobalModelSettings, GlobalWorkflowSettings, LocalProviderId, MemoryEmbeddingConfig
 } from '../utils/workspaceTypes';
 import { deduplicateModelIds } from '../utils/modelIdResolver';
 import { DEFAULT_LLAMA_CPP_BASE_URL } from '../utils/endpointSecurity';
@@ -10,7 +9,7 @@ import { GENERATION_DEFAULTS, TTS_DEFAULTS } from '../data/runtimeDefaults';
 import { ProviderOption } from './ChatView';
 import { MemoryEmbeddingSettings } from './settings/MemoryEmbeddingSettings';
 import { LlamaCppEngineSettings } from './settings/LlamaCppEngineSettings';
-import { SecurityAndSnapshotsSettings } from './settings/SecurityAndSnapshotsSettings';
+import { DatabaseAndSnapshotsSettings } from './settings/DatabaseAndSnapshotsSettings';
 import { TtsModelSettings } from './settings/TtsModelSettings';
 import { OrchestratorSettingsSection } from './orchestrator/OrchestratorSettingsSection';
 import { saveWorkspaceSettings } from '../utils/workspaceRevision';
@@ -30,12 +29,8 @@ interface SettingsPayload {
   reasoningEffort?: 'low' | 'medium' | 'high';
   thinkingBudget?: number;
   modelTtlSeconds?: number;
-  accentTheme: WorkbenchAccentId;
-  uiDensity: UiDensityId;
   customGgufModels: string[];
   memoryEmbeddingConfig: MemoryEmbeddingConfig;
-  hasMasterPassphrase?: boolean;
-  vaultLocked?: boolean;
   storagePath: string;
   databaseFilePath?: string;
 }
@@ -49,12 +44,6 @@ interface SettingsViewProps {
   modelTtlSeconds?: number;
   onUpdateModelTtl?: (seconds: number) => void;
   memoryEmbeddingConfig: MemoryEmbeddingConfig;
-  darkMode: boolean;
-  onToggleDarkMode: () => void;
-  accentTheme: WorkbenchAccentId;
-  onSelectAccentTheme: (accent: WorkbenchAccentId) => void;
-  uiDensity: UiDensityId;
-  onSelectUiDensity: (density: UiDensityId) => void;
   onSelectGlobalProviderAndModel: (
     providerId: LocalProviderId,
     modelId: string,
@@ -65,14 +54,9 @@ interface SettingsViewProps {
   onRefreshProviders: () => void;
   onExportWorkspaceJson: () => void;
   onImportWorkspaceJson: (jsonText: string) => void;
-  onRestoreEncryptedWorkspace: (envelope: unknown, passphrase: string) => Promise<void>;
-  onExportEncryptedWorkspace: (passphrase: string) => Promise<unknown>;
   ttsModelId?: string;
   ttsVoice?: string;
   ttsSpeed?: number;
-  hasMasterPassphrase?: boolean;
-  vaultLocked?: boolean;
-  onVaultLockedChange?: (locked: boolean, hasPassphrase?: boolean) => void;
   onUpdateTtsSettings?: (updates: {
     ttsModelId?: string;
     ttsVoice?: string;
@@ -97,14 +81,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onRefreshProviders,
   onExportWorkspaceJson,
   onImportWorkspaceJson,
-  onRestoreEncryptedWorkspace,
-  onExportEncryptedWorkspace,
   ttsModelId = '',
   ttsVoice = TTS_DEFAULTS.voice,
   ttsSpeed = TTS_DEFAULTS.speed,
-  hasMasterPassphrase,
-  vaultLocked,
-  onVaultLockedChange,
   onUpdateTtsSettings
 }) => {
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>('model');
@@ -212,7 +191,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const categories: Array<{ id: SettingsCategory; label: string; icon: React.ReactNode }> = [
     { id: 'model', label: 'Model', icon: <Cpu className="w-4 h-4" /> },
     { id: 'memory', label: 'Memory', icon: <OctopusIcon className="w-4 h-4" /> },
-    { id: 'storage', label: 'Data & Security', icon: <HardDrive className="w-4 h-4" /> },
+    { id: 'storage', label: 'Data & Backups', icon: <HardDrive className="w-4 h-4" /> },
     { id: 'diagnostics', label: 'Diagnostics', icon: <Activity className="w-4 h-4" /> }
   ];
 
@@ -234,7 +213,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Settings
             </h1>
             <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-              Configure the local chat model, persistent memory embeddings, workspace storage, and diagnostics.
+              Choose a model, tune memory and replies, manage backups, and check the local system.
             </p>
           </div>
         </div>
@@ -310,20 +289,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         {activeCategory === 'storage' && (
-          <SecurityAndSnapshotsSettings
+          <DatabaseAndSnapshotsSettings
             storagePath={settingsData?.storagePath || '.local-data/llmcp-db.json'}
             databaseFilePath={settingsData?.databaseFilePath || '.local-data/llmcp-db.json'}
-            hasMasterPassphrase={hasMasterPassphrase ?? settingsData?.hasMasterPassphrase ?? false}
-            vaultLocked={vaultLocked ?? settingsData?.vaultLocked ?? false}
-            onVaultLockedChange={onVaultLockedChange}
             onSaveDatabasePath={(databaseFilePath) => handleSaveStoragePaths({ databaseFilePath })}
             onExportWorkspaceJson={onExportWorkspaceJson}
             onImportWorkspaceJson={onImportWorkspaceJson}
-            onExportEncryptedWorkspace={onExportEncryptedWorkspace}
-            onRestoreEncryptedWorkspace={async (envelope, passphrase) => {
-              await onRestoreEncryptedWorkspace(envelope, passphrase);
-              await fetchSettings();
-            }}
           />
         )}
 

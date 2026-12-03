@@ -1,12 +1,12 @@
-// Local Filesystem GGUF Model Scanner (Strictly ./models) & AES-256-GCM / PBKDF2 Cryptography
+// Local Filesystem GGUF Model Scanner (Strictly ./models)
 import fs from 'fs';
 import path from 'path';
-import crypto from 'crypto';
-import { deduplicateModelIds, isAuxiliaryOrEmbeddingModel, isNomicEmbeddingModel } from '../../src/utils/modelIdResolver';
+import { deduplicateExactModelIds, isAuxiliaryOrEmbeddingModel, isEmbeddingModelId, isNomicEmbeddingModel } from '../../src/utils/modelIdResolver';
 import { APP_ENV, ensureModelsDirectory, WORKSPACE_ROOT } from '../config/env';
 import { assertNotLfsPointer, classifyGgufRole, readGgufMetadata } from './ggufMetadata';
-import { SECURITY_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { serverLogger } from '../config/logger';
+
+const MAX_MODEL_SCAN_DEPTH = 4;
 
 export interface DiscoveredGgufFile {
   id: string;
@@ -80,7 +80,7 @@ export function scanLocalFilesystemModels(): {
   const visitedRealDirs = new Set<string>();
 
   const scanDirRecursive = (dirPath: string, depth: number) => {
-    if (depth > 2 || !fs.existsSync(dirPath)) return;
+    if (depth > MAX_MODEL_SCAN_DEPTH || !fs.existsSync(dirPath)) return;
     const realDir = resolveRealPathWithin(realPrimaryDir, dirPath);
     if (!realDir || visitedRealDirs.has(realDir)) return;
     visitedRealDirs.add(realDir);
@@ -139,13 +139,13 @@ export function scanLocalFilesystemModels(): {
         } else if (role === 'embedding') {
           nonChatIds.push(baseFile);
           embeddingFiles.push(entryRecord);
-        } else if (role === 'chat' || !isAuxiliaryOrEmbeddingModel(baseFile)) {
+        } else if (!isAuxiliaryOrEmbeddingModel(baseFile) && (role === 'chat' || role === null)) {
           chatIds.push(baseFile);
           rawDiskModels.push(baseFile);
           ggufFiles.push(entryRecord);
         } else {
           nonChatIds.push(baseFile);
-          if (!lowerName.includes('mmproj')) embeddingFiles.push(entryRecord);
+          if (isEmbeddingModelId(baseFile)) embeddingFiles.push(entryRecord);
         }
       } else if (ent.isDirectory() && !ent.name.startsWith('.')) {
         scanDirRecursive(fullPath, depth + 1);
@@ -161,7 +161,7 @@ export function scanLocalFilesystemModels(): {
 
   embeddingFiles.sort((a, b) => a.fileName.localeCompare(b.fileName));
 
-  const deduped = deduplicateModelIds(rawDiskModels, () => false);
+  const deduped = deduplicateExactModelIds(rawDiskModels, () => false);
   const embeddingModels = embeddingFiles.map((f) => f.fileName);
   const preferredHeart = embeddingFiles.find((file) => isNomicEmbeddingModel(file.fileName)) || null;
 
@@ -176,96 +176,4 @@ export function scanLocalFilesystemModels(): {
     modelsDirectory: APP_ENV.modelsDir,
     rejectedFiles
   };
-}
-
-export function hashPassphrase(passphrase: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.pbkdf2Sync(passphrase, salt, SECURITY_DEFAULTS.pbkdf2Iterations, SECURITY_DEFAULTS.pbkdf2KeyBytes, SECURITY_DEFAULTS.pbkdf2Digest).toString('hex');
-  return `${salt}:${derived}`;
-}
-
-export function verifyPassphrase(passphrase: string, storedHash: string): boolean {
-  try {
-    if (!storedHash.includes(':')) {
-      const legacy = crypto
-        .createHash('sha256')
-        .update(`llmcp_local_salt_${passphrase}`)
-        .digest('hex');
-      const a = Buffer.from(legacy, 'utf8');
-      const b = Buffer.from(storedHash, 'utf8');
-      return a.length === b.length && crypto.timingSafeEqual(a, b);
-    }
-    const [salt, expectedHex] = storedHash.split(':');
-    if (!salt || !expectedHex) return false;
-    const derivedHex = crypto.pbkdf2Sync(passphrase, salt, SECURITY_DEFAULTS.pbkdf2Iterations, SECURITY_DEFAULTS.pbkdf2KeyBytes, SECURITY_DEFAULTS.pbkdf2Digest).toString('hex');
-    const a = Buffer.from(derivedHex, 'hex');
-    const b = Buffer.from(expectedHex, 'hex');
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
-}
-
-export interface EncryptedVaultEnvelope {
-  encryptedVault: true;
-  algorithm: 'AES-256-GCM';
-  kdf: typeof SECURITY_DEFAULTS.vaultKdf;
-  saltHex: string;
-  ivHex: string;
-  authTagHex: string;
-  ciphertextHex: string;
-  salt?: string;
-  iv?: string;
-  authTag?: string;
-  ciphertext?: string;
-  exportedAt: string;
-}
-
-export function encryptVaultSnapshot(
-  plaintextJson: string,
-  passphrase: string
-): EncryptedVaultEnvelope {
-  const salt = crypto.randomBytes(16);
-  const iv = crypto.randomBytes(12);
-  const key = crypto.pbkdf2Sync(passphrase, salt, SECURITY_DEFAULTS.pbkdf2Iterations, SECURITY_DEFAULTS.pbkdf2KeyBytes, SECURITY_DEFAULTS.pbkdf2Digest);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const encrypted = Buffer.concat([cipher.update(plaintextJson, 'utf8'), cipher.final()]);
-  const authTag = cipher.getAuthTag();
-
-  const saltHex = salt.toString('hex');
-  const ivHex = iv.toString('hex');
-  const authTagHex = authTag.toString('hex');
-  const ciphertextHex = encrypted.toString('hex');
-
-  return {
-    encryptedVault: true,
-    algorithm: 'AES-256-GCM',
-    kdf: SECURITY_DEFAULTS.vaultKdf,
-    saltHex,
-    ivHex,
-    authTagHex,
-    ciphertextHex,
-    salt: saltHex,
-    iv: ivHex,
-    authTag: authTagHex,
-    ciphertext: ciphertextHex,
-    exportedAt: new Date().toISOString()
-  };
-}
-
-export function decryptVaultSnapshot(
-  envelope: EncryptedVaultEnvelope,
-  passphrase: string
-): string {
-  const salt = Buffer.from(envelope.saltHex || envelope.salt || '', 'hex');
-  const iv = Buffer.from(envelope.ivHex || envelope.iv || '', 'hex');
-  const authTag = Buffer.from(envelope.authTagHex || envelope.authTag || '', 'hex');
-  const ciphertext = Buffer.from(envelope.ciphertextHex || envelope.ciphertext || '', 'hex');
-
-  const key = crypto.pbkdf2Sync(passphrase, salt, SECURITY_DEFAULTS.pbkdf2Iterations, SECURITY_DEFAULTS.pbkdf2KeyBytes, SECURITY_DEFAULTS.pbkdf2Digest);
-  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-  decipher.setAuthTag(authTag);
-
-  const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-  return decrypted.toString('utf8');
 }

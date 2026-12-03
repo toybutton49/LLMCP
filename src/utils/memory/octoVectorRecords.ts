@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { VectorDbRecord, VectorRecordOriginRole, VectorRecordType } from './octoVectorTypes';
+import { collapseWhitespace } from '../structuredParsers';
 
 // Origin weights break ties between similar records; they must not override a clearly better
 // semantic match, or archived answers lose to the questions that asked for them. Memory recall
@@ -20,6 +21,23 @@ export function isPrunedOrAbortedTurnText(rawText: string): boolean {
   if (trimmed.startsWith('### Built-in llama.cpp Server Diagnostic')) return true;
   if (trimmed.startsWith('Local Server Notice:')) return true;
   return false;
+}
+
+export function isLowValueAssistantTurn(rawText: string): boolean {
+  const normalized = collapseWhitespace(rawText).toLowerCase();
+  if (!normalized || normalized.length < 24) return true;
+  const genericOpeners = [
+    'please tell me more',
+    'tell me more',
+    'could you provide more',
+    'can you provide more',
+    'what would you like',
+    'would you like me',
+    'let me know if',
+    'happy to help',
+    'i can help with that'
+  ];
+  return genericOpeners.some((phrase) => normalized === phrase || normalized.startsWith(`${phrase}.`));
 }
 
 export function isConversationSourceActive(sourceKey: string, activeKeys: ReadonlySet<string>): boolean {

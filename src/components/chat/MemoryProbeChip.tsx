@@ -25,18 +25,13 @@ export const MemoryProbeChip: React.FC<{ probe: MemoryProbeRecord }> = ({ probe 
         {CHAT_ACTIVITY_TEXT.memoryProbeStats(probe.hits, probe.searchedRecords, probe.totalIndexedRecords, probe.scope)}{widened}
       </span>
       {probe.references && probe.references.length > 0 && (
-        <details className="basis-full" data-testid="memory-probe-references">
-          <summary className="cursor-pointer opacity-80 font-mono text-[0.6875rem]">
-            {probe.references.map((ref) => ref.handle).join(', ')}
-          </summary>
-          <ul className="mt-1 space-y-0.5 font-mono text-[0.6875rem]">
-            {probe.references.map((ref) => (
-              <li key={ref.handle} className="break-all">
-                <span className="font-semibold">{ref.handle}</span> → {ref.cuid} · {ref.title}
-              </li>
-            ))}
-          </ul>
-        </details>
+        <span
+          className="basis-full opacity-80 font-mono text-[0.6875rem] break-all"
+          data-testid="memory-probe-references"
+          title={probe.references.map((reference) => `${reference.handle} -> ${reference.cuid} · ${reference.title}`).join('; ')}
+        >
+          {probe.references.map((reference) => reference.handle).join(', ')}
+        </span>
       )}
     </span>
   );

@@ -11,7 +11,8 @@ export function computeMemoryStats(memories: MemoryFactInput[]): MemoryStatsRepo
     constraint: 0,
     system_directive: 0,
     user_prompt: 0,
-    workflow: 0
+    workflow: 0,
+    reference: 0
   };
 
   let active = 0;
@@ -112,7 +113,7 @@ export function parseAndValidateMemoriesJson(jsonString: string): {
 
     const category: MemoryCategory = [
       'preference', 'architecture', 'project', 'constraint',
-      'system_directive', 'user_prompt', 'workflow'
+      'system_directive', 'user_prompt', 'workflow', 'reference'
     ].includes(item.category)
       ? item.category
       : 'preference';

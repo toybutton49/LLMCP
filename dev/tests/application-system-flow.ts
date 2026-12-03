@@ -30,7 +30,6 @@ test('isolated HTTP system flow persists, retrieves, uses tools, streams and rec
   const { registerRuntimeRoutes } = await import('../../server/routes/runtimeRoutes');
   const { octoVectorDb } = await import('../../src/utils/memory/octoVectorDatabase');
   const { buildProgrammaticPromptEnvelope } = await import('../../src/utils/structuredChatEnvelope');
-  const { decryptVaultSnapshot } = await import('../../server/db/cryptoAndModels');
   const { clearActiveLoadedLlamaModel } = await import('../../server/llamacpp/llamaCppTtl');
   clearModel = clearActiveLoadedLlamaModel;
 
@@ -157,8 +156,6 @@ test('isolated HTTP system flow persists, retrieves, uses tools, streams and rec
     ['/api/native/load', { modelId: 'system-test', ttlSeconds: 0 }, 409],
     ['/api/native/import-gguf', {}, 410],
     ['/api/native/model-configs', {}, 400],
-    ['/api/local-auth/verify', { passphrase: '' }, 400],
-    ['/api/local-db/decrypt-import', { passphrase: '' }, 400],
     ['/api/tools/web-search', { query: '' }, 400],
     ['/api/tools/web-fetch', { url: '' }, 400],
     ['/api/tools/web-context', { query: '' }, 400]
@@ -166,6 +163,15 @@ test('isolated HTTP system flow persists, retrieves, uses tools, streams and rec
     const response = await post(route, body);
     assert.equal(response.status, expected, route);
     assert.equal(typeof (await response.json()).error, 'string', route);
+  }
+  for (const route of [
+    '/api/local-auth/status',
+    '/api/local-auth/verify',
+    '/api/local-db/encrypt-export',
+    '/api/local-db/decrypt-import'
+  ]) {
+    const response = await (route.endsWith('/status') ? get(route) : post(route, {}));
+    assert.equal(response.status, 404, route);
   }
   assert.equal((await jsonPost('/api/memory/sync', {})).ok, true);
   assert.ok(Array.isArray((await jsonPost('/api/local-db/query', { collection: 'sessions' })).records));
@@ -203,7 +209,7 @@ test('isolated HTTP system flow persists, retrieves, uses tools, streams and rec
     { sessions: [null] }, { messagesBySession: { broken: 42 } }
   ]) {
     const response = await post('/api/local-db/sync', {
-      baseRevision: persisted.revision, uiState: { darkMode: false }, ...invalid
+      baseRevision: persisted.revision, uiState: {}, ...invalid
     });
     assert.equal(response.status, 400);
     assert.equal(typeof (await response.json()).error, 'string');
@@ -237,7 +243,7 @@ test('isolated HTTP system flow persists, retrieves, uses tools, streams and rec
   const firstSync = await jsonPost('/api/local-db/sync', {
     baseRevision: settings.revision,
     engineSettings: { activeModelId: 'system-test' },
-    uiState: { darkMode: false, activeTab: 'chat', activeSessionId: session.id }
+    uiState: { activeTab: 'chat', activeSessionId: session.id }
   });
   assert.ok(firstSync.revision > persisted.revision);
   assert.equal(db.engineSettings.reasoningEffort, 'high', 'sync must not reset server-only reasoning effort');
@@ -250,7 +256,7 @@ test('isolated HTTP system flow persists, retrieves, uses tools, streams and rec
   const reloadedBody = await reloaded.json();
   assert.deepEqual(
     reloadedBody.uiState,
-    { darkMode: false, sidebarCollapsed: false, activeTab: 'chat', activeSessionId: session.id }
+    { sidebarCollapsed: false, activeTab: 'chat', activeSessionId: session.id }
   );
   assert.equal(reloadedBody.revision, firstSync.revision);
 
@@ -270,20 +276,6 @@ test('isolated HTTP system flow persists, retrieves, uses tools, streams and rec
   assert.equal(fs.existsSync(path.join(dir, '.local-data', 'file-repo', 'invoice.txt')), false);
   const calc = await jsonPost('/api/tools/call', { toolName: 'precision_calculator', arguments: { expression: '6*7' } });
   assert.equal(calc.invocation.outputSummary, 'Result: 42');
-
-  const encrypted = await jsonPost('/api/local-db/encrypt-export', { passphrase: 'test-passphrase' });
-  assert.equal(encrypted.envelope.encryptedVault, true);
-  assert.ok(!JSON.stringify(encrypted.envelope).includes(memory.fact));
-  const snapshot = JSON.parse(decryptVaultSnapshot(encrypted.envelope, 'test-passphrase'));
-  assert.equal(snapshot.memories[0].fact, memory.fact);
-  assert.equal('vaultFiles' in snapshot, false);
-  assert.equal('ragConfig' in snapshot, false);
-  assert.equal(snapshot.memoryEmbeddingConfig.embeddingModel, embeddingModelName);
-  assert.throws(() => decryptVaultSnapshot(encrypted.envelope, 'wrong-passphrase'));
-  const altered = { ...encrypted.envelope, authTagHex: '00'.repeat(16) };
-  assert.throws(() => decryptVaultSnapshot(altered, 'test-passphrase'));
-  assert.equal((await post('/api/local-db/encrypt-export', { passphrase: 'abc' })).status, 400);
-  assert.equal((await post('/api/local-db/encrypt-export', { passphrase: 'x'.repeat(129) })).status, 400);
 
   const chatPrompt = 'Calculate 6*7';
   const enabledTools = ['precision_calculator'];

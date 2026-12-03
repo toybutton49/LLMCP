@@ -4,7 +4,7 @@ import { extractDiamondMemoryCandidate } from './memory/memoryScanner';
 import type { MemoryFactInput, ToolInvocationResult } from './workspaceTypes';
 import { getSysContextMetadata } from '../tools/plugins/systemContextTool';
 import { GENERATION_DEFAULTS } from '../data/runtimeDefaults';
-import { directivePromptLine } from './memory/directiveSelection';
+import { directivePromptLine, isPromptDirective } from './memory/directiveSelection';
 
 export function mutateMemoryItem(
   memories: MemoryFactInput[],
@@ -110,6 +110,24 @@ export function extractMemoryCandidate(
   };
 }
 
+// A saved reply is reference material, not an instruction: it is never injected as a directive.
+export function buildReferenceMemoryFromReply(text: string): Omit<MemoryFactInput, 'id'> {
+  const flat = text.split('\n').join(' ').split('\r').join(' ').split('\t').join(' ').split(' ').filter(Boolean).join(' ');
+  const words = tokenizeWords(flat, 3).slice(0, 3);
+  const key =
+    words.length > 0
+      ? words.map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ')
+      : 'Chat Insight';
+  return {
+    key,
+    fact: (flat || text).slice(0, 240),
+    category: 'reference',
+    promptType: 'user',
+    isActive: true,
+    source: 'manual'
+  };
+}
+
 /**
  * Deterministically compacts evicted conversation messages when the context window
  * is hot-resized or sliding-window pruned so prior context is preserved without abrupt cutoff.
@@ -162,7 +180,19 @@ export function composeSystemInstruction(params: {
   preparedSystemPrompt?: string;
   currentTime?: Date;
   webSearchEnabled?: boolean;
-  responseBudget?: { maxGenerationTokens: number; reasoningBudgetTokens: number; contextWindowTokens?: number; activeContextBudgetTokens?: number };
+  responseBudget?: {
+    maxGenerationTokens: number;
+    reasoningBudgetTokens: number;
+    contextWindowTokens?: number;
+    activeContextBudgetTokens?: number;
+    contextUsedTokens?: number;
+    rawContextTokens?: number;
+    contextUsedPercent?: number;
+    contextThresholdPercent?: number;
+    contextPressure?: 'normal' | 'high';
+    pressureAdjusted?: boolean;
+    compactedMessageCount?: number;
+  };
 }): string {
   const sections: string[] = [];
   const prepared = params.preparedSystemPrompt?.trim();
@@ -202,8 +232,11 @@ export function composeSystemInstruction(params: {
     const reasoningLine = reasoning > 0
       ? `Reasoning is capped at ${reasoning} tokens and counts toward that total, so keep thinking focused; at least ${answerTokens} tokens (about ${answerWords} words) remain for the visible answer. `
       : `That is about ${answerWords} words of visible answer. `;
+    const pressureLine = typeof params.responseBudget.contextUsedTokens === 'number'
+      ? `Measured context pressure before generation: ${params.responseBudget.contextUsedTokens} used tokens${params.responseBudget.contextUsedPercent !== undefined ? ` (${params.responseBudget.contextUsedPercent}%)` : ''} against an active budget of ${params.responseBudget.activeContextBudgetTokens ?? params.responseBudget.contextWindowTokens ?? 'unknown'}; pressure is ${params.responseBudget.contextPressure || 'unknown'} with a ${params.responseBudget.contextThresholdPercent ?? 'unknown'}% threshold.${params.responseBudget.pressureAdjusted ? ' The active prompt budget was reduced and older turns were compacted.' : ''}${params.responseBudget.compactedMessageCount ? ` ${params.responseBudget.compactedMessageCount} older message(s) are currently outside the active prompt but remain available through memory_probe.` : ''} Use concise context-aware reasoning and retrieve archived evidence only when it is needed.\n`
+      : '';
     sections.push(
-      `# Response Budget\n${params.responseBudget.contextWindowTokens ? `Your context window is ${params.responseBudget.contextWindowTokens} tokens; the active context budget this round is ${params.responseBudget.activeContextBudgetTokens ?? params.responseBudget.contextWindowTokens} tokens, shared by instructions, tools, conversation, retrieved evidence, reasoning, and answer.\n` : ''}This reply can use at most ${total} tokens in total; anything past the limit is cut off mid-sentence. ${reasoningLine}Plan the answer to finish within the limit: when a full treatment would not fit, give a complete, condensed answer that covers the most important points, end it cleanly, and offer to continue in more detail.`
+      `# Response Budget\n${params.responseBudget.contextWindowTokens ? `Your context window is ${params.responseBudget.contextWindowTokens} tokens; the active context budget this round is ${params.responseBudget.activeContextBudgetTokens ?? params.responseBudget.contextWindowTokens} tokens, shared by instructions, tools, conversation, retrieved evidence, reasoning, and answer.\n` : ''}${pressureLine}This reply can use at most ${total} tokens in total; anything past the limit is cut off mid-sentence. ${reasoningLine}Plan the answer to finish within the limit: when a full treatment would not fit, give a complete, condensed answer that covers the most important points, end it cleanly, and offer to continue in more detail.`
     );
   }
 
@@ -228,7 +261,7 @@ export function composeSystemInstruction(params: {
     );
   }
 
-  const activeMemories = params.memories.filter((m) => m.isActive);
+  const activeMemories = params.memories.filter(isPromptDirective);
   if (activeMemories.length > 0) {
     const systemDirectives = activeMemories.filter(
       (m) =>

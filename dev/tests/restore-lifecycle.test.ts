@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-test('external lifecycle and encrypted restore work in an isolated workspace', (t) => {
+test('external lifecycle works in an isolated workspace', (t) => {
   const root = process.cwd();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'llmcp-restore-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));

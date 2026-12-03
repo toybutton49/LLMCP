@@ -12,8 +12,6 @@ import type { EmbeddingModel } from '../../server/llamacpp/embeddingRetrieval';
 function makeLocalDb(embeddingModel: string): LocalDatabaseSchema {
   return {
     schemaVersion: 9,
-    vaultMasterHash: null,
-    vaultLocked: false,
     engineSettings: {
       activeProviderId: 'llamacpp',
       activeModelId: '',
@@ -24,8 +22,6 @@ function makeLocalDb(embeddingModel: string): LocalDatabaseSchema {
       repeatPenalty: 1.1,
       customGgufModels: [],
       preferredLocalPort: 3000,
-      accentTheme: 'copper',
-      uiDensity: 'comfortable',
       branding: DEFAULT_BRANDING
     },
     memoryEmbeddingConfig: normalizeMemoryEmbeddingConfig({
@@ -58,7 +54,8 @@ test('pending indexing recovers after model selection and indexes directives add
   });
   t.after(() => manager.dispose());
   await manager.indexPending();
-  assert.equal(manager.getStatus().state, 'blocked');
+  assert.equal(manager.getStatus().state, 'idle');
+  assert.equal(manager.getStatus().lastError, undefined);
   db.memoryEmbeddingConfig.embeddingModel = model.fileName;
   for (const id of ['first', 'second']) {
     db.memories.push({ id, key: id, fact: `Standing instruction ${id}`, category: 'constraint', isActive: true });

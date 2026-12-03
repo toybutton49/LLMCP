@@ -117,6 +117,27 @@ test('tight recall budgets return ranked evidence instead of dividing every hit 
   assert.ok(result.estimatedTokens <= 100);
 });
 
+test('a strong semantic hit prunes the weak tail instead of filling topK with unrelated records', async (t) => {
+  const now = new Date().toISOString();
+  const records: VectorDbRecord[] = ['Strong launch codename is Sapphire Harbor.',
+    'Unrelated CSV parser discussion.', 'Unrelated UI architecture discussion.'].map((text, i) => ({
+      cuid: `c1relative${i}`, sourceKey: `memory:relative-${i}`, recordType: 'memory_directive',
+      originRole: 'persistent_rule', title: `Record ${i}`, text, createdAt: now, updatedAt: now, sourceActive: true
+    }));
+  t.mock.method(octoVectorDb, 'getAllRecords', () => records);
+  const result = await probeOctoMemoryWithModel({
+    query: 'launch codename', minCosineScore: 0, maxTokens: 500, topK: 8
+  }, { fileName: 'nomic-embed-test.gguf', fullPath: 'unused', revision: 'r1' }, 768, 512, {
+    search: async () => [
+      { chunkId: 'strong_c0', docId: records[0].cuid, docTitle: records[0].title, category: 'test', chunkIndex: 0, text: records[0].text, similarityScore: 0.9 },
+      { chunkId: 'weak_csv_c0', docId: records[1].cuid, docTitle: records[1].title, category: 'test', chunkIndex: 0, text: records[1].text, similarityScore: 0.4 },
+      { chunkId: 'weak_ui_c0', docId: records[2].cuid, docTitle: records[2].title, category: 'test', chunkIndex: 0, text: records[2].text, similarityScore: 0.35 }
+    ]
+  });
+  assert.equal(result.hits.length, 1);
+  assert.equal(result.hits[0].cuid, records[0].cuid);
+});
+
 test('superseded chunks of current messages are excluded without hiding deleted-chat archives', async (t) => {
   const now = new Date().toISOString();
   const records: VectorDbRecord[] = [

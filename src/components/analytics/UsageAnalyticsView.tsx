@@ -7,7 +7,7 @@ import {
   StructuredLogEntry
 } from '../../orchestrators';
 import { UsageChartsPanel } from './UsageChartsPanel';
-import { RuntimeLogsPanel } from './RuntimeLogsPanel';
+import { mapServerLogEntries, mergeRuntimeLogEntries, RuntimeLogsPanel } from './RuntimeLogsPanel';
 import { fetchRuntimeStatus, type RuntimeStatusResponse } from '../../utils/runtimeTelemetry';
 
 export interface UsageAnalyticsViewProps {
@@ -40,6 +40,8 @@ export const UsageAnalyticsView: React.FC<UsageAnalyticsViewProps> = ({
   const [logEntries, setLogEntries] = useState<StructuredLogEntry[]>(() =>
     orchestrator.loggingOrchestrator.getEntries()
   );
+  const [serverLogEntries, setServerLogEntries] = useState<StructuredLogEntry[]>([]);
+  const [runtimeLogCount, setRuntimeLogCount] = useState(logEntries.length);
 
   useEffect(() => {
     const unsubscribe = orchestrator.loggingOrchestrator.subscribe(() => {
@@ -47,6 +49,32 @@ export const UsageAnalyticsView: React.FC<UsageAnalyticsViewProps> = ({
     });
     return unsubscribe;
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetch('/api/logs?limit=120', { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Server log request failed (${response.status}).`);
+        return response.json();
+      })
+      .then((data) => {
+        if (active && Array.isArray(data?.logs)) setServerLogEntries(mapServerLogEntries(data.logs));
+      })
+      .catch((error) => {
+        if (active) {
+          orchestrator.loggingOrchestrator.warn(
+            'system',
+            'runtime_logs.badge_prefetch_failed',
+            `Initial runtime-log count could not be loaded: ${error instanceof Error ? error.message : String(error)}`
+          );
+        }
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    setRuntimeLogCount(mergeRuntimeLogEntries(logEntries, serverLogEntries).length);
+  }, [logEntries, serverLogEntries]);
 
   useEffect(() => {
     let active = true;
@@ -150,10 +178,10 @@ export const UsageAnalyticsView: React.FC<UsageAnalyticsViewProps> = ({
             <div>
               <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
                 <BarChart3 className="w-5 h-5 text-accent" />
-                <span>Usage &amp; Performance Telemetry</span>
+                <span>Usage &amp; Logs</span>
               </h1>
               <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1">
-                Live built-in server prompt context, NVIDIA VRAM, archived-message indexing, latency, and runtime logs.
+                See token use, reply speed, memory indexing, GPU use, and recent system activity.
               </p>
             </div>
           </div>
@@ -181,7 +209,7 @@ export const UsageAnalyticsView: React.FC<UsageAnalyticsViewProps> = ({
               }`}
             >
               <Terminal className="w-3.5 h-3.5" />
-              <span>Runtime Logs ({logEntries.length})</span>
+              <span>Recent Activity ({runtimeLogCount})</span>
             </button>
           </div>
         </div>
@@ -200,7 +228,11 @@ export const UsageAnalyticsView: React.FC<UsageAnalyticsViewProps> = ({
             runtimeStatusError={runtimeStatusError}
           />
         ) : (
-          <RuntimeLogsPanel logs={logEntries} />
+          <RuntimeLogsPanel
+            logs={logEntries}
+            serverLogs={serverLogEntries}
+            onCountChange={setRuntimeLogCount}
+          />
         )}
       </div>
     </div>

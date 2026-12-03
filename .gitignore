@@ -1,5 +1,6 @@
 # Dependencies and build outputs
 node_modules/
+.venv-ddgs/
 dist/
 /server.js
 .vite/
@@ -13,6 +14,10 @@ coverage/
 .playwright-cli/
 playwright-report/
 test-results/
+
+# Runtime exports: preserve the folder while ignoring generated artifacts
+/.logs/*
+!/.logs/.gitkeep
 
 # llama.cpp runtime: install from the official llama.cpp releases (see README)
 /llama.exe

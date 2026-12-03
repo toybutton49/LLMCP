@@ -45,8 +45,7 @@ export const DatabaseRecordList: React.FC<DatabaseRecordListProps> = ({ result, 
   return (
     <div className="space-y-2" aria-live="polite">
       <p className="text-[0.75rem] font-mono text-zinc-500 dark:text-zinc-400">
-        Matched {result.matchedCount} of {result.totalCount} record(s) in <strong className="text-accent">{result.collection}</strong> in {result.executionMs} ms.
-        {result.databasePath ? ` Database file: ${result.databasePath}` : ''}
+        Found {result.matchedCount} matching {result.matchedCount === 1 ? 'record' : 'records'} in {result.totalCount} saved items in {result.executionMs} ms.
       </p>
       {copyError && <p role="alert" className="text-xs text-rose-600">{copyError}</p>}
       {viewMode === 'json' ? (

@@ -14,7 +14,7 @@ import {
 import { prepareRuntimeContextBudget } from './chatRetrieval';
 import { useChatSessionActions } from './chatSessionActions';
 import { useChatStreamingState } from './useChatStreamingState';
-import { parseChatStreamEvent, readMemoryProbeRecord, recordToolDispatchStages, recordTokenStreamingStage } from './chatStreamEvents';
+import { parseChatStreamEvent, readMemoryProbeRecord, recordMemoryProbeStage, recordToolDispatchStages, recordTokenStreamingStage } from './chatStreamEvents';
 import type { MemoryProbeRecord } from '../data/seedData';
 import { formatAppError } from '../utils/appErrors';
 export { buildModelLifecyclePreview, normalizeModelTtlSeconds } from './modelLoadCommand';
@@ -45,6 +45,7 @@ export function useChatController({
     ) => {
       const trimmedPrompt = promptText.trim();
       const targetSessionId = activeSession.id;
+      setStatusNotice(null);
       setLiveMemoryHits([]);
       setLiveMemoryProbeSummary(null);
       setLiveMemorySessionId(targetSessionId);
@@ -99,11 +100,32 @@ export function useChatController({
       const userMessage = orchestrator.chatOrchestrator.createMessage({
         sessionId: targetSessionId, role: 'user', content: trimmedPrompt, modelId: sessionModelId
       });
+      const recordTraceTimeline = (
+        type: string,
+        event: { phase?: string; message?: string; details?: Record<string, unknown> } = {}
+      ) => {
+        const timeline = turnPrep.trace.timeline || (turnPrep.trace.timeline = []);
+        timeline.push({ at: new Date().toISOString(), type, ...event });
+        if (timeline.length > 256) timeline.splice(0, timeline.length - 256);
+      };
+      recordTraceTimeline('request_prepared', {
+        phase: 'client_orchestration',
+        message: 'Prompt, memory context, tools, and token budget were prepared.',
+        details: {
+          modelId: sessionModelId,
+          webSearchEnabled: activeSession.webSearchEnabled === true,
+          messageCount: baseHistory.length,
+          resolvedPromptTokens: turnPrep.trace.tokenBreakdown.promptTokens
+        }
+      });
       const updatedHistory = [...baseHistory, userMessage];
       setMessagesBySession((prev) => ({ ...prev, [targetSessionId]: updatedHistory }));
       options?.onPrepared?.();
 
       const nextTitle = orchestrator.chatOrchestrator.deriveSessionTitle(activeSession.title, baseHistory.length, trimmedPrompt);
+      const shouldGenerateTitle =
+        baseHistory.length === 0 &&
+        orchestrator.chatOrchestrator.isAutomaticSessionTitle(activeSession.title);
       let resolvedTitle = nextTitle;
       setSessions((prev) =>
         orchestrator.chatOrchestrator.updateSessionInList(prev, targetSessionId, {
@@ -114,7 +136,7 @@ export function useChatController({
       setIsStreaming(true);
       setStreamingSessionId(targetSessionId);
       setStreamingText('');
-      setStreamingStatus(`Warming up built-in server (${sessionModelId || 'local model'})...`);
+      setStreamingStatus('Preparing chat request...');
       setLiveToolResults([]);
       setLiveMemoryProbes([]);
       setLiveMemoryHits(turnPrep.assembledContext.probedMemoryHits || []);
@@ -150,7 +172,7 @@ export function useChatController({
           thinkingEnabled, reasoningEffort,
           maxTokens, ttlSeconds: effectiveTtl,
           enabledPluginIds: effectivePluginIds, forceWebGrounding: Boolean(options?.forceWebGrounding),
-          generateTitle: baseHistory.length === 0
+          generateTitle: shouldGenerateTitle
         });
 
         const response = await fetch('/api/chat/stream', {
@@ -174,10 +196,19 @@ export function useChatController({
         let finalTokens = 0;
         let firstTokenAt: number | null = null;
         let generationMs: number | undefined;
+        let finalPromptTokens = 0;
         let collectedTools: ToolInvocationResult[] = [];
         let memoryProbeCount = 0;
         const memoryProbes: MemoryProbeRecord[] = [];
         let responseTruncated = false;
+        let responseReasoningTruncated = false;
+        let displayedStreamPhase = '';
+        const updateStreamPhase = (phase: string, message: string) => {
+          if (displayedStreamPhase === phase) return;
+          displayedStreamPhase = phase;
+          recordTraceTimeline('phase', { phase, message });
+          setStreamingStatus(message);
+        };
         const composeLiveDisplay = (thinking: string, content: string) =>
           thinking.trim() ? `<think>\n${thinking.trim()}\n</think>\n\n${content}` : content;
         let rafHandle: number | null = null;
@@ -209,12 +240,17 @@ export function useChatController({
           const parsed = parseChatStreamEvent(evt);
           if (!parsed) return;
           if (parsed.type === 'status') {
+            recordTraceTimeline('server_status', {
+              phase: typeof parsed.phase === 'string' ? parsed.phase : undefined,
+              message: typeof parsed.message === 'string' ? parsed.message : undefined
+            });
             if (parsed.phase === 'memory_retrieval') {
               memoryProbeCount += 1;
               const probe = readMemoryProbeRecord(parsed.memoryProbe);
               if (probe) {
                 memoryProbes.push(probe);
                 setLiveMemoryProbes([...memoryProbes]);
+                recordMemoryProbeStage(turnPrep.trace, probe);
               }
               orchestrator.loggingOrchestrator.info('context', 'memory.probe.executed', String(parsed.message || ''));
             }
@@ -222,6 +258,16 @@ export function useChatController({
               setStreamingStatus(parsed.message.trim());
             }
           } else if (parsed.type === 'metadata') {
+            recordTraceTimeline('metadata', {
+              message: 'Server response metadata received.',
+              details: {
+                toolCount: Array.isArray(parsed.toolInvocations || parsed.toolResults)
+                  ? (parsed.toolInvocations || parsed.toolResults).length
+                  : 0,
+                hasMemoryCandidate: Boolean(parsed.memoryCandidate?.fact),
+                hasCitations: Boolean(parsed.citationsSummary)
+              }
+            });
             const incomingTools: ToolInvocationResult[] =
               parsed.toolInvocations || parsed.toolResults || [];
             if (Array.isArray(incomingTools) && incomingTools.length > 0) {
@@ -254,6 +300,17 @@ export function useChatController({
               partialCitations = finalCitations;
             }
           } else if (parsed.type === 'tool') {
+            recordTraceTimeline('tool_result', {
+              phase: 'tool_execution',
+              message: parsed.invocation?.pluginName || parsed.invocation?.pluginId || 'Tool completed.',
+              details: parsed.invocation
+                ? {
+                    pluginId: parsed.invocation.pluginId,
+                    durationMs: parsed.invocation.durationMs,
+                    inputSummary: parsed.invocation.inputSummary
+                  }
+                : undefined
+            });
             if (parsed.invocation) {
               const incoming = parsed.invocation as ToolInvocationResult;
               if (!collectedTools.some((t) => t.pluginId === incoming.pluginId && t.inputSummary === incoming.inputSummary)) {
@@ -262,32 +319,61 @@ export function useChatController({
               }
             }
           } else if (parsed.type === 'title') {
+            recordTraceTimeline('title_generated', {
+              phase: 'session_naming',
+              message: typeof parsed.title === 'string' ? parsed.title : undefined
+            });
             const generatedTitle = typeof parsed.title === 'string' ? parsed.title.trim() : '';
             // Only replace the provisional title; a chat renamed meanwhile keeps the user's name.
-            if (generatedTitle) {
+            if (generatedTitle && shouldGenerateTitle) {
               resolvedTitle = generatedTitle;
               setSessions((prev) => prev.map((s) => s.id === targetSessionId && s.title === nextTitle ? { ...s, title: generatedTitle } : s));
             }
           } else if (parsed.type === 'thinking') {
             if (firstTokenAt === null) firstTokenAt = Date.now();
+            updateStreamPhase('thinking', 'Reasoning with the selected model...');
             finalThinking += parsed.delta || parsed.text || '';
             partialStreamedText = composeLiveDisplay(finalThinking, finalContent);
             scheduleStreamingDisplay();
           } else if (parsed.type === 'content' || parsed.type === 'chunk') {
             if (firstTokenAt === null) firstTokenAt = Date.now();
+            updateStreamPhase('content', 'Writing the response...');
             finalContent += parsed.delta || parsed.text || '';
             partialStreamedText = composeLiveDisplay(finalThinking, finalContent);
             scheduleStreamingDisplay();
+          } else if (parsed.type === 'answer_reset') {
+            // A later tool round restates the answer; keep earlier reasoning, drop the provisional text.
+            const provisional = orchestrator.chatOrchestrator.extractThinkingAndContent(finalContent, finalThinking);
+            finalThinking = provisional.reasoningContent || '';
+            finalContent = '';
+            partialStreamedText = composeLiveDisplay(finalThinking, finalContent);
+            scheduleStreamingDisplay();
           } else if (parsed.type === 'done') {
+            recordTraceTimeline('generation_done', {
+              phase: 'completed',
+              message: 'The model stream completed.',
+              details: {
+                promptTokens: parsed.promptTokens,
+                completionTokens: parsed.completionTokens,
+                durationMs: parsed.durationMs || parsed.latencyMs,
+                truncated: parsed.truncated === true
+              }
+            });
             finalLatency = parsed.durationMs || parsed.latencyMs || finalLatency;
             generationMs = firstTokenAt === null ? undefined : Math.max(1, Date.now() - firstTokenAt);
+            finalPromptTokens = parsed.promptTokens || 0;
             finalTokens = parsed.completionTokens || parsed.tokenCount || estimateTokenCount(`${finalThinking} ${finalContent}`);
             if (parsed.citationsSummary) finalCitations = parsed.citationsSummary;
             if (parsed.truncated === true) {
               responseTruncated = true;
               setStatusNotice(CHAT_NOTICES.responseTokenLimitReached, 'warning');
             }
+            if (parsed.reasoningTruncated === true) responseReasoningTruncated = true;
           } else if (parsed.type === 'error') {
+            recordTraceTimeline('server_error', {
+              phase: 'error',
+              message: typeof parsed.error === 'string' ? parsed.error : 'Server streaming error'
+            });
             throw new Error(parsed.error || 'Server streaming error');
           }
         };
@@ -327,9 +413,14 @@ export function useChatController({
 
         turnPrep.trace.finishedAt = new Date().toISOString();
         turnPrep.trace.totalLatencyMs = finalLatency;
-        turnPrep.trace.toolsExecuted = Math.max(turnPrep.trace.toolsExecuted, collectedTools.length);
+        turnPrep.trace.toolsExecuted = Math.max(
+          turnPrep.trace.toolsExecuted,
+          collectedTools.length + memoryProbeCount
+        );
         turnPrep.trace.tokenBreakdown.completionTokens = finalTokens;
-        turnPrep.trace.tokenBreakdown.totalTokens += finalTokens;
+        turnPrep.trace.tokenBreakdown.runtimePromptTokens = finalPromptTokens || undefined;
+        turnPrep.trace.tokenBreakdown.totalTokens =
+          (finalPromptTokens || turnPrep.trace.tokenBreakdown.totalTokens) + finalTokens;
         recordTokenStreamingStage(turnPrep.trace, sessionModelId, finalTokens, finalLatency);
         orchestrator.recordTrace(turnPrep.trace);
 
@@ -337,8 +428,11 @@ export function useChatController({
           sessionId: targetSessionId, role: 'assistant', content: cleanContent,
           reasoningContent, modelId: sessionModelId, citationsSummary: finalCitations || 'Built-in server',
           latencyMs: finalLatency, generationMs, tokenCount: finalTokens,
+          visibleTokenCount: estimateTokenCount(cleanContent),
+          reasoningTokenCount: estimateTokenCount(reasoningContent || ''),
           toolInvocations: collectedTools.length > 0 ? collectedTools : undefined,
-          truncated: responseTruncated, memoryProbeCount, memoryProbes
+          truncated: responseTruncated, reasoningTruncated: responseReasoningTruncated,
+          memoryProbeCount, memoryProbes
         });
 
         orchestrator.loggingOrchestrator.info(
@@ -360,6 +454,10 @@ export function useChatController({
         if (streamCancelledByClearRef.current) return;
         if (streamAbortRef.current !== null && streamAbortRef.current !== abortController) return;
         const isAbort = err instanceof Error && err.name === 'AbortError';
+        recordTraceTimeline(isAbort ? 'generation_aborted' : 'generation_error', {
+          phase: isAbort ? 'aborted' : 'error',
+          message: isAbort ? 'Generation stopped by operator.' : (err instanceof Error ? err.message : 'Unknown stream error')
+        });
         orchestrator.loggingOrchestrator[isAbort ? 'warn' : 'error'](
           'inference',
           isAbort ? 'stream.aborted' : 'stream.error',
@@ -379,10 +477,14 @@ export function useChatController({
         }
         const extractedPartial = orchestrator.chatOrchestrator.extractThinkingAndContent(partialStreamedText);
         const cleanAbortedBody = extractedPartial.cleanContent || '';
-        if (isAbort) {
+        const interruptedText = extractedPartial.cleanContent || extractedPartial.reasoningContent || '';
+        if (isAbort || interruptedText) {
+          const interruptionNote = isAbort
+            ? '*[Generation stopped by operator]*'
+            : '*[Generation ended early. The partial reply was preserved. Retry or continue to finish it.]*';
           const stoppedMessage = orchestrator.chatOrchestrator.createMessage({
             sessionId: targetSessionId, role: 'assistant',
-            content: `${cleanAbortedBody ? `${cleanAbortedBody}\n\n` : ''}*[Generation stopped by operator]*`,
+            content: `${cleanAbortedBody ? `${cleanAbortedBody}\n\n` : ''}${interruptionNote}`,
             reasoningContent: extractedPartial.reasoningContent, modelId: sessionModelId,
             citationsSummary: partialCitations || 'Stopped by Operator',
             tokenCount: estimateTokenCount(partialStreamedText || 'stopped'),
@@ -396,7 +498,8 @@ export function useChatController({
               title: resolvedTitle, messageCount: updatedHistory.length + 1
             })
           );
-        } else { setStatusNotice(formatAppError(err), 'error'); }
+        }
+        if (!isAbort) setStatusNotice(formatAppError(err), 'error');
       } finally {
         if (streamAbortRef.current === abortController) {
           streamAbortRef.current = null;

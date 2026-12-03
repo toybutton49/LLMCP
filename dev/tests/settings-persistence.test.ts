@@ -9,8 +9,6 @@ import {
   ensureLocalDb, normalizeReasoningEffort, resetLocalDbToFreshInstall, saveLocalDb
 } from '../../server/db/localDatabase';
 import { atomicWriteJsonFile, getSettingsFilePath } from '../../server/db/settingsStore';
-import { encryptVaultSnapshot } from '../../server/db/cryptoAndModels';
-import { createSnapshotImportHandler } from '../../server/routes/snapshotImport';
 
 function fixture(t: TestContext) {
   const parent = path.resolve('.test-data');
@@ -32,23 +30,24 @@ function readJson(filename: string) {
   return JSON.parse(fs.readFileSync(filename, 'utf8'));
 }
 
-test('legacy settings migrate without moving chat, memory, vault or navigation data', (t) => {
+test('legacy settings migrate without moving chat, memory, or navigation data', (t) => {
   const { dbFile, settingsFile } = fixture(t);
   const legacy = ensureLocalDb();
   legacy.engineSettings.activeModelId = 'local-model';
   legacy.engineSettings.customGgufModels = ['local-model'];
   legacy.engineSettings.defaultTemperature = 0.6;
   legacy.engineSettings.ttsSpeed = 1.2;
-  legacy.engineSettings.accentTheme = 'violet';
-  legacy.engineSettings.uiDensity = 'compact';
   legacy.engineSettings.branding = { appName: 'Private app', appMonogram: 'PA', appSubtitle: 'Local' };
   legacy.engineSettings.modelConfigs = {
     'local-model': { contextSize: 4096, gpuLayers: 0, flashAttention: false, threads: 1 }
   };
   legacy.memoryEmbeddingConfig.embeddingBatchSize = 1024;
-  legacy.uiState = { darkMode: false, sidebarCollapsed: true, activeSessionId: legacy.sessions[0].id, activeTab: 'memory' };
-  legacy.vaultMasterHash = 'unchanged-hash';
-  legacy.vaultLocked = true;
+  legacy.uiState = {
+    sidebarCollapsed: true,
+    activeSessionId: legacy.sessions[0].id,
+    activeTab: 'memory'
+  };
+  Object.assign(legacy, { vaultMasterHash: 'legacy-hash', vaultLocked: true });
   legacy.messagesBySession[legacy.sessions[0].id] = [
     { id: 'm1', sessionId: legacy.sessions[0].id, role: 'user', content: 'Keep my chat', timestamp: 'now' }
   ];
@@ -60,17 +59,21 @@ test('legacy settings migrate without moving chat, memory, vault or navigation d
   const migrated = ensureLocalDb();
   assert.deepEqual(migrated.engineSettings, legacy.engineSettings);
   assert.deepEqual(migrated.memoryEmbeddingConfig, legacy.memoryEmbeddingConfig);
-  assert.deepEqual(migrated.uiState, legacy.uiState);
+  assert.deepEqual(migrated.uiState, {
+    sidebarCollapsed: true,
+    activeSessionId: legacy.sessions[0].id,
+    activeTab: 'memory'
+  });
   assert.deepEqual(migrated.messagesBySession, legacy.messagesBySession);
   assert.deepEqual(migrated.memories, legacy.memories);
-  assert.equal(migrated.vaultMasterHash, 'unchanged-hash');
-  assert.equal(migrated.vaultLocked, true);
+  assert.equal('vaultMasterHash' in migrated, false);
+  assert.equal('vaultLocked' in migrated, false);
   assert.equal(fs.readFileSync(dbFile, 'utf8'), before, 'migration must not rewrite or discard workspace data');
   const settings = readJson(settingsFile);
   assert.deepEqual(Object.keys(settings).sort(), ['engineSettings', 'memoryEmbeddingConfig', 'schemaVersion', 'uiPreferences']);
   assert.deepEqual(settings.engineSettings, migrated.engineSettings);
   assert.deepEqual(settings.memoryEmbeddingConfig, migrated.memoryEmbeddingConfig);
-  assert.deepEqual(settings.uiPreferences, { darkMode: false, sidebarCollapsed: true });
+  assert.deepEqual(settings.uiPreferences, { sidebarCollapsed: true });
 });
 
 test('settings sidecar is authoritative across a fresh process restart, even with a stale workspace snapshot', (t) => {
@@ -80,7 +83,7 @@ test('settings sidecar is authoritative across a fresh process restart, even wit
   db.engineSettings.defaultTemperature = 0.4;
   db.engineSettings.ttsSpeed = 1.3;
   db.memoryEmbeddingConfig.embeddingBatchSize = 1024;
-  db.uiState.darkMode = false;
+  db.uiState.sidebarCollapsed = true;
   saveLocalDb(db);
   fs.writeFileSync(dbFile, JSON.stringify(stale));
   const moduleUrl = pathToFileURL(path.resolve('server/db/localDatabase.ts')).href;
@@ -93,42 +96,12 @@ test('settings sidecar is authoritative across a fresh process restart, even wit
   assert.equal(restored.engineSettings.defaultTemperature, 0.4);
   assert.equal(restored.engineSettings.ttsSpeed, 1.3);
   assert.equal(restored.memoryEmbeddingConfig.embeddingBatchSize, 1024);
-  assert.equal(restored.uiState.darkMode, false);
+  assert.equal(restored.uiState.sidebarCollapsed, true);
   assert.equal(restored.uiState.activeSessionId, stale.uiState.activeSessionId);
   assert.equal(readJson(settingsFile).engineSettings.defaultTemperature, 0.4);
 
   fs.unlinkSync(dbFile);
   assert.equal(ensureLocalDb().engineSettings.defaultTemperature, 0.4, 'provisioning a missing workspace must retain settings');
-});
-
-test('encrypted import updates settings and reset clears settings at the selected database path', (t) => {
-  const { settingsFile } = fixture(t);
-  let db = ensureLocalDb();
-  const snapshot = structuredClone(db);
-  snapshot.engineSettings.defaultTemperature = 0.3;
-  snapshot.engineSettings.reasoningEffort = normalizeReasoningEffort('off');
-  snapshot.memoryEmbeddingConfig.embeddingBatchSize = 1024;
-  snapshot.uiState.darkMode = false;
-  const handler = createSnapshotImportHandler(() => db, (next) => { db = next; });
-  let status = 200;
-  handler({
-    body: { envelope: encryptVaultSnapshot(JSON.stringify(snapshot), 'test-passphrase'), passphrase: 'test-passphrase' }
-  }, {
-    setHeader() {},
-    status(code) { status = code; },
-    json() {}
-  });
-  assert.equal(status, 200);
-  assert.equal(readJson(settingsFile).engineSettings.defaultTemperature, 0.3);
-  assert.equal(ensureLocalDb().engineSettings.reasoningEffort, 'off');
-  assert.equal(ensureLocalDb().uiState.darkMode, false);
-  assert.equal(ensureLocalDb().memoryEmbeddingConfig.embeddingBatchSize, 1024);
-
-  const fresh = resetLocalDbToFreshInstall();
-  assert.notEqual(fresh.engineSettings.defaultTemperature, 0.3);
-  assert.equal(fresh.engineSettings.reasoningEffort, 'medium');
-  assert.deepEqual(ensureLocalDb(), fresh);
-  assert.deepEqual(readJson(settingsFile).engineSettings, fresh.engineSettings);
 });
 
 test('path changes copy settings alongside the workspace and survive restart and reset', (t) => {

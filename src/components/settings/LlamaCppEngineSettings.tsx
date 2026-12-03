@@ -14,10 +14,10 @@ import { persistGlobalModelSettings } from './persistGlobalModelSettings';
 const MAX_MODEL_UNLOAD_SECONDS = GENERATION_DEFAULTS.maxModelTtlSeconds;
 
 function formatUnloadTimeout(seconds: number): string {
-  if (seconds === 0) return 'Each response (on demand)';
-  if (seconds % 3600 === 0) return `${seconds / 3600} hour${seconds === 3600 ? '' : 's'} idle`;
-  if (seconds % 60 === 0) return `${seconds / 60} minute${seconds === 60 ? '' : 's'} idle`;
-  return `${seconds} seconds idle`;
+  if (seconds === 0) return 'Only when needed';
+  if (seconds % 3600 === 0) return `${seconds / 3600} hour${seconds === 3600 ? '' : 's'} after use`;
+  if (seconds % 60 === 0) return `${seconds / 60} minute${seconds === 60 ? '' : 's'} after use`;
+  return `${seconds} seconds after use`;
 }
 
 interface SaveNotice {
@@ -351,7 +351,7 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
             Local Model
           </h3>
           <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">
-            Changes save automatically after a short pause. Hardware changes may reload the active model.
+            Changes save automatically. Adjustments that change hardware use may restart the selected model.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -409,16 +409,16 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
           <div className="space-y-1 max-w-xl">
             <h4 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
               <Clock className="w-4 h-4 text-accent" />
-              Model Lifecycle
+              Model Readiness
             </h4>
             <p className="text-xs text-zinc-400 leading-relaxed">
-              Choose the unload timeout: 0 loads on demand and unloads after each response; any other choice keeps the model loaded until it has been idle that long (up to {formatUnloadTimeout(MAX_MODEL_UNLOAD_SECONDS).replace(' idle', '')}). Requires router load/unload support; unloading also affects other clients using the model.
+              Choose how long the model stays ready after a reply. “Each response” saves memory but makes the next reply start more slowly. A longer time keeps the model ready for faster follow-ups.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <label htmlFor="gateway-session-ttl-input" className="flex items-center gap-2.5 text-xs text-zinc-300">
-              <span>Unload after</span>
+              <span>Keep ready for</span>
               <select
                 id="gateway-session-ttl-input"
                 aria-label="Model unload timeout in seconds"
@@ -447,7 +447,7 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
         <div className="bg-zinc-900/50 border border-zinc-800/80 rounded-lg p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
-              <Activity className="w-3.5 h-3.5 text-accent" /> Built-In llama.cpp Server
+              <Activity className="w-3.5 h-3.5 text-accent" /> Local Model Server
             </span>
             {status?.running ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[0.75rem] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
@@ -490,7 +490,7 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
           <div className="text-xs text-zinc-400 truncate">
             {status?.loadedModels && status.loadedModels.length > 0
               ? status.loadedModels.join(', ')
-              : 'No chat model currently loaded in VRAM (on-demand loading active)'}
+              : 'No chat model is loaded right now. It will load when you send a message.'}
           </div>
         </div>
       </div>

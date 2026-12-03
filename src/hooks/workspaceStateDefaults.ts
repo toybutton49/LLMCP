@@ -43,7 +43,7 @@ export function normalizeSessionPluginIds(rawIds?: string[]): string[] {
       'vector_rag_search'
     ].includes(id)) {
       continue;
-    } else if (['system_context', 'sys_context', 'system_time', 'precision_calculator', 'calculator'].includes(id)) {
+    } else if (['system_context', 'sys_context', 'sys_ctx', 'system_time', 'precision_calculator', 'calculator'].includes(id)) {
       continue;
     } else if (
       ['python_sandbox', 'json_schema_validator', 'text_summarizer', 'code_sandbox', 'sandbox_compute'].includes(id)

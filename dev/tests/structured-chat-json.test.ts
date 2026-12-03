@@ -7,11 +7,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatView } from '../../src/components/ChatView';
 import { ChatComposer } from '../../src/components/chat/ChatComposer';
 import { MarkdownContent } from '../../src/components/chat/MarkdownContent';
+import { StructuredJsonMessage } from '../../src/components/chat/StructuredJsonMessage';
 import { GlobalGenerationDefaultsSection } from '../../src/components/settings/GlobalGenerationDefaultsSection';
 import { GgufAndHardwareSection } from '../../src/components/settings/GgufAndHardwareSection';
 import { MemoryEmbeddingSettings } from '../../src/components/settings/MemoryEmbeddingSettings';
 import { MEMORY_EMBEDDING_DEFAULTS } from '../../src/data/runtimeDefaults';
-import { SecurityAndSnapshotsSettings } from '../../src/components/settings/SecurityAndSnapshotsSettings';
+import { DatabaseAndSnapshotsSettings } from '../../src/components/settings/DatabaseAndSnapshotsSettings';
 import { composeSystemInstruction } from '../../src/utils/promptAndMutations';
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { DEFAULT_BRANDING, INITIAL_SESSIONS } from '../../src/data/seedData';
@@ -111,7 +112,7 @@ describe('Programmatic Prompt & Response Structure (Non-JSON Chat UI)', () => {
       ...props, isStreaming: false, streamingText: ''
     }));
     assert.ok(emptyChat.includes('/assets/logos/llmcp-octopus.jpg'));
-    assert.ok(emptyChat.includes('LLMCP Octopus Logo'));
+    assert.ok(emptyChat.includes('LLMCP octopus mark'));
     assert.ok(emptyChat.indexOf('LLMCP Octopus Logo') < emptyChat.indexOf('Your local AI assistant'));
   });
 
@@ -249,6 +250,13 @@ describe('Programmatic Prompt & Response Structure (Non-JSON Chat UI)', () => {
     assert.ok(content.includes('onEditMessage'), 'ChatMessageList must wire onEditMessage');
   });
 
+  it('edit and resend warns before discarding later messages', () => {
+    const source = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'chat', 'ChatMessageList.tsx'), 'utf-8');
+    assert.ok(source.includes('edit-resend-confirmation'));
+    assert.ok(source.includes('Resend edited prompt?'));
+    assert.ok(source.includes('removes every later message'));
+  });
+
   it('ChatComposer provides a clean prompt input box without raw JSON key chrome', () => {
     const composerPath = path.resolve(process.cwd(), 'src/components/chat/ChatComposer.tsx');
     const content = fs.readFileSync(composerPath, 'utf-8');
@@ -278,6 +286,19 @@ describe('Programmatic Prompt & Response Structure (Non-JSON Chat UI)', () => {
     assert.equal(markup.includes('Choose which optional tools'), false, 'system tools have no user toggles');
     assert.equal(markup.includes('calculator'), false);
     assert.equal(markup.includes('system_context'), false);
+
+    const overflow = renderToStaticMarkup(
+      React.createElement(ChatComposer, {
+        inputPrompt: 'a '.repeat(12000),
+        onChangePrompt: () => {},
+        onSubmitPrompt: () => {},
+        isStreaming: false,
+        sessionUsedTokens: 8667,
+        maxContextTokens: 8192
+      })
+    );
+    assert.ok(overflow.includes('8,192 / 8,192 (100%)'));
+    assert.ok(overflow.includes('too long'));
   });
 
   it('keeps prompt and response shapes sealed while permitting validated data updates', () => {
@@ -313,6 +334,7 @@ describe('Programmatic Prompt & Response Structure (Non-JSON Chat UI)', () => {
       memories: [],
       toolResults: []
     });
+
     assert.ok(sysInstruction.includes('Standard Response Format & Visual Layout'));
     assert.ok(sysInstruction.includes('# On-Demand Vector Memory Retrieval'));
     assert.equal(sysInstruction.includes('Bottom Line:'), false);
@@ -354,6 +376,39 @@ describe('Programmatic Prompt & Response Structure (Non-JSON Chat UI)', () => {
     assert.equal(html.includes('<p>---</p>'), false, 'Horizontal rules must not leak as literal --- paragraphs');
   });
 
+  it('preserves escaped currency and ordinary bracketed text as plain content', () => {
+    const html = renderToStaticMarkup(React.createElement(MarkdownContent, {
+      content: 'Escaped price: \\$420,000. Math: 17.5 \\text{ m} \\times 24. Inline: $31 - 5 = 26$. Block: $$26 + 30 = 56$$. Currency: $3.40 each. Data shape: [{name: "Ada"}] and [review needed]. Citation: [M12].'
+    }));
+    assert.ok(html.includes('$</span><span>420,000'));
+    assert.equal(html.includes('\\$420,000'), false);
+    assert.ok(html.includes('[{name: &quot;Ada&quot;}]'));
+    assert.ok(html.includes('[review needed]'));
+    assert.ok(html.includes('M12'));
+    assert.ok(html.includes('17.5'));
+    assert.ok(html.includes('×'));
+    assert.ok(html.includes('24'));
+    assert.equal(html.includes('\\text{ m}'), false);
+    assert.equal(html.includes('\\times'), false);
+    assert.equal(html.includes('$$26 + 30 = 56$$'), false);
+    assert.equal(html.includes('$31 - 5 = 26$'), false);
+    assert.ok(html.includes('$3.40 each'));
+  });
+
+  it('omits the response activity footer for plain code-only answers', () => {
+    const html = renderToStaticMarkup(React.createElement(StructuredJsonMessage, {
+      message: {
+        id: 'code-only',
+        role: 'assistant',
+        content: '```ts\nconst value = 42;\n```',
+        createdAt: '2026-01-01T00:00:00.000Z'
+      },
+      onCopy: () => {},
+      copiedId: null
+    }));
+    assert.equal(html.includes('data-testid="response-activity-footer"'), false);
+  });
+
   it('tunes 8GB VRAM limits with layman tooltips, removes tool verifiers/duplicate selectors, and shows only memory embedding settings', () => {
     assert.equal(GENERATION_DEFAULTS.maxThinkingBudget, 8192);
     assert.equal(GENERATION_DEFAULTS.maxMaxTokens, 8192);
@@ -373,7 +428,7 @@ describe('Programmatic Prompt & Response Structure (Non-JSON Chat UI)', () => {
         setSettings: () => {}
       })
     );
-    assert.ok(defaultsHtml.includes('Global Generation Defaults'));
+    assert.ok(defaultsHtml.includes('Default Reply Settings'));
     assert.ok(defaultsHtml.includes('aria-label="Info for Temperature"'));
     assert.ok(defaultsHtml.includes('aria-label="Info for Top P"'));
     assert.ok(defaultsHtml.includes('aria-label="Info for Repeat Penalty"'));
@@ -412,7 +467,7 @@ describe('Programmatic Prompt & Response Structure (Non-JSON Chat UI)', () => {
         onUpdateMemoryEmbeddingConfig: () => {}
       })
     );
-    assert.ok(memorySettingsHtml.includes('Embedding Model'), 'Memory embedding settings render');
+    assert.ok(memorySettingsHtml.includes('Memory Model'), 'Memory settings render');
     assert.deepEqual(removedFeatureMentions(memorySettingsHtml, ['chunk', 'chunks']), [],
       'Memory settings do not mention removed document features');
     assert.equal(memorySettingsHtml.toLowerCase().includes('document'), false,
@@ -423,20 +478,18 @@ describe('Programmatic Prompt & Response Structure (Non-JSON Chat UI)', () => {
     );
     const modelSettingsSource = fs.readFileSync(modelSettingsPath, 'utf8');
     assert.equal(modelSettingsSource.includes('Save Global Settings'), false, 'Model settings save automatically');
-    assert.ok(modelSettingsSource.includes('Changes save automatically after a short pause.'));
+    assert.ok(modelSettingsSource.includes('Changes save automatically. Adjustments that change hardware use may restart the selected model.'));
 
     const securityHtml = renderToStaticMarkup(
-      React.createElement(SecurityAndSnapshotsSettings, {
+      React.createElement(DatabaseAndSnapshotsSettings, {
         storagePath: '.local-data/llmcp-db.json',
         databaseFilePath: '.local-data/llmcp-db.json',
         onSaveDatabasePath: async () => {},
         onExportWorkspaceJson: () => {},
-        onImportWorkspaceJson: () => {},
-        onRestoreEncryptedWorkspace: async () => {},
-        onExportEncryptedWorkspace: async () => ({})
+        onImportWorkspaceJson: () => {}
       })
     );
-    assert.deepEqual(removedFeatureMentions(securityHtml), [], 'Data & Security has no document library settings');
+    assert.deepEqual(removedFeatureMentions(securityHtml), [], 'Data & Backups has no document library settings');
 
     const css = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
     assert.ok(css.includes("@theme") && css.includes("--font-sans: 'Tenorite'"), 'Tenorite configured as primary sans font in @theme');
@@ -492,7 +545,7 @@ describe('Tool and memory transparency on finished responses', () => {
       onCopy: () => {}, copiedId: null
     }));
     assert.equal(markup.includes('Live Web Search &amp; Reader'), false, 'no redundant web search notice');
-    assert.ok(markup.includes('Inspect Sources'), 'the sources footer still discloses what was searched');
+    assert.equal(markup.includes('Inspect Sources'), false, 'the web pill is the only source disclosure control');
   });
 
   it('lists which stored records a memory probe handed to the model, by handle and cUID', async () => {
@@ -539,6 +592,6 @@ describe('Generation settings summary', () => {
       } as any,
       setSettings: () => {}
     }));
-    assert.ok(html.includes('Sent with every chat request: 4,096 context tokens, 768 reasoning tokens, and 1,536 response tokens'), html.slice(0, 600));
+    assert.ok(html.includes('Used for new replies: 4,096 tokens of context, up to 768 thinking tokens, and up to 1,536 reply tokens'), html.slice(0, 600));
   });
 });

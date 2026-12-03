@@ -16,6 +16,14 @@ export type OrchestratorStage =
 
 export type StageStatus = 'pending' | 'running' | 'success' | 'warn' | 'error';
 
+export interface PipelineTraceEvent {
+  at: string;
+  type: string;
+  phase?: string;
+  message?: string;
+  details?: Record<string, unknown>;
+}
+
 export interface StageTelemetry {
   stage: OrchestratorStage;
   label: string;
@@ -41,8 +49,17 @@ export interface PipelineTrace {
     completionTokens: number;
     totalTokens: number;
     headroomPct: number;
+    directivesTokens?: number;
+    chatHistoryTokens?: number;
+    toolSchemasTokens?: number;
+    promptTokens?: number;
+    maxContextTokens?: number;
+    maxGenerationTokens?: number;
+    headroomTokens?: number;
+    runtimePromptTokens?: number;
   };
   toolsExecuted: number;
+  timeline?: PipelineTraceEvent[];
   error?: string;
 }
 

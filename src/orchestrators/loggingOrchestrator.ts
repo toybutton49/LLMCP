@@ -32,7 +32,7 @@ export class LoggingOrchestrator {
   private readonly maxEntries: number;
   private subscribers: Set<LogSubscriber> = new Set();
 
-  constructor(maxEntries: number = 400) {
+  constructor(maxEntries: number = 1200) {
     this.maxEntries = maxEntries;
     this.info('system', 'orchestrator.init', 'Modular orchestrator & structured logging subsystem initialized.');
   }

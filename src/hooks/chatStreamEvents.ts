@@ -20,6 +20,29 @@ export function recordToolDispatchStages(trace: TurnTrace, tools: Array<{ plugin
   trace.toolsExecuted = Math.max(trace.toolsExecuted, tools.length);
 }
 
+export function recordMemoryProbeStage(
+  trace: TurnTrace,
+  probe: Pick<MemoryProbeRecord, 'query' | 'scope' | 'searchedRecords' | 'totalIndexedRecords' | 'hits'>,
+  durationMs?: number
+): void {
+  trace.stages.push({
+    stage: 'tool_dispatch',
+    label: 'Tool: Memory Probe',
+    status: 'success',
+    durationMs: Math.max(1, Math.round(durationMs || 1)),
+    summary: `memory_probe ("${probe.query}") searched ${probe.searchedRecords} of ${probe.totalIndexedRecords} records and matched ${probe.hits}.`,
+    details: {
+      pluginId: 'memory_probe',
+      query: probe.query,
+      scope: probe.scope,
+      searchedRecords: probe.searchedRecords,
+      totalIndexedRecords: probe.totalIndexedRecords,
+      hits: probe.hits
+    }
+  });
+  trace.toolsExecuted += 1;
+}
+
 export function recordTokenStreamingStage(trace: TurnTrace, model: string, tokens: number, latencyMs: number): void {
   trace.stages.push({
     stage: 'inference_routing',

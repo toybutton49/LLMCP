@@ -25,8 +25,8 @@ export const MemoryAndPromptsView: React.FC<MemoryAndPromptsViewProps> = ({
   const { activeTokens } = computeMemoryStats(memories);
   const [section, setSection] = React.useState('probe');
   const sections = [
-    { id: 'probe', label: 'Probe & Query' },
-    { id: 'directives', label: 'Directives' }
+    { id: 'probe', label: 'Search' },
+    { id: 'directives', label: 'Instructions' }
   ];
 
   return (
@@ -37,25 +37,23 @@ export const MemoryAndPromptsView: React.FC<MemoryAndPromptsViewProps> = ({
             <div>
               <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
                 <OctopusIcon className="w-5 h-5 text-accent" />
-                <span>Global Memory &amp; Directives</span>
+                <span>Memory &amp; Instructions</span>
               </h1>
               <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1">
-                Persistent memory and user directives are always available to chat.
+                Save instructions and useful facts for Octopus to reuse.
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
             <span className="text-xs font-mono text-zinc-400 whitespace-nowrap">
-              Active Tokens: ~{activeTokens}
+              Memory size: ~{activeTokens} tokens
             </span>
           </div>
         </div>
 
         <p className="text-xs text-zinc-600 dark:text-zinc-400">
-          Probe &amp; Query searches everything you have saved: by meaning with the local Nomic model, or by
-          literal text, ID, or field value across chats, directives, and settings.
-          Directives are the persistent instructions you manage for chat.
+          Search for saved information, or manage standing instructions that shape future replies.
         </p>
         <nav className="flex flex-wrap gap-2" aria-label="Memory sections">
           {sections.map((item) => (

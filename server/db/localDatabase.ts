@@ -5,10 +5,9 @@ import {
   stripLegacySessionFeatureFlags, WorkspaceMessage, WorkspaceSession
 } from '../../src/data/seedData';
 import {
-  LocalProviderId, MemoryEmbeddingConfig, MemoryFactInput, ReasoningEffortLevel, UiDensityId,
-  WorkbenchAccentId, WorkspaceBranding
+  LocalProviderId, MemoryEmbeddingConfig, MemoryFactInput, ReasoningEffortLevel, WorkspaceBranding
 } from '../../src/utils/workspaceTypes';
-import { deduplicateModelIds, resolveCanonicalModelId } from '../../src/utils/modelIdResolver';
+import { deduplicateExactModelIds, resolveCanonicalModelId } from '../../src/utils/modelIdResolver';
 import { sanitizeJsonObject, sanitizeLoopbackEndpoint, DEFAULT_LLAMA_CPP_BASE_URL } from '../../src/utils/endpointSecurity';
 import { APP_ENV, WORKSPACE_ROOT } from '../config/env';
 import { normalizeModelConfigs, type LlamaCppModelConfig } from './modelConfigs';
@@ -19,6 +18,7 @@ import {
 import { clampTtsSpeed, isKnownKokoroVoice } from '../../src/utils/ttsText';
 import { readMemoryEmbeddingConfigSource, stripLegacyWorkspaceFields } from '../../src/utils/legacyWorkspaceFields';
 import { atomicWriteJsonFile, readSettingsDatabase, writeSettingsDatabase } from './settingsStore';
+import { scanLocalFilesystemModels } from './modelScanner';
 
 export { readMemoryEmbeddingConfigSource, stripLegacyWorkspaceFields };
 
@@ -41,8 +41,6 @@ export interface LocalEngineSettings {
   ttsModelId?: string;
   ttsVoice?: string;
   ttsSpeed?: number;
-  accentTheme: WorkbenchAccentId;
-  uiDensity: UiDensityId;
   branding: WorkspaceBranding;
 }
 
@@ -51,7 +49,6 @@ export * from './workspaceRevision';
 export const WORKSPACE_TABS = ['chat', 'memory', 'analytics', 'gateway'] as const;
 
 export interface UiState {
-  darkMode: boolean;
   sidebarCollapsed: boolean;
   activeTab: (typeof WORKSPACE_TABS)[number];
   activeSessionId: string;
@@ -59,8 +56,6 @@ export interface UiState {
 
 export interface LocalDatabaseSchema {
   schemaVersion: number;
-  vaultMasterHash: string | null;
-  vaultLocked: boolean;
   uiState: UiState;
   engineSettings: LocalEngineSettings;
   memoryEmbeddingConfig: MemoryEmbeddingConfig;
@@ -181,7 +176,6 @@ export function getLocalDbRelativePath(): string {
 export function normalizeUiState(raw?: Partial<UiState> | null): UiState {
   const tab = WORKSPACE_TABS.find((candidate) => candidate === raw?.activeTab);
   return {
-    darkMode: typeof raw?.darkMode === 'boolean' ? raw.darkMode : true,
     sidebarCollapsed: typeof raw?.sidebarCollapsed === 'boolean' ? raw.sidebarCollapsed : false,
     activeTab: tab || 'chat',
     activeSessionId: typeof raw?.activeSessionId === 'string' ? raw.activeSessionId.slice(0, 120) : ''
@@ -190,8 +184,6 @@ export function normalizeUiState(raw?: Partial<UiState> | null): UiState {
 
 const DEFAULT_DB: LocalDatabaseSchema = {
   schemaVersion: 9,
-  vaultMasterHash: null,
-  vaultLocked: false,
   uiState: normalizeUiState(null),
   engineSettings: {
     activeProviderId: 'llamacpp',
@@ -212,8 +204,6 @@ const DEFAULT_DB: LocalDatabaseSchema = {
     ttsModelId: TTS_DEFAULTS.modelId,
     ttsVoice: APP_ENV.ttsVoice,
     ttsSpeed: APP_ENV.ttsSpeed,
-    accentTheme: 'copper',
-    uiDensity: 'comfortable',
     branding: DEFAULT_BRANDING
   },
   memoryEmbeddingConfig: createDefaultMemoryEmbeddingConfig(),
@@ -225,16 +215,6 @@ const DEFAULT_DB: LocalDatabaseSchema = {
 export function normalizeProviderId(_raw?: string): LocalProviderId {
   // Built-in llama.cpp is the sole AI inference engine
   return 'llamacpp';
-}
-
-export function normalizeAccentTheme(raw?: string): WorkbenchAccentId {
-  if (raw === 'emerald' || raw === 'crimson' || raw === 'violet') return raw;
-  return 'copper';
-}
-
-export function normalizeUiDensity(raw?: string): UiDensityId {
-  if (raw === 'compact') return 'compact';
-  return 'comfortable';
 }
 
 export function normalizeReasoningEffort(raw: unknown, fallback: ReasoningEffortLevel = APP_ENV.reasoningEffort): ReasoningEffortLevel {
@@ -265,8 +245,11 @@ export function normalizeMemoryEmbeddingConfig(
     hybridDenseWeight: typeof raw?.hybridDenseWeight === 'number' && Number.isFinite(raw.hybridDenseWeight)
       ? Math.max(0, Math.min(1, Number(raw.hybridDenseWeight.toFixed(2))))
       : base.hybridDenseWeight,
-    // 0.08 was the pre-Nomic default that passed nearly every record; upgrade stored copies of it.
-    minScore: typeof raw?.minScore === 'number' && Number.isFinite(raw.minScore) && raw.minScore !== defaults.legacyPreNomicMinScore
+    // Upgrade the pre-Nomic 0.08 cutoff and the overly strict 0.45 cutoff to the current default.
+    minScore: typeof raw?.minScore === 'number' &&
+        Number.isFinite(raw.minScore) &&
+        raw.minScore !== defaults.legacyPreNomicMinScore &&
+        raw.minScore !== defaults.legacyStrictMinScore
       ? Math.max(defaults.minAllowedScore, Math.min(defaults.maxAllowedScore, raw.minScore))
       : base.minScore
   };
@@ -333,7 +316,7 @@ export function ensureLocalDb(): LocalDatabaseSchema {
       throw new Error(`Unsupported local database schema: ${String(parsed.schemaVersion)}`);
     }
     // The workspace snapshot stays export/backward compatible; the sidecar is authoritative.
-    // Session navigation, messages, memories and vault state always belong to the workspace.
+    // Session navigation, messages, and memories always belong to the workspace.
     if (settings) {
       parsed.engineSettings = settings.engineSettings;
       parsed.memoryEmbeddingConfig = settings.memoryEmbeddingConfig;
@@ -350,7 +333,7 @@ export function ensureLocalDb(): LocalDatabaseSchema {
     );
 
     const customGgufModels = Array.isArray(rawEngine.customGgufModels)
-      ? deduplicateModelIds(
+      ? deduplicateExactModelIds(
           rawEngine.customGgufModels.filter((m) => typeof m === 'string' && m.trim())
         )
       : [];
@@ -361,6 +344,12 @@ export function ensureLocalDb(): LocalDatabaseSchema {
     );
 
     const memoryEmbeddingConfig = migrateMemoryEmbeddingConfig(parsed as Record<string, unknown>);
+    const shouldAutoSelectEmbedding = !memoryEmbeddingConfig.embeddingModel.trim();
+    if (shouldAutoSelectEmbedding) {
+      const discovered = scanLocalFilesystemModels();
+      memoryEmbeddingConfig.embeddingModel =
+        discovered.octoHeartModel || discovered.embeddingModels.find(Boolean) || '';
+    }
 
     const loadedMessagesBySession = parsed.messagesBySession || DEFAULT_DB.messagesBySession;
     const sessions = (
@@ -379,7 +368,7 @@ export function ensureLocalDb(): LocalDatabaseSchema {
             'agent_symbol_navigator', 'code_complexity_analyzer', 'vector_rag_search'].includes(id)
         ) {
           continue;
-        } else if (['system_context', 'sys_context', 'system_time', 'precision_calculator', 'calculator'].includes(id)) {
+        } else if (['system_context', 'sys_context', 'sys_ctx', 'system_time', 'precision_calculator', 'calculator'].includes(id)) {
           continue;
         } else if (['python_sandbox', 'json_schema_validator', 'text_summarizer', 'code_sandbox', 'sandbox_compute'].includes(id)) {
           continue;
@@ -401,8 +390,6 @@ export function ensureLocalDb(): LocalDatabaseSchema {
 
     const loaded: LocalDatabaseSchema = {
       schemaVersion: 9,
-      vaultMasterHash: typeof parsed.vaultMasterHash === 'string' ? parsed.vaultMasterHash : null,
-      vaultLocked: Boolean(parsed.vaultLocked),
       uiState: normalizeUiState(parsed.uiState),
       engineSettings: {
         activeProviderId: 'llamacpp',
@@ -440,8 +427,6 @@ export function ensureLocalDb(): LocalDatabaseSchema {
           typeof rawEngine.ttsSpeed === 'number' && Number.isFinite(rawEngine.ttsSpeed)
             ? clampTtsSpeed(rawEngine.ttsSpeed)
             : APP_ENV.ttsSpeed,
-        accentTheme: normalizeAccentTheme(rawEngine.accentTheme),
-        uiDensity: normalizeUiDensity(rawEngine.uiDensity),
         branding: normalizeBranding(rawEngine.branding)
       },
       memoryEmbeddingConfig,
@@ -449,8 +434,9 @@ export function ensureLocalDb(): LocalDatabaseSchema {
       messagesBySession: parsed.messagesBySession || DEFAULT_DB.messagesBySession,
       memories: Array.isArray(parsed.memories) ? stripRetiredMemoryFields(parsed.memories) : DEFAULT_DB.memories
     };
-    if (isNewWorkspace) atomicWriteDbFile(dbFile, dataDir, loaded);
-    if (!settings) writeSettingsDatabase(dbFile, loaded);
+    const embeddingSelectionChanged = shouldAutoSelectEmbedding && Boolean(loaded.memoryEmbeddingConfig.embeddingModel);
+    if (isNewWorkspace || embeddingSelectionChanged) atomicWriteDbFile(dbFile, dataDir, loaded);
+    if (!settings || embeddingSelectionChanged) writeSettingsDatabase(dbFile, loaded);
     return loaded;
   } catch (error) {
     throw new Error('Failed to load local database; existing data was not reset', { cause: error });
@@ -478,6 +464,9 @@ function createDefaultDb(): LocalDatabaseSchema {
     ttsVoice: APP_ENV.ttsVoice,
     ttsSpeed: APP_ENV.ttsSpeed
   };
+  const discovered = scanLocalFilesystemModels();
+  next.memoryEmbeddingConfig.embeddingModel =
+    discovered.octoHeartModel || discovered.embeddingModels.find(Boolean) || '';
   return next;
 }
 

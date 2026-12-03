@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ensureLocalDb, readMemoryEmbeddingConfigSource, saveLocalDb, stripLegacyWorkspaceFields } from '../../server/db/localDatabase';
+import { ensureLocalDb, normalizeMemoryEmbeddingConfig, readMemoryEmbeddingConfigSource, saveLocalDb, stripLegacyWorkspaceFields } from '../../server/db/localDatabase';
 import { MEMORY_EMBEDDING_DEFAULTS } from '../../src/data/runtimeDefaults';
 
 const LEGACY_KEYS = ['ragConfig', 'ragDocuments', 'vaultFiles', 'vaultMatrixColumns', 'fileRepoMigrationCompleted'];
+const LEGACY_AUTH_KEYS = ['vaultMasterHash', 'vaultLocked'];
 
 test('first boot provisions an empty private workspace database', () => {
   const testRoot = path.join(process.cwd(), '.test-data');
@@ -100,7 +101,9 @@ test('legacy workspace database migrates embedding settings and drops document l
   });
   for (const key of LEGACY_KEYS) assert.equal(key in db, false, `${key} is dropped on load`);
   assert.equal('ragStorageDirectory' in db.engineSettings, false);
-  assert.equal(db.vaultMasterHash, 'kept-master-hash', 'security passphrase hash is preserved');
+  for (const key of LEGACY_AUTH_KEYS) {
+    assert.equal(key in db, false, `${key} is dropped on load`);
+  }
   assert.deepEqual(db.sessions[0].enabledPluginIds, [], 'Legacy context selection is removed now that it is an internal tool');
   assert.equal(db.messagesBySession['session-1'][0].content, 'hello');
   assert.equal(db.memories[0].fact, 'Kept memory');
@@ -109,10 +112,16 @@ test('legacy workspace database migrates embedding settings and drops document l
   saveLocalDb(db);
   const persisted = JSON.parse(fs.readFileSync(dbPath, 'utf8')) as Record<string, unknown>;
   for (const key of LEGACY_KEYS) assert.equal(key in persisted, false, `${key} is not written back`);
+  for (const key of LEGACY_AUTH_KEYS) assert.equal(key in persisted, false, `${key} is not written back`);
   assert.equal((persisted.memoryEmbeddingConfig as { embeddingModel: string }).embeddingModel, 'nomic-embed-text-v1.5.Q8_0.gguf');
 });
 
 test('legacy workspace helpers prefer the new config and strip every legacy field', () => {
+  assert.equal(
+    normalizeMemoryEmbeddingConfig({ minScore: MEMORY_EMBEDDING_DEFAULTS.legacyStrictMinScore }).minScore,
+    MEMORY_EMBEDDING_DEFAULTS.minScore,
+    'the old 0.45 cutoff migrates to the Nomic-compatible default'
+  );
   const legacyOnly = { ragConfig: { embeddingModel: 'legacy.gguf' } };
   assert.deepEqual(readMemoryEmbeddingConfigSource(legacyOnly), { embeddingModel: 'legacy.gguf' });
   assert.deepEqual(

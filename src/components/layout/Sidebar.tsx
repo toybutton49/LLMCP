@@ -4,7 +4,6 @@ import {
   Plus, Pencil, Check, Trash2, Search, X, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
 import { WorkspaceSession } from '../../data/seedData';
-import { WorkbenchAccentId } from '../../utils/workspaceTypes';
 import { LlmcpLogo } from './LlmcpLogo';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 import { OctopusIcon } from './OctopusIcon';
@@ -22,10 +21,6 @@ export interface SidebarProps {
   onDeleteSession: (sessionId: string) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  darkMode: boolean;
-  onToggleDarkMode: () => void;
-  accentTheme: WorkbenchAccentId;
-  onSelectAccentTheme: (accent: WorkbenchAccentId) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   activeMemoryCount: number;
@@ -67,26 +62,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Chat',
       icon: MessageSquare,
       badgeCount: sessions.length,
-      description: 'Chat with your local AI model'
+      description: 'Talk with your local model'
     },
     {
       id: 'memory',
       label: 'Memory',
       icon: OctopusIcon,
       badgeCount: activeMemoryCount,
-      description: 'Global directives & AI roles'
+      description: 'Saved instructions and remembered information'
     },
     {
       id: 'analytics',
       label: 'Usage & Logs',
       icon: BarChart2,
-      description: 'Granular token graphs, context allocation & pipeline logs'
+      description: 'See usage, performance, and recent activity'
     },
     {
       id: 'gateway',
       label: 'Settings',
       icon: Settings,
-      description: 'Engine routing, appearance & storage'
+      description: 'Models, memory, diagnostics, and backups'
     }
   ];
 
@@ -333,9 +328,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <>
                       <div className="min-w-0 flex-1">
                         <div className="text-xs font-medium truncate">{session.title}</div>
-                        <div className="flex items-center gap-1.5 mt-0.5 min-w-0 text-[0.75rem] tabular-nums text-zinc-500 dark:text-zinc-400">
-                          <span className="truncate min-w-0">{session.modelId || activeModelId || 'GGUF model'}</span>
-                          <span className="shrink-0">·</span>
+                        <div className="mt-0.5 text-[0.75rem] tabular-nums text-zinc-500 dark:text-zinc-400">
                           <span className="whitespace-nowrap shrink-0">{session.messageCount} msgs</span>
                         </div>
                       </div>
@@ -380,35 +373,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Spacer when collapsed on desktop */}
       {collapsed && <div className="hidden lg:block flex-1" />}
 
-      {/* Footer: Active Engine Status & Settings Link */}
+      {/* Footer: Active Engine Status */}
       <div className="p-2.5 border-t border-zinc-200 dark:border-zinc-800/80 bg-zinc-100/60 dark:bg-zinc-900/40 space-y-1.5">
         {!collapsed ? (
-          <div className="flex items-center justify-between px-1 text-xs gap-2">
+          <div className="flex items-center px-1 text-xs gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-              <span className="text-zinc-600 dark:text-zinc-300 text-xs truncate">
+              <span
+                className="text-zinc-600 dark:text-zinc-300 text-xs truncate"
+                title={`Selected model: ${activeModelId || 'Built-in server (.gguf)'}`}
+              >
                 {activeModelId || 'Built-in server (.gguf)'}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => onSelectTab('gateway')}
-              className="text-zinc-500 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 hover:underline cursor-pointer"
-              title="Open Settings"
-            >
-              Config
-            </button>
           </div>
         ) : (
-          <div className="flex justify-center">
-            <button
-              type="button"
-              onClick={() => onSelectTab('gateway')}
-              title="Open Settings"
-              className="p-1.5 rounded-md text-zinc-500 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
+          <div
+            className="flex justify-center"
+            title={`Selected model: ${activeModelId || 'Built-in server (.gguf)'}`}
+            aria-label={`Selected model: ${activeModelId || 'Built-in server (.gguf)'}`}
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
           </div>
         )}
       </div>

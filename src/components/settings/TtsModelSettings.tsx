@@ -46,7 +46,7 @@ interface TtsModelSettingsProps {
 }
 
 const PREVIEW_SAMPLE_TEXT =
-  'Offline text to speech is ready. Voice synthesis runs locally with zero telemetry.';
+  'Read aloud is ready. This voice is generated on your computer.';
 
 export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
   ttsModelId,
@@ -134,11 +134,11 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
         <div>
           <h4 className="text-sm font-medium text-zinc-100 flex items-center gap-2">
             <Volume2 className="w-4 h-4 text-accent" />
-            <span>Local Text-to-Speech (Kokoro-82M)</span>
+            <span>Read Aloud (Kokoro)</span>
           </h4>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Offline Apache-2.0 ONNX voice synthesis running locally from{' '}
-            <code className="text-accent font-mono">{modelsDir}</code> with zero cloud telemetry.
+            Creates speech on this computer using files in{' '}
+            <code className="text-accent font-mono">{modelsDir}</code>. Your text is not sent to a cloud voice service.
           </p>
         </div>
 
@@ -197,10 +197,10 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
         <label className="space-y-1.5">
-          <span className="block font-mono text-[0.75rem] text-zinc-400">TTS Model</span>
+          <span className="block font-mono text-[0.75rem] text-zinc-400">Voice Model</span>
           <select
             id="settings-tts-model"
-            aria-label="TTS Model"
+            aria-label="Voice Model"
             data-testid="tts-model-select"
             value={ttsModelId}
             onChange={(e) => onUpdateTtsSettings({ ttsModelId: e.target.value })}
@@ -260,10 +260,10 @@ export const TtsModelSettings: React.FC<TtsModelSettingsProps> = ({
       </div>
 
       <div className="text-[0.75rem] font-mono text-zinc-500 pt-1">
-        PCM WAV{statusState?.lastSampleRate ? ` (${(statusState.lastSampleRate / 1000).toLocaleString()} kHz)` : ''} · Loads on first playback ·{' '}
+        Loads when you first play a voice ·{' '}
         {effectiveTtl === 0
-          ? 'Unloads immediately after speech (0s TTL)'
-          : `Unloads after ${effectiveTtl}s idle to free CPU`}
+          ? 'Releases memory after speaking'
+          : `Releases memory after ${effectiveTtl}s without use`}
       </div>
 
       {(scanError || previewPlayer.errorMessage || (statusState && !statusState.available)) && (

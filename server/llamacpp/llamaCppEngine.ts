@@ -1,12 +1,11 @@
 // Built-In llama.cpp Core Discovery, Tool Schema Formatter & Honest Engineering Diagnostics
 import type { CallableToolSchema } from '../../src/tools';
 import { LocalProviderId } from '../../src/utils/workspaceTypes';
-import { deduplicateModelIds, getModelComparisonStem, isAuxiliaryOrEmbeddingModel, isNomicEmbeddingModel, resolveCanonicalModelId } from '../../src/utils/modelIdResolver';
+import { deduplicateExactModelIds, getModelComparisonStem, isAuxiliaryOrEmbeddingModel, isNomicEmbeddingModel, resolveCanonicalModelId } from '../../src/utils/modelIdResolver';
 import { sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
 import {
   LocalDatabaseSchema,
   getLocalDbRelativePath,
-  normalizeAccentTheme,
   normalizeBranding,
   scanLocalFilesystemModels
 } from '../../server-db';
@@ -110,8 +109,8 @@ export async function discoverInstalledModels(localDb: LocalDatabaseSchema): Pro
     // llama-server daemon not currently listening on port
   }
 
-  // Only models present on disk or reported live are selectable; persisted names must not resurrect deleted files.
-  const ggufModels = deduplicateModelIds([...diskModels, ...liveModels], () => false);
+  // Runtime cache entries are diagnostic only. A selectable model must still exist in ./models.
+  const ggufModels = deduplicateExactModelIds(diskModels, () => false);
 
   const embeddingModels = Array.from(
     new Set([...diskEmbeddingModels, ...liveEmbeddingModels])
@@ -195,7 +194,7 @@ export function formatProvidersList(
 
   const modelsDir = APP_ENV.modelsDir;
   const rawList = discovered.ggufModels || [];
-  const dedupedIds = deduplicateModelIds(rawList);
+  const dedupedIds = deduplicateExactModelIds(rawList);
   const models = dedupedIds.map((id) => ({
     id,
     name: id.endsWith('.gguf') ? id : `${id}.gguf`,
@@ -234,7 +233,7 @@ export function buildSettingsPayload(
   const rawModels = discovered
     ? discovered.ggufModels
     : localDb.engineSettings.customGgufModels || [];
-  const ggufModels = deduplicateModelIds(rawModels);
+  const ggufModels = deduplicateExactModelIds(rawModels);
   const resolvedActiveModel = resolveCanonicalModelId(
     localDb.engineSettings.activeModelId,
     ggufModels
@@ -258,15 +257,11 @@ export function buildSettingsPayload(
     reasoningEffort: localDb.engineSettings.reasoningEffort ?? APP_ENV.reasoningEffort,
     thinkingBudget: localDb.engineSettings.thinkingBudget ?? GENERATION_DEFAULTS.thinkingBudget,
     modelTtlSeconds: localDb.engineSettings.modelTtlSeconds ?? APP_ENV.modelTtlSeconds,
-    accentTheme: normalizeAccentTheme(localDb.engineSettings.accentTheme),
-    uiDensity: localDb.engineSettings.uiDensity || 'comfortable',
     branding,
     customGgufModels: ggufModels,
     embeddingModels: discovered?.embeddingModels || [],
     octoHeartModel: discovered?.octoHeartModel || '',
     memoryEmbeddingConfig: localDb.memoryEmbeddingConfig,
-    hasMasterPassphrase: Boolean(localDb.vaultMasterHash),
-    vaultLocked: Boolean(localDb.vaultLocked),
     storagePath: getLocalDbRelativePath(),
     databaseFilePath: localDb.engineSettings.databaseFilePath || getLocalDbRelativePath(),
     ttsModelId: localDb.engineSettings.ttsModelId || TTS_DEFAULTS.modelId,

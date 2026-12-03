@@ -28,10 +28,6 @@ const renderSidebar = (messageCount: number) => renderToStaticMarkup(React.creat
   onDeleteSession: () => undefined,
   searchQuery: '',
   onSearchChange: () => undefined,
-  darkMode: true,
-  onToggleDarkMode: () => undefined,
-  accentTheme: 'copper',
-  onSelectAccentTheme: () => undefined,
   mobileOpen: false,
   onCloseMobile: () => undefined,
   activeMemoryCount: 3,
@@ -48,15 +44,25 @@ const classOfElementContaining = (markup: string, text: string): string => {
   return classStart < 0 ? '' : tag.slice(classStart + 7, tag.indexOf('"', classStart + 7));
 };
 
-test('Sidebar keeps a two or three digit message count on one line beside a long model name', () => {
+test('Sidebar chat rows keep compact message counts and omit per-chat model labels', () => {
   for (const count of [10, 18, 128]) {
     const markup = renderSidebar(count);
     const classes = classOfElementContaining(markup, `${count} msgs`).split(' ');
     assert.ok(classes.includes('whitespace-nowrap'), `"${count} msgs" must not wrap; classes: ${classes.join(' ')}`);
     assert.ok(classes.includes('shrink-0'), `"${count} msgs" must not shrink; classes: ${classes.join(' ')}`);
-    const modelClasses = classOfElementContaining(markup, 'Qwen3.5-4B-Instruct-Very-Long').split(' ');
-    assert.ok(modelClasses.includes('truncate') && modelClasses.includes('min-w-0'), 'model name must truncate instead of pushing the count');
+    assert.equal(
+      markup.includes('Qwen3.5-4B-Instruct-Very-Long-Quantized-Model-Name-Q4_K_M.gguf'),
+      false,
+      'chat rows must use the current global selection instead of repeating a model label'
+    );
+    assert.ok(markup.includes('Selected model: Qwen3.5-4B'), 'the footer must retain the selected model');
   }
+});
+
+test('Sidebar removes the duplicate Config action from the navigation footer', () => {
+  const markup = renderSidebar(12);
+  assert.equal(markup.includes('>Config<'), false);
+  assert.ok(markup.includes('title="Selected model: Qwen3.5-4B"'));
 });
 
 test('Sidebar session rows keep full title width once the list overflows and scrolls', () => {

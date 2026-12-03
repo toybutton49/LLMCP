@@ -33,11 +33,8 @@ test('chat route streams a tool round followed by the model answer', async (t) =
     else process.env.LLMCP_MODELS_DIR = previousModelsDir;
     fs.rmSync(modelDir, { recursive: true, force: true });
   });
-
   const db: LocalDatabaseSchema = {
     schemaVersion: 9,
-    vaultMasterHash: null,
-    vaultLocked: false,
     engineSettings: {
       activeProviderId: 'llamacpp',
       activeModelId: 'chat-route-test',
@@ -56,8 +53,6 @@ test('chat route streams a tool round followed by the model answer', async (t) =
       },
       customGgufModels: [],
       preferredLocalPort: 3000,
-      accentTheme: 'copper',
-      uiDensity: 'comfortable',
       branding: DEFAULT_BRANDING,
       databaseFilePath: path.join(modelDir, 'test-db.json')
     },
@@ -114,6 +109,8 @@ test('chat route streams a tool round followed by the model answer', async (t) =
   ], 'the configured probe limit, the per-round context budget, and the hot-window exclusion all reach the probe');
   assert.ok(memoryInvocation.outputSummary.includes('nomic-embed-text-v1.5.Q8_0.gguf'));
   assert.ok(memoryInvocation.outputSummary.includes('[M1 | Directive'), 'the model sees the record by its short handle');
+  assert.ok(memoryInvocation.outputSummary.includes('Synthesize the requested answer now'),
+    'a successful probe tells the model to answer instead of starting an unbounded recall loop');
   assert.equal(memoryInvocation.outputSummary.includes('cuid_memory_test'), false, 'the raw cUID stays out of the model context');
   assert.deepEqual(memoryInvocation.memoryProbe?.references, [{ handle: 'M1', cuid: 'cuid_memory_test', title: 'Workspace rule' }], 'handle-to-cUID map');
   assert.ok(memoryInvocation.outputSummary.includes('Keep context local.'));
@@ -125,7 +122,6 @@ test('chat route streams a tool round followed by the model answer', async (t) =
   assert.ok(emptyScope.outputSummary.includes('scope "all"'), 'an empty scope points the model at the full memory');
   assert.deepEqual(emptyScope.memoryProbe, { query: 'saved workspace rules', scope: 'all', requestedScope: 'memories', searchedRecords: 0, totalIndexedRecords: 12, hits: 0, references: [] },
     'the route receives structured probe stats for the search that actually ran');
-
   // A narrowed scope that misses must not hide archived chat turns: the probe widens to all memory.
   const widenCalls: Array<string | undefined> = [];
   const widened = await executeModelToolCallOnServer('memory_probe', { query: 'sulfide peak conductivity', scope: 'memories' }, db,
@@ -170,7 +166,6 @@ test('chat route streams a tool round followed by the model answer', async (t) =
   t.mock.method(octoVectorDb, 'syncFromStores', () => ({ indexedCount: 0, totalRecords: 0 }));
   t.mock.method(octoVectorDb, 'embedAndWrite', () => null);
   t.mock.method(octoVectorDb, 'persistToDisk', () => {});
-
   const payloads: Array<Record<string, unknown>> = [];
   let publishOffloadStatus: ((status: ContextOffloadStatus) => void) | undefined;
   let offloadUnsubscribeCount = 0;
@@ -229,7 +224,10 @@ test('chat route streams a tool round followed by the model answer', async (t) =
     }
     if (mode === 'multi-round' && payloads.length <= 4) {
       return Response.json({
-        choices: [{ message: { tool_calls: [{
+        usage: { prompt_tokens: 80, completion_tokens: 10 },
+        choices: [{ message: {
+          reasoning_content: 'Reasoning budget consumed by tool planning. '.repeat(20),
+          tool_calls: [{
           id: `tool-${payloads.length}`,
           function: {
             name: 'system_context',
@@ -345,7 +343,6 @@ test('chat route streams a tool round followed by the model answer', async (t) =
     return response.split('\n').filter((line) => line.startsWith('data:'))
       .map((line) => JSON.parse(line.slice(5)) as Record<string, unknown>);
   };
-
   const events = await runTurn();
   assert.deepEqual(receivedLoadOptions, { contextSize: 4096, gpuLayers: 6, threads: 4, flashAttention: true });
   assert.equal(payloads.length, 2);
@@ -358,23 +355,29 @@ test('chat route streams a tool round followed by the model answer', async (t) =
   assert.ok(!events.some((event) => String(event.message || '').includes('LLMCP runtime uses')));
   const messages = payloads[1].messages as Array<Record<string, unknown>>;
   assert.ok(messages.some((message) => message.role === 'tool' && message.tool_call_id === 'tool-1'));
-
   payloads.length = 0;
   mode = 'multi-round';
   const multiRoundEvents = await runTurn();
   assert.equal(payloads.length, 5, 'four tool rounds must be followed by a final answer request');
   assert.equal(multiRoundEvents.filter((event) => event.type === 'tool').length, 4);
   assert.ok(multiRoundEvents.some((event) => event.type === 'chunk' && String(event.text).includes('The answer.')));
-
-  payloads.length = 0;
-  mode = 'narrated-tool';
+  const multiRoundBudgets = payloads.map((payload) => Number(payload.max_tokens));
+  assert.ok(multiRoundBudgets.slice(1, 4).every((budget, index) => budget <= multiRoundBudgets[index]), `shared response budget: ${multiRoundBudgets.join(', ')}`);
+  assert.ok(multiRoundBudgets[1] < multiRoundBudgets[0], 'each tool round reserves room for the eventual final answer');
+  assert.ok(multiRoundBudgets[4] <= Number(db.engineSettings.maxTokens) - 40, 'the final answer receives only unspent turn tokens');
+  const reasoningBudgets = payloads.map((payload) => Number(payload.reasoning_budget_tokens));
+  assert.ok(
+    reasoningBudgets.slice(1).every((budget, index) => budget <= reasoningBudgets[index]),
+    `each tool round must consume from one shared reasoning budget: ${reasoningBudgets.join(', ')}`
+  );
+  payloads.length = 0; mode = 'narrated-tool';
   const narratedEvents = await runTurn();
-  const narratedVisible = narratedEvents.filter((event) => event.type === 'chunk').map((event) => String(event.text)).join('')
-    .split('<think>').map((part, index) => index === 0 ? part : part.slice(part.indexOf('</think>') + '</think>'.length)).join('');
-  assert.ok(narratedVisible.includes('I will check the clock.'), 'pre-tool narration is streamed');
-  assert.ok(!narratedVisible.includes('clock.The answer.'), 'answer text from separate tool rounds must not be glued together');
-  assert.ok(narratedVisible.includes('clock.\n\n'), 'a paragraph break separates tool rounds');
-
+  const indexOf = (match: (event: Record<string, unknown>) => boolean) => narratedEvents.findIndex(match), resetIndex = indexOf((event) => event.type === 'answer_reset');
+  const narrationIndex = indexOf((event) => event.type === 'chunk' && String(event.text).includes('I will check the clock.'));
+  assert.ok(narrationIndex >= 0 && narrationIndex < resetIndex && resetIndex < indexOf((event) => String(event.text).includes('The answer.'))
+    && narratedEvents.filter((event) => event.type === 'answer_reset').length === 1, 'narration streams, then is reset exactly once before the final answer');
+  assert.equal(narratedEvents.reduce((text, event) => event.type === 'answer_reset' ? '' : event.type === 'chunk' ? text + String(event.text) : text, ''),
+    'The answer.', 'tool rounds are neither glued nor duplicated in the saved reply');
   payloads.length = 0;
   mode = 'file';
   req.body.enabledPluginIds = ['agent_file_ops'];
@@ -382,27 +385,23 @@ test('chat route streams a tool round followed by the model answer', async (t) =
   assert.ok(!fileTurn.some((event) => event.type === 'file_approval' || event.type === 'vault_file'));
   assert.ok(!fileTurn.some((event) => event.type === 'tool'));
   assert.equal(fs.existsSync(path.join(modelDir, 'repo', 'note.txt')), false, 'the model cannot write files');
-
   mode = 'unauthorized';
   const unauthorized = await runTurn();
   assert.ok(unauthorized.some((event) =>
     event.type === 'error' && String(event.error).includes('unauthorized tool')
   ));
   assert.ok(!unauthorized.some((event) => event.type === 'tool'));
-
   mode = 'unreachable';
   const failed = await runTurn();
   assert.ok(failed.some((event) =>
     event.type === 'error' && String(event.error).includes('test inference unavailable')
   ));
   assert.ok(!failed.some((event) => event.type === 'chunk' || event.type === 'done'));
-
   mode = 'truncated';
   const truncated = await runTurn();
   assert.ok(truncated.some((event) => event.type === 'chunk' && event.text === 'partial answer'));
   assert.ok(truncated.some((event) => event.type === 'error' && String(event.error).includes('completion marker')));
   assert.ok(!truncated.some((event) => event.type === 'done'));
-
   mode = 'answer';
   req.body.forceWebGrounding = true;
   const loadCountBeforeGrounding = loadCount;
@@ -455,7 +454,6 @@ test('chat route streams a tool round followed by the model answer', async (t) =
   const memoryToolSchemas = payloads[0].tools as Array<{ function?: { name?: string } }>;
   assert.deepEqual(memoryToolSchemas.map((tool) => tool.function?.name), ['memory_probe', 'system_context', 'precision_calculator']);
   assert.equal(memoryToolSchemas.some((tool) => tool.function?.name === 'web_search'), false, 'web remains unavailable when disabled');
-
   db.memoryEmbeddingConfig.embeddingModel = 'missing-nomic-model.gguf';
   payloads.length = 0;
   const missingEmbeddingModel = await runTurn();
@@ -489,7 +487,6 @@ test('chat route streams a tool round followed by the model answer', async (t) =
   assert.equal(loadCount, loadCountBeforeMissingChatModel);
   fs.writeFileSync(modelFile, ggufFixture());
   db.engineSettings.activeModelId = 'chat-route-test';
-
   const orch = new LLMCPOrchestrator();
   const session = orch.storageOrchestrator.createFreshInstallSnapshot().sessions[0];
   const turn = await orch.orchestrateTurn({
@@ -515,7 +512,6 @@ test('chat route streams a tool round followed by the model answer', async (t) =
   assert.ok(system.includes('Structured Thinking'));
   assert.ok(sentMessages.length > 21, 'server retains prepared history rather than truncating to 20 messages');
   assert.equal(sentMessages.at(-1)?.content, 'Where is the sapphire archive?');
-
   const offlineSession = { ...session, webSearchEnabled: false };
   const offlineTurn = await orch.orchestrateTurn({
     rawPrompt: 'Continue the offline story.',
@@ -538,7 +534,6 @@ test('chat route streams a tool round followed by the model answer', async (t) =
   const offlineSystem = (payloads[0].messages as Array<{ role: string; content: string }>)[0].content;
   assert.equal(offlineSystem.includes('Current Clock & Evidence Priority'), false);
   assert.equal(offlineSystem.includes('Authoritative local clock'), false);
-
   db.engineSettings.modelTtlSeconds = 60;
   const calls: string[] = [];
   let releaseLoad!: () => void;

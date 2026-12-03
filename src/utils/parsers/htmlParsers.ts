@@ -212,6 +212,7 @@ export function parseHtmlDocumentStateMachine(rawHtml: string, baseUrl: string):
   let inAnchor = false;
   let anchorHref = '';
   let anchorBuf = '';
+  let tableRowHasCell = false;
 
   let idx = 0;
   while (idx < cleaned.length) {
@@ -328,6 +329,24 @@ export function parseHtmlDocumentStateMachine(rawHtml: string, baseUrl: string):
       continue;
     }
 
+    if (tagName === 'td' || tagName === 'th') {
+      if (!isClosing) {
+        mdOut += tableRowHasCell ? ' | ' : '| ';
+        plainOut += tableRowHasCell ? ' | ' : '| ';
+        tableRowHasCell = true;
+      }
+      continue;
+    }
+
+    if (tagName === 'tr') {
+      if (isClosing && tableRowHasCell) {
+        mdOut += ' |\n\n';
+        plainOut += ' |\n';
+        tableRowHasCell = false;
+      }
+      continue;
+    }
+
     if (tagName === 'br') {
       mdOut += '\n';
       plainOut += '\n';
@@ -341,7 +360,6 @@ export function parseHtmlDocumentStateMachine(rawHtml: string, baseUrl: string):
       tagName === 'article' ||
       tagName === 'header' ||
       tagName === 'footer' ||
-      tagName === 'tr' ||
       tagName === 'blockquote' ||
       tagName === 'pre'
     ) {

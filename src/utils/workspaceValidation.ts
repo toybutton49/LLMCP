@@ -37,7 +37,7 @@ export function validateWorkspaceSync(input: unknown): string | null {
   }
   for (const [key, fields] of Object.entries({
     branding: ['appName', 'appSubtitle'],
-    engineSettings: ['activeModelId', 'llamaCppBaseUrl', 'accentTheme', 'uiDensity']
+    engineSettings: ['activeModelId', 'llamaCppBaseUrl']
   })) {
     const record = input[key];
     if (!isRecord(record)) continue;

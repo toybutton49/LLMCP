@@ -5,8 +5,6 @@ import {
   MemoryEmbeddingConfig,
   MemoryFactInput,
   ReasoningEffortLevel,
-  UiDensityId,
-  WorkbenchAccentId,
   WorkspaceBranding
 } from '../utils/workspaceTypes';
 import type { WorkspaceMessage, WorkspaceSession } from '../data/seedData';
@@ -31,8 +29,6 @@ export interface WorkspaceEngineSetterGroup {
   setTtsVoice: (v: string) => void;
   setTtsSpeed: (v: number) => void;
   setMaxContextTokens: (v: number) => void;
-  setAccentTheme: (v: WorkbenchAccentId) => void;
-  setUiDensity: (v: UiDensityId) => void;
 }
 
 export function applyHydratedEngineSettings(
@@ -91,10 +87,6 @@ export function applyHydratedEngineSettings(
   if (activeCfg && typeof activeCfg === 'object' && typeof (activeCfg as { contextSize?: unknown }).contextSize === 'number') {
     setters.setMaxContextTokens((activeCfg as { contextSize: number }).contextSize);
   }
-  if (eng.accentTheme === 'emerald' || eng.accentTheme === 'crimson' || eng.accentTheme === 'violet') {
-    setters.setAccentTheme(eng.accentTheme);
-  }
-  if (eng.uiDensity === 'compact') setters.setUiDensity('compact');
   if (typeof eng.ttsModelId === 'string') setters.setTtsModelId(eng.ttsModelId);
   if (typeof eng.ttsVoice === 'string' && isKnownKokoroVoice(eng.ttsVoice)) setters.setTtsVoice(eng.ttsVoice);
   if (typeof eng.ttsSpeed === 'number' && Number.isFinite(eng.ttsSpeed)) setters.setTtsSpeed(clampTtsSpeed(eng.ttsSpeed));
@@ -127,8 +119,6 @@ export function applyFreshWorkspaceSnapshot(
   setters.setTtsVoice(fresh.engineSettings.ttsVoice ?? TTS_DEFAULTS.voice);
   setters.setTtsSpeed(fresh.engineSettings.ttsSpeed ?? TTS_DEFAULTS.speed);
   setters.setMaxContextTokens(fresh.engineSettings.contextSize ?? HARDWARE_DEFAULTS.contextSize);
-  setters.setAccentTheme(fresh.engineSettings.accentTheme);
-  setters.setUiDensity(fresh.engineSettings.uiDensity);
   setters.setSessions(fresh.sessions);
   setters.setActiveSessionId(fresh.sessions[0].id);
   setters.setMessagesBySession(fresh.messagesBySession);
@@ -141,7 +131,6 @@ export function applyHydratedUiAndCollections(
   workspaceTabs: readonly string[],
   setters: {
     setActiveSessionId: (id: string) => void;
-    setDarkMode: (v: boolean) => void;
     setSidebarCollapsed: (v: boolean) => void;
     setActiveTab: (v: WorkspaceTab) => void;
     setMemories: (v: MemoryFactInput[]) => void;
@@ -155,7 +144,6 @@ export function applyHydratedUiAndCollections(
       ? ui.activeSessionId
       : normalizedSessions[0].id
   );
-  if (typeof ui.darkMode === 'boolean') setters.setDarkMode(ui.darkMode);
   if (typeof ui.sidebarCollapsed === 'boolean') setters.setSidebarCollapsed(ui.sidebarCollapsed);
   if (typeof ui.activeTab === 'string' && workspaceTabs.includes(ui.activeTab)) {
     setters.setActiveTab(ui.activeTab as WorkspaceTab);

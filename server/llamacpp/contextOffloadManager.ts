@@ -190,12 +190,17 @@ export class ContextOffloadManager {
           (mode === 'pending' && record.recordType === 'memory_directive' && record.sourceActive)
         )
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      if (mode === 'pending' && staleConversationRecords.length === 0) {
+        this.nextAttemptAt = 0;
+        this.setStatus({ state: 'idle', staleRecords: 0, lastError: undefined });
+        return 0;
+      }
       const model = this.dependencies.resolveModel(localDb.memoryEmbeddingConfig.embeddingModel || '');
       if (!model) {
         const error = `Required Nomic embedding model is missing or not selected in ${APP_ENV.modelsDir}: "${localDb.memoryEmbeddingConfig.embeddingModel || ''}".`;
         this.nextAttemptAt = Date.now() + APP_ENV.offloadRetryDelayMs;
         this.setStatus({ state: 'blocked', staleRecords: staleConversationRecords.length, lastError: error });
-        serverLogger.error('context', 'Context-length pressure offload blocked', new Error(error));
+        serverLogger.warn('context', 'Context-length indexing is waiting for an embedding model.', { staleRecords: staleConversationRecords.length });
         return 0;
       }
 

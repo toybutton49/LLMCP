@@ -27,6 +27,67 @@ export interface NormalizedChatGenerationParams {
   ttlSeconds: number;
 }
 
+export function clipToolOutputForPrompt(rawOutput: string, maxTokens: number): string {
+  const output = String(rawOutput || '').trim();
+  if (!output || estimateTokenCount(output) <= maxTokens) return output;
+  const marker = '\n\n[Tool evidence truncated for context; full result remains in sources and the debug export.]';
+  const markerTokens = estimateTokenCount(marker);
+  const contentBudget = Math.max(1, maxTokens - markerTokens);
+  let low = 0;
+  let high = output.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (estimateTokenCount(output.slice(0, middle)) <= contentBudget) low = middle;
+    else high = middle - 1;
+  }
+  return `${output.slice(0, low).trimEnd()}${marker}`;
+}
+
+export function shouldRetryExplicitCalculatorRequest(
+  prompt: string,
+  calculatorUsed: boolean,
+  retryIssued: boolean,
+  round: number,
+  maxRounds: number
+): boolean {
+  const lower = prompt.toLowerCase();
+  const explicitlyRequested =
+    lower.includes('precision_calculator') ||
+    lower.includes('use calculator') ||
+    lower.includes('using the calculator');
+  return explicitlyRequested && !calculatorUsed && !retryIssued && round < maxRounds;
+}
+
+export function buildToolRoundPromptMessages(
+  answer: string,
+  completedCalls: Array<{
+    call: { id: string; name: string; arguments: string };
+    value: { outputSummary: string };
+  }>
+): Array<Record<string, unknown>> {
+  const perToolTokens = Math.max(
+    1,
+    Math.floor(GENERATION_DEFAULTS.toolResultContextTokens / Math.max(1, completedCalls.length))
+  );
+  return [
+    {
+      role: 'assistant',
+      content: answer || null,
+      tool_calls: completedCalls.map(({ call }) => ({
+        id: call.id,
+        type: 'function',
+        function: { name: call.name, arguments: call.arguments || '{}' }
+      }))
+    },
+    ...completedCalls.map(({ call, value }) => ({
+      role: 'tool',
+      tool_call_id: call.id,
+      name: call.name,
+      content: clipToolOutputForPrompt(value.outputSummary, perToolTokens)
+    }))
+  ];
+}
+
 export function normalizeChatGenerationParams(
   body: Record<string, unknown>,
   localDb: LocalDatabaseSchema,
@@ -101,6 +162,15 @@ export function buildRoundUnifiedSystemPrompt(params: {
   generationTokens: number;
   contextWindowTokens?: number;
   activeContextBudgetTokens?: number;
+  contextPressure?: {
+    usedTokens: number;
+    rawUsedTokens: number;
+    usedPercent: number;
+    thresholdPercent: number;
+    pressure: 'normal' | 'high';
+    pressureAdjusted: boolean;
+    compactedMessageCount: number;
+  };
   gen: NormalizedChatGenerationParams;
   startMs: number;
 }): string {
@@ -116,6 +186,13 @@ export function buildRoundUnifiedSystemPrompt(params: {
     responseBudget: {
       contextWindowTokens: params.contextWindowTokens,
       activeContextBudgetTokens: params.activeContextBudgetTokens,
+      contextUsedTokens: params.contextPressure?.usedTokens,
+      rawContextTokens: params.contextPressure?.rawUsedTokens,
+      contextUsedPercent: params.contextPressure?.usedPercent,
+      contextThresholdPercent: params.contextPressure?.thresholdPercent,
+      contextPressure: params.contextPressure?.pressure,
+      pressureAdjusted: params.contextPressure?.pressureAdjusted,
+      compactedMessageCount: params.contextPressure?.compactedMessageCount,
       maxGenerationTokens: params.generationTokens,
       reasoningBudgetTokens: resolveReasoningBudget({
         thinkingEnabled: params.gen.thinkingEnabled,
@@ -139,7 +216,13 @@ export async function prepareFittedChatRound(params: {
   hasAppendedRoleToolMessages: boolean;
   notifiedContextPressure: boolean;
   gen: NormalizedChatGenerationParams;
-  buildPrompt: (includeSystemTools: boolean, compactedSummary?: string, generationTokens?: number, activeContextBudgetTokens?: number) => string;
+  buildPrompt: (
+    includeSystemTools: boolean,
+    compactedSummary?: string,
+    generationTokens?: number,
+    activeContextBudgetTokens?: number,
+    contextPressure?: Parameters<typeof buildRoundUnifiedSystemPrompt>[0]['contextPressure']
+  ) => string;
   abortSignal: AbortSignal;
   sendContextPressureNotice: (message: string) => void;
 }) {
@@ -181,8 +264,18 @@ export async function prepareFittedChatRound(params: {
     params.sessionId
   );
   publishContextPressure(contextBudget.contextPressure);
+  const contextPressurePrompt = {
+    usedTokens: rawContextTokens,
+    rawUsedTokens: rawContextTokens,
+    usedPercent: contextBudget.contextPressure.usedPercent,
+    thresholdPercent: contextBudget.contextPressure.thresholdPercent,
+    pressure: contextBudget.contextPressure.pressure,
+    pressureAdjusted: contextBudget.pressureAdjusted,
+    compactedMessageCount: params.prePrunedMessages.length
+  };
   unifiedSystemPrompt = params.buildPrompt(
-    !params.hasAppendedRoleToolMessages, '', params.gen.maxTokens, contextBudget.effectiveTokens
+    !params.hasAppendedRoleToolMessages, '', params.gen.maxTokens, contextBudget.effectiveTokens,
+    contextPressurePrompt
   );
 
   let notified = params.notifiedContextPressure;
@@ -194,6 +287,26 @@ export async function prepareFittedChatRound(params: {
   }
 
   let fittedContext = fitConversationToContext(
+    params.normalizedConversation,
+    unifiedSystemPrompt,
+    params.activeToolSchemas,
+    params.gen.maxTokens,
+    contextBudget.effectiveTokens,
+    calibrationScale
+  );
+  const fittedPressurePrompt = {
+    ...contextPressurePrompt,
+    usedTokens: fittedContext.usedTokens,
+    compactedMessageCount: params.prePrunedMessages.length + fittedContext.evictedMessages.length
+  };
+  unifiedSystemPrompt = params.buildPrompt(
+    !params.hasAppendedRoleToolMessages,
+    '',
+    params.gen.maxTokens,
+    contextBudget.effectiveTokens,
+    fittedPressurePrompt
+  );
+  fittedContext = fitConversationToContext(
     params.normalizedConversation,
     unifiedSystemPrompt,
     params.activeToolSchemas,
@@ -222,7 +335,17 @@ export async function prepareFittedChatRound(params: {
         answerTokens: params.gen.maxTokens
       })
     ) {
-      const withSummaryPrompt = params.buildPrompt(!params.hasAppendedRoleToolMessages, summaryCandidate, params.gen.maxTokens, contextBudget.effectiveTokens);
+      const withSummaryPrompt = params.buildPrompt(
+        !params.hasAppendedRoleToolMessages,
+        summaryCandidate,
+        params.gen.maxTokens,
+        contextBudget.effectiveTokens,
+        {
+          ...fittedPressurePrompt,
+          usedTokens: fittedContext.usedTokens,
+          compactedMessageCount: params.prePrunedMessages.length + fittedContext.evictedMessages.length
+        }
+      );
       const refitted = fitConversationToContext(
         params.normalizedConversation,
         withSummaryPrompt,
@@ -244,7 +367,12 @@ export async function prepareFittedChatRound(params: {
       !params.hasAppendedRoleToolMessages,
       compactedSummaryUsed,
       describedGenerationTokens,
-      contextBudget.effectiveTokens
+      contextBudget.effectiveTokens,
+      {
+        ...fittedPressurePrompt,
+        usedTokens: fittedContext.usedTokens,
+        compactedMessageCount: params.prePrunedMessages.length + fittedContext.evictedMessages.length
+      }
     );
     fittedContext = fitConversationToContext(
       params.normalizedConversation,

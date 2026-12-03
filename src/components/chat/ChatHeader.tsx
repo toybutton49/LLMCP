@@ -29,6 +29,7 @@ interface ChatHeaderProps {
   onForkSession?: () => void;
   onExportMarkdown?: () => void;
   onDownloadChatDebug?: () => void;
+  isDownloadingChatDebug?: boolean;
   onClearSessionMessages: () => void;
   activeProviderId?: string;
   activeModelId?: string;
@@ -44,7 +45,8 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   onUpdateSession,
   onClearSessionMessages,
   onOpenTokenAnalytics,
-  onDownloadChatDebug
+  onDownloadChatDebug,
+  isDownloadingChatDebug = false
 }) => {
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(session.title);
@@ -130,7 +132,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           role="status"
           aria-label="Memory is always on"
           data-testid="chat-memory-status"
-          title="Persistent memory is always on"
+          title="Octopus can use saved instructions and remembered information"
           className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300"
         >
           <Database className="memory-indicator-pulse h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
@@ -143,8 +145,8 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           aria-pressed={session.webSearchEnabled === true}
           onClick={() => onUpdateSession({ webSearchEnabled: session.webSearchEnabled !== true })}
           title={session.webSearchEnabled === true
-            ? 'Live web search is enabled for this chat (click to disable)'
-            : 'Live web search is disabled for this chat (click to enable)'}
+            ? 'Turn off web search for this chat'
+            : 'Allow Octopus to search the web in this chat'}
           className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
             session.webSearchEnabled === true
               ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
@@ -156,8 +158,11 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           <span className="font-mono opacity-80">{session.webSearchEnabled === true ? 'On' : 'Off'}</span>
         </button>
 
-        <label className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-          Thinking
+        <label
+          data-testid="chat-thinking-control"
+          className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-900 px-2 py-1 text-xs text-zinc-600 dark:text-zinc-300 shadow-xs"
+        >
+          <span className="font-medium">Thinking:</span>
           <select
             aria-label="Chat reasoning effort"
             value={(session.thinkingEnabled ?? thinkingEnabled) ? (session.reasoningEffort ?? reasoningEffort) : 'off'}
@@ -168,7 +173,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 onUpdateSession({ thinkingEnabled: true, reasoningEffort: value });
               }
             }}
-            className="rounded-md border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-900 px-2 py-1 text-xs text-zinc-800 dark:text-zinc-200"
+            className="bg-transparent text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none cursor-pointer"
           >
             <option value="off">Off</option>
             <option value="low">Low</option>
@@ -180,8 +185,8 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           <button
             type="button"
             onClick={onOpenTokenAnalytics}
-            title="Inspect Token Allocation & Analytics"
-            aria-label="Inspect Token Analytics"
+            title="See token use and available context"
+            aria-label="See token use"
             className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono rounded-md border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer whitespace-nowrap shadow-xs"
           >
             <BarChart2 className="w-3.5 h-3.5 text-accent shrink-0" />
@@ -194,12 +199,13 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             type="button"
             data-testid="download-chat-btn"
             onClick={onDownloadChatDebug}
-            title="Download Chat Log for Debugging (.json)"
+            disabled={isDownloadingChatDebug}
+            title={isDownloadingChatDebug ? 'Preparing the diagnostic file...' : 'Download this chat and its diagnostics as JSON'}
             aria-label="Download Chat for Debugging"
-            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono rounded-md border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono rounded-md border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-50 disabled:pointer-events-none transition-colors cursor-pointer whitespace-nowrap shadow-xs"
           >
             <Download className="w-3.5 h-3.5 text-accent shrink-0" />
-            <span className="hidden sm:inline font-sans">Download</span>
+            <span className="hidden sm:inline font-sans">{isDownloadingChatDebug ? 'Preparing' : 'Download'}</span>
           </button>
         )}
 
@@ -210,7 +216,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           onClick={() => {
             if (messageCount > 0) setIsConfirmingClear(true);
           }}
-          title={messageCount > 0 ? 'Reset messages in this chat' : 'Chat is already empty'}
+          title={messageCount > 0 ? 'Remove all messages from this chat' : 'This chat is already empty'}
           aria-label="Reset chat"
           className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono rounded-md border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer whitespace-nowrap shadow-xs"
         >
@@ -226,7 +232,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             onClearSessionMessages();
           }}
           title="Clear chat?"
-          description="Are you sure you want to clear all messages in this conversation? This action cannot be undone."
+          description="Are you sure you want to clear all messages in this conversation? The other chats are not affected."
           confirmLabel="Confirm"
           testId="clear-chat-confirmation"
           confirmTestId="confirm-clear-chat-btn"

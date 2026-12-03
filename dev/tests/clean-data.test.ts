@@ -256,7 +256,7 @@ test('normal database initialization after a wipe restores defaults, not old cha
     schemaVersion: 1,
     engineSettings: { defaultTemperature: 0.2, preferredLocalPort: Number(env.PORT) },
     memoryEmbeddingConfig: { embeddingModel: 'private-old-model' },
-    uiPreferences: { darkMode: false, sidebarCollapsed: true }
+    uiPreferences: { sidebarCollapsed: true }
   });
   const model = write(root, 'models/chat.gguf', 'preserve weights');
   await wipeAppData({ workspaceRoot: root, env, apply: true });
@@ -270,15 +270,14 @@ test('normal database initialization after a wipe restores defaults, not old cha
   assert.equal(result.status, 0, result.stderr);
   const fresh = JSON.parse(fs.readFileSync(database, 'utf8'));
   const freshSettings = JSON.parse(fs.readFileSync(settings, 'utf8'));
-  assert.equal(fresh.vaultMasterHash, null);
-  assert.equal(fresh.vaultLocked, false);
+  assert.equal('vaultMasterHash' in fresh, false);
+  assert.equal('vaultLocked' in fresh, false);
   assert.deepEqual(fresh.memories, []);
   assert.equal(fresh.sessions.length, 1);
   assert.equal(fresh.sessions[0].title, 'New Chat');
   assert.deepEqual(fresh.messagesBySession[fresh.sessions[0].id], []);
   assert.equal(freshSettings.engineSettings.defaultTemperature, GENERATION_DEFAULTS.temperature);
   assert.equal(freshSettings.memoryEmbeddingConfig.embeddingModel, '');
-  assert.equal(freshSettings.uiPreferences.darkMode, true);
   assert.equal(freshSettings.uiPreferences.sidebarCollapsed, false);
   assert.equal(fs.readFileSync(model, 'utf8'), 'preserve weights');
 });

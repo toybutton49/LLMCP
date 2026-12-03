@@ -11,6 +11,16 @@ import {
   collectRetainedMessageIds, normalizeConversationWithSourceIds,
   type ChatHistoryMessage
 } from '../../server/routes/chatHistoryPruning';
+import { clipToolOutputForPrompt } from '../../server/routes/chatRequestHelpers';
+import { estimateTokenCount } from '../../src/utils/tokens';
+
+test('tool evidence is clipped for the prompt without pretending the source output disappeared', () => {
+  const full = Array.from({ length: 500 }, (_, index) => `evidence-${index}`).join(' ');
+  const clipped = clipToolOutputForPrompt(full, 96);
+  assert.ok(estimateTokenCount(clipped) <= 96);
+  assert.ok(clipped.startsWith('evidence-0'));
+  assert.ok(clipped.includes('full result remains in sources and the debug export'));
+});
 
 test('client and server normalize the same turns while retaining source message IDs', () => {
   const history: ChatHistoryMessage[] = [

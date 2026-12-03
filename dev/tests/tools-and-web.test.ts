@@ -14,7 +14,13 @@ import {
   sysContextPlugin
 } from '../../src/tools/plugins/systemContextTool';
 import { isAsciiDigit } from '../../src/utils/structuredParsers';
-import { buildWebContextFromPages, detectWebGroundingNeed } from '../../src/utils/webTools';
+import {
+  buildWebContextFromPages,
+  detectWebGroundingNeed,
+  evaluateWebSearchRelevance,
+  normalizeWebSearchQuery,
+  parseHtmlToReadableDocument
+} from '../../src/utils/webTools';
 import { orchestrator } from '../../src/orchestrators';
 import {
   executeModelToolCallOnServer, parseToolArgsObject, performBuiltInWebGrounding, prepareChatWebGroundingRequest
@@ -33,30 +39,45 @@ test('model tool arguments must be strict JSON objects', () => {
     (error) => error instanceof Error && error.message.includes('JSON object'));
 });
 
-test('general web results are returned without being displaced by news feeds', async () => {
-  const originalFetch = globalThis.fetch;
-  const requested: string[] = [];
-  globalThis.fetch = async (input) => {
-    const url = String(input);
-    requested.push(url);
-    if (url.includes('html.duckduckgo.com')) {
-      return new Response(`<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.example.org%2Fguide&amp;rut=abc">Documentation</a>
-        <a class="result__snippet">A guide to the requested subject.</a>`);
-    }
-    if (url.includes('bing.com/search')) {
-      return new Response('<rss><channel><item><title>University handbook</title><link>https://university.example.org/handbook</link><description>Academic reference</description></item></channel></rss>');
-    }
-    return new Response('<rss><channel>' + Array.from({ length: 6 }, (_, i) =>
-      `<item><title>News ${i}</title><link>https://news.example.org/${i}</link></item>`).join('') + '</channel></rss>');
-  };
-  try {
-    const results = await performWebSearch('subject documentation', 2);
-    assert.ok(results.some((item) => item.url === 'https://docs.example.org/guide' && item.snippet.includes('guide')));
-    assert.ok(results.some((item) => item.url === 'https://university.example.org/handbook'));
-    assert.ok(requested.every((url) => !url.includes('/news/') && !url.includes('news.google.com')));
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+test('natural-language web queries become focused keywords and reject off-topic matches', () => {
+  const query = 'Who is the current CEO of Intel Corporation?';
+  assert.equal(normalizeWebSearchQuery(query), 'ceo intel');
+  assert.ok(evaluateWebSearchRelevance(query, {
+    title: 'Lip-Bu Tan - Intel',
+    url: 'https://www.intel.com/content/lip-bu-tan.html',
+    snippet: 'Lip-Bu Tan is Intel chief executive officer.'
+  }) >= 0.5);
+  assert.equal(evaluateWebSearchRelevance(query, {
+    title: 'Current.com Digital Banking',
+    url: 'https://current.com/',
+    snippet: 'A current account and debit card.'
+  }), 0);
+});
+
+test('web search returns DDGS MCP results, dropping duplicate and non-http URLs', async () => {
+  const results = await performWebSearch('subject documentation', 6);
+  assert.deepEqual(results.map((item) => item.url), ['https://docs.example.org/guide', 'https://university.example.org/handbook']);
+  assert.ok(results[0].snippet.includes('guide'));
+  assert.ok(results.every((item) => item.source === 'ddgs'));
+  assert.equal((await performWebSearch('subject documentation', 1)).length, 1);
+});
+
+test('web search forwards the query and result limit to the DDGS search_text tool', async () => {
+  const [echo] = await performWebSearch('echo Who is the CEO of Intel?', 3);
+  assert.deepEqual(JSON.parse(echo.snippet), { query: 'echo Who is the CEO of Intel?', max_results: 3, backend: 'auto' });
+});
+
+test('web search retries a failed DDGS auto pick with named engines, reports persistent tool errors, and recovers after a crash', async (t) => {
+  const warnings = t.mock.method(serverLogger, 'warn');
+  assert.equal((await performWebSearch('flaky'))[0]?.url, 'https://flaky.example.org/');
+  assert.ok(warnings.mock.calls.some((call) =>
+    call.arguments[1] === 'DDGS search attempt failed; retrying.' &&
+    (call.arguments[2] as { query?: string })?.query === 'flaky'
+  ));
+  await assert.rejects(performWebSearch('provider-down'), (error: Error) => error.message.includes('No results found.'));
+  await assert.rejects(performWebSearch('crash'), (error: Error) => error.message.includes('DDGS MCP server exited'));
+  const results = await performWebSearch('subject documentation', 6);
+  assert.equal(results[0]?.url, 'https://docs.example.org/guide');
 });
 
 test('model web searches reject missing queries rather than searching a fixed topic', async () => {
@@ -70,29 +91,11 @@ test('explicit searches retain their original topic and punctuation', () => {
   assert.equal(detectWebGroundingNeed('What is the latest C++ release?').suggestedQuery, 'What is the latest C++ release?');
 });
 
-test('general web search falls back when a provider is unavailable', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (input) => {
-    if (String(input).includes('html.duckduckgo.com')) throw new Error('unavailable');
-    return new Response('<rss><channel><item><title>Reference</title><link>https://docs.example.org/reference</link><description>Reference page</description></item></channel></rss>');
-  };
-  try {
-    const results = await performWebSearch('reference', 1);
-    assert.equal(results[0]?.url, 'https://docs.example.org/reference');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
 test('web context retrieves page content for general search results', async (t) => {
   t.mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input) => {
     const url = String(input);
-    if (url.includes('html.duckduckgo.com')) {
-      return new Response('<a class="result__a" href="https://docs.example.org/guide">Documentation</a><a class="result__snippet">Short introduction to the subject.</a>');
-    }
-    if (url.includes('bing.com/search')) return new Response('<rss><channel></channel></rss>');
     if (url === 'https://docs.example.org/guide') {
       return new Response('<html><title>Documentation</title><body>Subject reference details available only inside the actual page.</body></html>', {
         headers: { 'content-type': 'text/html' }
@@ -146,6 +149,15 @@ test('page ranking keeps short data lines such as live readings', () => {
   assert.ok(top.excerpt.includes('Overcast') && top.excerpt.includes('Feels 2'), top.excerpt);
 });
 
+test('fetched HTML tables retain cell separators', () => {
+  const parsed = parseHtmlToReadableDocument(
+    '<table><tr><th>City</th><th>Temperature</th></tr><tr><td>Boston</td><td>41 F</td></tr></table>',
+    'https://weather.example.org/table'
+  );
+  assert.ok(parsed.content.includes('| City | Temperature |'));
+  assert.ok(parsed.content.includes('| Boston | 41 F |'));
+});
+
 test('grounding queries resolve follow-ups and never inject the timezone as a search term', () => {
   const now = new Date();
   const clock = getSysContextMetadata(now);
@@ -168,10 +180,6 @@ test('model web_search returns readable page excerpts, not only result snippets'
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input) => {
     const url = String(input);
-    if (url.includes('html.duckduckgo.com')) {
-      return new Response('<a class="result__a" href="https://weather.example.org/grand-rapids">Grand Rapids Weather</a><a class="result__snippet">Check current conditions.</a>');
-    }
-    if (url.includes('bing.com/search')) return new Response('<rss><channel></channel></rss>');
     if (url === 'https://weather.example.org/grand-rapids') {
       return new Response('<html><title>Grand Rapids Weather</title><body><h1>Grand Rapids, MI</h1><p>41°F</p><p>Overcast</p><p>Wind NW 12 mph</p></body></html>', {
         headers: { 'content-type': 'text/html' }
@@ -182,6 +190,40 @@ test('model web_search returns readable page excerpts, not only result snippets'
   try {
     const result = await executeModelToolCallOnServer('web_search', { query: 'grand rapids current temperature' }, {} as LocalDatabaseSchema);
     assert.ok(result.outputSummary.includes('41°F'), result.outputSummary);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('model web_search treats a URL in query as a fetch', async (t) => {
+  t.mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
+  const fetched: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    fetched.push(String(input));
+    return new Response(
+      '<html><head><title>Release notes</title></head><body><p>Full release documentation.</p></body></html>',
+      { headers: { 'content-type': 'text/html' } }
+    );
+  };
+  try {
+    const result = await executeModelToolCallOnServer(
+      'web_search',
+      { query: 'https://nodejs.org/en/download/releases' },
+      {} as LocalDatabaseSchema
+    );
+    const phrased = await executeModelToolCallOnServer(
+      'web_search',
+      { query: 'fetch https://nodejs.org/en/download/releases' },
+      {} as LocalDatabaseSchema
+    );
+    assert.deepEqual(fetched, [
+      'https://nodejs.org/en/download/releases',
+      'https://nodejs.org/en/download/releases'
+    ]);
+    assert.ok(result.outputSummary.includes('Full release documentation'));
+    assert.ok(result.inputSummary.startsWith('URL:'));
+    assert.ok(phrased.outputSummary.includes('Full release documentation'));
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -289,6 +331,10 @@ test('Built-in Tool Invocation via invokeToolCallByName', () => {
   );
   assert.equal(res.pluginId, 'system_context');
   assert.ok(res.outputSummary.includes('sys_date'), 'Includes date in output');
+
+  const alias = invokeToolCallByName('sys_ctx', {}, { providerId: 'llamacpp' });
+  assert.equal(alias.pluginId, 'sys_ctx');
+  assert.ok(alias.outputSummary.includes('iso_timestamp'));
 });
 
 test('Unsupported tool implementations fail instead of returning placeholder success', () => {

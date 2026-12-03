@@ -5,7 +5,7 @@ import {
 } from '../data/seedData';
 
 import {
-  WorkspaceBranding, MemoryEmbeddingConfig, MemoryFactInput, WorkbenchAccentId, UiDensityId, LocalProviderId,
+  WorkspaceBranding, MemoryEmbeddingConfig, MemoryFactInput, LocalProviderId,
   type GlobalWorkflowSettings
 } from '../utils/workspaceTypes';
 import { mutateMemoryItem } from '../utils/promptAndMutations';
@@ -16,7 +16,6 @@ import { WorkspaceTab } from '../components/layout/Sidebar';
 import { ProviderOption } from '../components/ChatView';
 import { orchestrator } from '../orchestrators';
 import { useStatusNotices } from './useStatusNotices';
-import { exportEncryptedWorkspace, restoreEncryptedWorkspace } from './restoreEncryptedWorkspace';
 import {
   DEFAULT_MEMORY_EMBEDDING_CONFIG, DEFAULT_PROVIDERS,
   normalizeLoadedSessions, normalizeLoadedBranding,
@@ -39,9 +38,6 @@ const WORKSPACE_TABS: readonly string[] = ['chat', 'memory', 'analytics', 'gatew
  * revision this page last saw so a stale tab can never overwrite newer data.
  */
 export function useWorkspaceState() {
-  const [darkMode, setDarkMode] = useState<boolean>(true);
-  const [accentTheme, setAccentTheme] = useState<WorkbenchAccentId>('copper');
-  const [uiDensity, setUiDensity] = useState<UiDensityId>('comfortable');
   const [branding, setBranding] = useState<WorkspaceBranding>(() => normalizeLoadedBranding(DEFAULT_BRANDING));
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('chat');
@@ -75,17 +71,13 @@ export function useWorkspaceState() {
 
   const [isHydrated, setIsHydrated] = useState(false);
   const [hydrationError, setHydrationError] = useState<string | null>(null);
-  const [vaultLocked, setVaultLocked] = useState(false);
-  const [hasMasterPassphrase, setHasMasterPassphrase] = useState(false);
   const [syncBlocked, setSyncBlocked] = useState(false);
   const syncQueueRef = workspaceWriteQueue;
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestSyncRef = useRef<(object & { engineSettings?: Record<string, unknown>; sessions?: WorkspaceSession[] }) | null>(null);
-  const restoringRef = useRef(false);
   const unsavedRef = useRef(0);
   const mountedRef = useRef(true);
   const syncBlockedRef = useRef(false);
-  const vaultLockedRef = useRef(false);
   const providersReqIdRef = useRef(0);
   const providersAbortRef = useRef<AbortController | null>(null);
 
@@ -97,14 +89,6 @@ export function useWorkspaceState() {
       providersAbortRef.current = null;
     };
   }, []);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (darkMode) root.classList.add('dark');
-    else root.classList.remove('dark');
-    root.setAttribute('data-accent', accentTheme);
-    root.setAttribute('data-density', uiDensity);
-  }, [darkMode, accentTheme, uiDensity]);
 
   useEffect(() => {
     if (typeof document !== 'undefined' && branding.appName) {
@@ -120,26 +104,6 @@ export function useWorkspaceState() {
     return () => window.removeEventListener('beforeunload', warnBeforeLeaving);
   }, []);
 
-  const handleVaultStateChanged = useCallback((locked: boolean, hasPassphrase = true) => {
-    vaultLockedRef.current = locked;
-    setHasMasterPassphrase(hasPassphrase);
-    setVaultLocked(locked);
-    if (locked) {
-      providersReqIdRef.current += 1;
-      providersAbortRef.current?.abort();
-      providersAbortRef.current = null;
-      if (syncTimerRef.current) {
-        clearTimeout(syncTimerRef.current);
-        syncTimerRef.current = null;
-      }
-      setIsHydrated(false);
-      setHydrationError(null);
-      setSessions(INITIAL_SESSIONS);
-      setMessagesBySession(INITIAL_MESSAGES_BY_SESSION);
-      setMemories(INITIAL_MEMORIES);
-    }
-  }, []);
-
   const refreshProviders = useCallback(async () => {
     const reqId = ++providersReqIdRef.current;
     providersAbortRef.current?.abort();
@@ -148,10 +112,6 @@ export function useWorkspaceState() {
     try {
       const response = await fetch('/api/providers', { cache: 'no-store', signal: controller.signal });
       if (!mountedRef.current || reqId !== providersReqIdRef.current || controller.signal.aborted) return;
-      if (response.status === 423) {
-        handleVaultStateChanged(true, true);
-        return;
-      }
       if (!response.ok) throw new Error(`Provider request failed (${response.status}).`);
       const data = await response.json() as {
         providers?: ProviderOption[];
@@ -198,41 +158,22 @@ export function useWorkspaceState() {
         'error'
       );
     }
-  }, [handleVaultStateChanged, setStatusNotice]);
+  }, [setStatusNotice]);
 
   const hydrateWorkspace = useCallback(async (signal?: AbortSignal) => {
-    const authResponse = await fetch('/api/local-auth/status', { cache: 'no-store', signal });
-    if (authResponse.ok) {
-      const authData = await authResponse.json() as { vaultLocked?: boolean; hasMasterPassphrase?: boolean };
-      if (signal?.aborted) return;
-      setHasMasterPassphrase(Boolean(authData.hasMasterPassphrase));
-      if (authData.vaultLocked) {
-        handleVaultStateChanged(true, Boolean(authData.hasMasterPassphrase));
-        return;
-      }
-    }
     const response = await fetch('/api/local-db', { cache: 'no-store', signal });
-    if (response.status === 423) {
-      const lockedBody = await response.json().catch(() => ({})) as { hasMasterPassphrase?: boolean };
-      if (!signal?.aborted) handleVaultStateChanged(true, lockedBody.hasMasterPassphrase ?? true);
-      return;
-    }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
     if (signal?.aborted) return;
     if (!data || !Array.isArray(data.sessions) || !data.messagesBySession || typeof data.messagesBySession !== 'object') {
       throw new Error('Invalid server workspace response');
     }
-    vaultLockedRef.current = Boolean(data.vaultLocked);
-    setHasMasterPassphrase(Boolean(data.hasMasterPassphrase));
-    setVaultLocked(Boolean(data.vaultLocked));
     const normalizedSessions = normalizeLoadedSessions(data.sessions, data.messagesBySession);
     setKnownWorkspaceRevision(data.revision);
     setSessions(normalizedSessions);
     setMessagesBySession(data.messagesBySession);
     applyHydratedUiAndCollections(data, normalizedSessions, WORKSPACE_TABS, {
       setActiveSessionId,
-      setDarkMode,
       setSidebarCollapsed,
       setActiveTab,
       setMemories,
@@ -255,28 +196,12 @@ export function useWorkspaceState() {
       setTtsModelId,
       setTtsVoice,
       setTtsSpeed,
-      setMaxContextTokens,
-      setAccentTheme,
-      setUiDensity
+      setMaxContextTokens
     });
     setIsHydrated(true);
     setHydrationError(null);
     void refreshProviders();
-  }, [handleVaultStateChanged, refreshProviders]);
-
-  const unlockVault = useCallback(async (passphrase: string) => {
-    const response = await fetch('/api/local-auth/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ passphrase: passphrase.trim(), action: 'unlock' })
-    });
-    const data = await response.json().catch(() => ({})) as { error?: string; vaultLocked?: boolean };
-    if (!response.ok) throw new Error(data.error || 'Invalid local vault passphrase.');
-    vaultLockedRef.current = Boolean(data.vaultLocked);
-    setVaultLocked(Boolean(data.vaultLocked));
-    setHasMasterPassphrase(true);
-    await hydrateWorkspace();
-  }, [hydrateWorkspace]);
+  }, [refreshProviders]);
 
   // Hydrate exclusively from the server; there is no browser-side fallback copy.
   useEffect(() => {
@@ -294,15 +219,15 @@ export function useWorkspaceState() {
 
   // Auto-discover chat models in ./models whenever switching to Chat/Settings or refocusing the window
   useEffect(() => {
-    if (!isHydrated || vaultLocked) return;
+    if (!isHydrated) return;
     if (activeTab === 'chat' || activeTab === 'gateway') void refreshProviders();
     const onFocus = () => void refreshProviders();
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [isHydrated, vaultLocked, activeTab, refreshProviders]);
+  }, [isHydrated, activeTab, refreshProviders]);
 
   useEffect(() => {
-    if (!isHydrated || vaultLocked) return;
+    if (!isHydrated) return;
     const engineSettings = {
       activeProviderId: 'llamacpp' as const,
       activeModelId,
@@ -317,36 +242,30 @@ export function useWorkspaceState() {
       modelTtlSeconds,
       ttsModelId,
       ttsVoice,
-      ttsSpeed,
-      accentTheme,
-      uiDensity
+      ttsSpeed
     };
     const payload = {
       branding,
       engineSettings,
       memoryEmbeddingConfig,
-      uiState: { darkMode, sidebarCollapsed, activeTab, activeSessionId },
+      uiState: { sidebarCollapsed, activeTab, activeSessionId },
       sessions,
       messagesBySession,
       memories
     };
     latestSyncRef.current = payload;
-    if (syncBlockedRef.current || restoringRef.current) return;
+    if (syncBlockedRef.current) return;
     syncTimerRef.current = setTimeout(() => {
       syncTimerRef.current = null;
       unsavedRef.current++;
       syncQueueRef.current = syncQueueRef.current.then(async () => {
-        if (restoringRef.current || syncBlockedRef.current || vaultLockedRef.current) return;
+        if (syncBlockedRef.current) return;
         const response = await fetch('/api/local-db/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(withBaseRevision(latestSyncRef.current || payload))
         });
         const result = await response.json().catch(() => ({})) as { revision?: number; error?: string };
-        if (response.status === 423) {
-          handleVaultStateChanged(true, true);
-          return;
-        }
         if (response.status === 409) {
           syncBlockedRef.current = true;
           setSyncBlocked(true);
@@ -369,8 +288,8 @@ export function useWorkspaceState() {
     activeProviderId, activeModelId, llamaCppBaseUrl, defaultTemperature, topP, maxTokens,
     repeatPenalty, thinkingEnabled, reasoningEffort, thinkingBudget, modelTtlSeconds,
     ttsModelId, ttsVoice, ttsSpeed,
-    accentTheme, uiDensity, activeSessionId,
-    activeTab, sidebarCollapsed, darkMode, isHydrated, vaultLocked, syncBlocked, handleVaultStateChanged, setStatusNotice
+    activeSessionId,
+    activeTab, sidebarCollapsed, isHydrated, syncBlocked, setStatusNotice
   ]);
 
   const activeSession =
@@ -505,8 +424,6 @@ export function useWorkspaceState() {
       setTtsVoice,
       setTtsSpeed,
       setMaxContextTokens,
-      setAccentTheme,
-      setUiDensity,
       setSessions,
       setActiveSessionId,
       setMessagesBySession,
@@ -525,11 +442,9 @@ export function useWorkspaceState() {
       }
     });
   }, [setStatusNotice]);
-  const snapshotSync = { queue: syncQueueRef, timer: syncTimerRef, latest: latestSyncRef,
-    restoring: restoringRef, available: isHydrated && !syncBlocked };
   return {
-    isHydrated, hydrationError, vaultLocked, hasMasterPassphrase, unlockVault, handleVaultStateChanged,
-    providersLoaded, darkMode, setDarkMode, accentTheme, setAccentTheme, uiDensity, setUiDensity,
+    isHydrated, hydrationError,
+    providersLoaded,
     branding, setBranding, sidebarCollapsed, setSidebarCollapsed, activeTab, setActiveTab,
     searchQuery, setSearchQuery, statusNotices, setStatusNotice, dismissStatusNotice, clearStatusNoticeMessage, providers, activeProviderId,
     activeModelId, setActiveModelId, llamaCppBaseUrl, setLlamaCppBaseUrl, defaultTemperature, setDefaultTemperature,
@@ -542,12 +457,6 @@ export function useWorkspaceState() {
     memories, setMemories,
     refreshProviders, handleSelectGlobalProviderAndModel, handleNewSession,
     handleUpdateSession, handleRenameSession, handleDeleteSession, handleFactoryResetWorkspace,
-    restoreEncryptedWorkspace: (envelope: unknown, passphrase: string) => restoreEncryptedWorkspace(envelope, passphrase, snapshotSync,
-      { setBranding, setMemoryEmbeddingConfig, setSessions, setActiveSessionId, setMessagesBySession, setMemories,
-        setActiveModelId, setLlamaCppBaseUrl, setDefaultTemperature, setTopP, setMaxTokens, setRepeatPenalty,
-        setThinkingEnabled, setReasoningEffort, setThinkingBudget, setModelTtlSeconds,
-        setTtsModelId, setTtsVoice, setTtsSpeed, setMaxContextTokens, setAccentTheme, setUiDensity }),
-    exportEncryptedWorkspace: (passphrase: string) => exportEncryptedWorkspace(passphrase, snapshotSync),
     mutateMemoryItem
   };
 }

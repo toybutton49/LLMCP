@@ -83,9 +83,7 @@ export class ContextOrchestrator {
     }));
     const rawNormalized = normalizeConversationHistory(historyToNormalize, Math.max(1, historyToNormalize.length));
 
-    const directivesTokens = estimateTokenCount(
-      globalDirectives.map((d) => d.fact).join(' ')
-    );
+    const directivesTokens = memorySelection.tokens;
     const toolSchemasTokens = estimateTokenCount(JSON.stringify(schemas));
     const promptTokens = estimateTokenCount(input.userPrompt);
     const baseSystemTokens = estimateTokenCount(baseComposedPrompt);

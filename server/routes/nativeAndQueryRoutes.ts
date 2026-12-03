@@ -1,5 +1,5 @@
 import type { Express } from 'express';
-import { deduplicateModelIds, isMatchingModelId, isNomicEmbeddingModel } from '../../src/utils/modelIdResolver';
+import { deduplicateExactModelIds, isMatchingModelId, isNomicEmbeddingModel } from '../../src/utils/modelIdResolver';
 import { sanitizeJsonObject, sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { getLocalDbRelativePath, LocalDatabaseSchema, saveLocalDb, scanLocalFilesystemModels } from '../../server-db';
@@ -200,7 +200,7 @@ export function registerNativeAndQueryRoutes(
     const localDb = getLocalDb();
     const scanResult = scanLocalFilesystemModels();
     const modelsDir = scanResult.modelsDirectory;
-    const merged = deduplicateModelIds(scanResult.ggufModels);
+    const merged = deduplicateExactModelIds(scanResult.ggufModels);
     localDb.engineSettings.customGgufModels = merged;
     if (localDb.memoryEmbeddingConfig) {
       const currentEmbeddingModel = (localDb.memoryEmbeddingConfig.embeddingModel || '').trim();
@@ -397,7 +397,7 @@ export function registerNativeAndQueryRoutes(
     const requestedIds = Array.isArray(body.modelIds)
       ? body.modelIds.filter((id): id is string => typeof id === 'string').map((id) => id.trim())
       : [String(body.modelId || '').trim()];
-    const modelIds = deduplicateModelIds(requestedIds.filter(Boolean));
+    const modelIds = deduplicateExactModelIds(requestedIds.filter(Boolean));
     if (!modelIds.length) {
       res.status(400).json({ error: 'modelId or modelIds is required' });
       return;

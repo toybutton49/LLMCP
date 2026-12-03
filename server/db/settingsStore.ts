@@ -6,7 +6,7 @@ interface SettingsDatabase {
   schemaVersion: 1;
   engineSettings: LocalDatabaseSchema['engineSettings'];
   memoryEmbeddingConfig: LocalDatabaseSchema['memoryEmbeddingConfig'];
-  uiPreferences: Pick<LocalDatabaseSchema['uiState'], 'darkMode' | 'sidebarCollapsed'>;
+  uiPreferences: Pick<LocalDatabaseSchema['uiState'], 'sidebarCollapsed'>;
 }
 
 let nextWriteId = 0;
@@ -64,7 +64,6 @@ export function readSettingsDatabase(dbFile: string): SettingsDatabase | null {
     if (!isObject(parsed) || parsed.schemaVersion !== 1 ||
         !isObject(parsed.engineSettings) || !isObject(parsed.memoryEmbeddingConfig) ||
         !isObject(parsed.uiPreferences) ||
-        typeof parsed.uiPreferences.darkMode !== 'boolean' ||
         typeof parsed.uiPreferences.sidebarCollapsed !== 'boolean') {
       throw new Error('Unsupported or invalid settings database schema.');
     }
@@ -80,7 +79,6 @@ export function writeSettingsDatabase(dbFile: string, database: LocalDatabaseSch
     engineSettings: database.engineSettings,
     memoryEmbeddingConfig: database.memoryEmbeddingConfig,
     uiPreferences: {
-      darkMode: database.uiState.darkMode,
       sidebarCollapsed: database.uiState.sidebarCollapsed
     }
   };

@@ -1,9 +1,8 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WorkspaceMessage, MemoryProbeRecord } from '../../data/seedData';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 import { ToolInvocationResult, MemoryFactInput } from '../../utils/workspaceTypes';
-import { extractMemoryCandidate } from '../../utils/promptAndMutations';
-import { tokenizeWords } from '../../utils/structuredParsers';
+import { buildReferenceMemoryFromReply } from '../../utils/promptAndMutations';
 import { orchestrator } from '../../orchestrators';
 import { StructuredJsonMessage } from './StructuredJsonMessage';
 import type { TtsChunkProgress, TtsPlaybackStatus } from '../../hooks/useTtsPlayer';
@@ -31,31 +30,6 @@ interface ChatMessageListProps {
   onDismissTtsError?: () => void;
 }
 
-function buildMemoryCandidateFromText(text: string): Omit<MemoryFactInput, 'id'> {
-  const extracted = extractMemoryCandidate(text);
-  if (extracted) return extracted;
-  const flat = text
-    .split('\n')
-    .join(' ')
-    .split('\r')
-    .join(' ')
-    .split(' ')
-    .filter(Boolean)
-    .join(' ')
-    .trim();
-  const words = tokenizeWords(flat, 3).slice(0, 3);
-  const key =
-    words.length > 0
-      ? words.map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ')
-      : 'Chat Insight';
-  return {
-    key,
-    fact: (flat || text).slice(0, 240),
-    category: 'preference',
-    isActive: true
-  };
-}
-
 export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   messages,
   isStreaming,
@@ -79,7 +53,9 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   onDismissTtsError
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [streamingElapsedMs, setStreamingElapsedMs] = useState(0);
   const [messagePendingDeleteId, setMessagePendingDeleteId] = useState<string | null>(null);
+  const [messagePendingResend, setMessagePendingResend] = useState<WorkspaceMessage | null>(null);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   const onEditMessageRef = useRef(onEditMessage);
@@ -91,6 +67,17 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   const onForkSessionRef = useRef(onForkSession);
   onForkSessionRef.current = onForkSession;
 
+  useEffect(() => {
+    if (!isStreaming) {
+      setStreamingElapsedMs(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setStreamingElapsedMs(0);
+    const timer = window.setInterval(() => setStreamingElapsedMs(Date.now() - startedAt), 250);
+    return () => window.clearInterval(timer);
+  }, [isStreaming]);
+
   const handleCopy = useCallback((id: string, text: string) => {
     navigator.clipboard?.writeText(text);
     setCopiedId(id);
@@ -101,7 +88,14 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
     (id: string, content: string, role: 'user' | 'assistant', resubmit?: boolean) => {
       if (role === 'user' && resubmit) {
         const original = messagesRef.current.find((m) => m.id === id);
-        if (original) onStartEditingMsgRef.current(original, content);
+        if (original) {
+          const originalIndex = messagesRef.current.findIndex((message) => message.id === id);
+          if (originalIndex >= 0 && originalIndex < messagesRef.current.length - 1) {
+            setMessagePendingResend({ ...original, content });
+          } else {
+            onStartEditingMsgRef.current(original, content);
+          }
+        }
       } else {
         onEditMessageRef.current(id, content);
       }
@@ -110,7 +104,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   );
 
   const handleItemSaveMemory = useCallback((candidate: WorkspaceMessage) => {
-    onSaveMemoryCandidateRef.current(buildMemoryCandidateFromText(candidate.content));
+    onSaveMemoryCandidateRef.current(buildReferenceMemoryFromReply(candidate.content));
   }, []);
 
   const handleItemFork = useCallback((msgId: string) => {
@@ -146,6 +140,9 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   );
   const liveThinking = liveExtracted.reasoningContent || '';
   const liveCleanContent = liveExtracted.cleanContent;
+  const liveStatus = streamingStatus?.trim()
+    ? `${streamingStatus.trim()} · ${Math.max(0, streamingElapsedMs / 1000).toFixed(1)}s`
+    : '';
   const streamingCreatedAt = useMemo(
     () => (isStreaming ? new Date().toISOString() : ''),
     [isStreaming]
@@ -165,7 +162,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   );
 
   return (
-    <div className="space-y-4">
+    <div className="mx-auto w-full max-w-5xl space-y-3">
       {resolvedMessages.map((resolvedMsg, idx) => {
         const isUser = resolvedMsg.role === 'user';
         const isLastAssistant = !isUser && idx === resolvedMessages.length - 1;
@@ -196,7 +193,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
         <StructuredJsonMessage
           message={liveStreamingMessage}
           isStreaming={true}
-          statusText={streamingStatus}
+          statusText={liveStatus}
           thinkingEnabled={thinkingEnabled}
           onCopy={handleCopy}
           copiedId={copiedId}
@@ -214,6 +211,21 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
         title="Delete Message?"
         description="Are you sure you want to delete this message? This action cannot be undone."
         confirmLabel="Delete"
+      />
+      <ConfirmDeleteModal
+        isOpen={!!messagePendingResend}
+        onClose={() => setMessagePendingResend(null)}
+        onConfirm={() => {
+          if (!messagePendingResend) return;
+          const original = messagesRef.current.find((message) => message.id === messagePendingResend.id);
+          if (original) onStartEditingMsgRef.current(original, messagePendingResend.content);
+          setMessagePendingResend(null);
+        }}
+        title="Resend edited prompt?"
+        description="Resending this prompt replaces this branch of the conversation and removes every later message. Cancel and fork the chat first if you want to keep a copy."
+        itemName={messagePendingResend?.content.slice(0, 80)}
+        confirmLabel="Resend and discard later messages"
+        testId="edit-resend-confirmation"
       />
     </div>
   );

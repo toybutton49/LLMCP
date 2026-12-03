@@ -102,6 +102,10 @@ export class LLMCPOrchestrator {
     return this.traceManager.getTraceHistory();
   }
 
+  public whenTracesPersisted(): Promise<void> {
+    return this.traceManager.whenPersisted();
+  }
+
   public recordTrace(trace: PipelineTrace): void {
     this.traceManager.recordTrace(trace);
   }
@@ -333,7 +337,14 @@ export class LLMCPOrchestrator {
         userTokens: estimateTokenCount(promptToUse),
         completionTokens: 0,
         totalTokens: contextRes.output.tokenBudget.totalAssembledTokens,
-        headroomPct: contextRes.output.tokenBudget.headroomPct
+        headroomPct: contextRes.output.tokenBudget.headroomPct,
+        directivesTokens: contextRes.output.tokenBudget.directivesTokens,
+        chatHistoryTokens: contextRes.output.tokenBudget.chatHistoryTokens,
+        toolSchemasTokens: contextRes.output.tokenBudget.toolSchemasTokens,
+        promptTokens: contextRes.output.tokenBudget.promptTokens,
+        maxContextTokens: contextRes.output.tokenBudget.maxContextTokens,
+        maxGenerationTokens: contextRes.output.tokenBudget.maxGenerationTokens,
+        headroomTokens: contextRes.output.tokenBudget.headroomTokens
       },
       toolsExecuted: toolRes.output.executedCount
     };

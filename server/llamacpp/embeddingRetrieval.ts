@@ -8,7 +8,7 @@ import {
 import { isNomicEmbeddingModel } from '../../src/utils/modelIdResolver';
 import { AUXILIARY_SERVER_DEFAULTS, MEMORY_EMBEDDING_DEFAULTS, MEMORY_PROBE_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { APP_ENV } from '../config/env';
-import { scanLocalFilesystemModels } from '../db/cryptoAndModels';
+import { scanLocalFilesystemModels } from '../db/modelScanner';
 import { assertNotLfsPointer, readGgufMetadata } from '../db/ggufMetadata';
 import { sendAuxiliaryRequest, startAuxiliaryLlamaServer, type AuxiliaryLlamaServer } from './auxiliaryServer';
 import { AppError } from '../../src/utils/appErrors';

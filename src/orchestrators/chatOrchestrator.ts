@@ -31,8 +31,11 @@ export interface CreateMessageOptions {
   latencyMs?: number;
   generationMs?: number;
   tokenCount?: number;
+  visibleTokenCount?: number;
+  reasoningTokenCount?: number;
   toolInvocations?: WorkspaceMessage['toolInvocations'];
   truncated?: boolean;
+  reasoningTruncated?: boolean;
   memoryProbeCount?: number;
   memoryProbes?: WorkspaceMessage['memoryProbes'];
 }
@@ -339,8 +342,15 @@ export class ChatOrchestrator {
       latencyMs: options.latencyMs ?? 0,
       generationMs: options.generationMs,
       tokenCount: options.tokenCount ?? estimateTokenCount(options.content),
+      ...(typeof options.visibleTokenCount === 'number'
+        ? { visibleTokenCount: options.visibleTokenCount }
+        : {}),
+      ...(typeof options.reasoningTokenCount === 'number'
+        ? { reasoningTokenCount: options.reasoningTokenCount }
+        : {}),
       toolInvocations: options.toolInvocations,
       ...(options.truncated ? { truncated: true } : {}),
+      ...(options.reasoningTruncated ? { reasoningTruncated: true } : {}),
       ...(options.memoryProbeCount ? { memoryProbeCount: options.memoryProbeCount } : {}),
       ...(options.memoryProbes && options.memoryProbes.length > 0 ? { memoryProbes: options.memoryProbes } : {}),
       createdAt: new Date().toISOString()
@@ -352,12 +362,17 @@ export class ChatOrchestrator {
     priorMessageCount: number,
     firstPrompt: string
   ): string {
-    if (priorMessageCount > 0 && currentTitle !== 'New Chat') {
+    if (priorMessageCount > 0 || !this.isAutomaticSessionTitle(currentTitle)) {
       return currentTitle;
     }
     const clean = firstPrompt.trim();
     if (!clean) return currentTitle;
     return clean.slice(0, 56) + (clean.length > 56 ? '...' : '');
+  }
+
+  public isAutomaticSessionTitle(title: string): boolean {
+    const normalized = title.trim();
+    return normalized === 'New Chat' || /^Chat #\d+$/.test(normalized);
   }
 
   public buildProgrammaticPromptEnvelope(

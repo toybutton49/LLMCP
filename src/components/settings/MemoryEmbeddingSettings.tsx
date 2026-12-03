@@ -27,11 +27,14 @@ interface ParamLabelWithTooltipProps {
 
 export function reconcileEmbeddingModelSelection(
   fileNames: string[],
-  selectedModel: string | undefined
+  selectedModel: string | undefined,
+  preferredModel?: string | null
 ): string | null {
   const currentModel = (selectedModel || '').trim();
   if (!fileNames.length || currentModel) return null;
-  return fileNames.length === 1 ? fileNames[0] : null;
+  return preferredModel && fileNames.includes(preferredModel)
+    ? preferredModel
+    : fileNames[0];
 }
 
 const ParamLabelWithTooltip: React.FC<ParamLabelWithTooltipProps> = ({
@@ -81,6 +84,7 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
 }) => {
   const [activeTooltipId, setActiveTooltipId] = useState<string | null>(null);
   const [discoveredEmbeddingFiles, setDiscoveredEmbeddingFiles] = useState<DiscoveredEmbeddingFile[]>([]);
+  const [preferredEmbeddingModel, setPreferredEmbeddingModel] = useState<string | null>(null);
   const [modelsDirectory, setModelsDirectory] = useState<string>(RUNTIME_DEFAULTS.modelsDir);
   const [isScanningEmbeds, setIsScanningEmbeds] = useState(false);
   const [embedStatus, setEmbedStatus] = useState<{
@@ -111,12 +115,19 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
         ? modelsData.embeddingFiles
         : []).filter((file: DiscoveredEmbeddingFile) => isNomicEmbeddingModel(file.fileName));
       setDiscoveredEmbeddingFiles(files);
+      const preferredModel = typeof modelsData.octoHeartModel === 'string'
+        ? modelsData.octoHeartModel
+        : null;
+      setPreferredEmbeddingModel(preferredModel);
       const nextModel = reconcileEmbeddingModelSelection(
         files.map((file) => file.fileName),
-        memoryEmbeddingConfig.embeddingModel
+        memoryEmbeddingConfig.embeddingModel,
+        preferredModel
       );
       if (nextModel !== null) {
         onUpdateMemoryEmbeddingConfig({ embeddingModel: nextModel });
+        setEmbedStatus({ checked: true, available: true });
+        return;
       }
       const statusRes = await fetch('/api/runtime/status?includeModelChecks=true', { cache: 'no-store' });
       if (!statusRes.ok) throw new Error(`Embedding status check returned HTTP ${statusRes.status}.`);
@@ -133,7 +144,7 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
         checked: true,
         available: false,
         error: error instanceof Error ? error.message : 'Embedding model check failed.',
-        action: `Select or place an available Nomic embedding model in ${modelsDirectory}.`
+        action: `Select a compatible memory model or add one to ${modelsDirectory}.`
       });
     } finally {
       setIsScanningEmbeds(false);
@@ -166,7 +177,10 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
   );
 
   const handleResetDefaults = () => {
-    const autoSelected = discoveredEmbeddingFiles.length === 1 ? discoveredEmbeddingFiles[0].fileName : '';
+    const autoSelected =
+      preferredEmbeddingModel && discoveredEmbeddingFiles.some((file) => file.fileName === preferredEmbeddingModel)
+        ? preferredEmbeddingModel
+        : discoveredEmbeddingFiles[0]?.fileName || '';
     onUpdateMemoryEmbeddingConfig({
       embeddingModel: autoSelected,
       embeddingDimensions: MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions,
@@ -185,10 +199,10 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
           <div>
             <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
               <Cpu className="w-4 h-4 text-accent" />
-              <span>Persistent Memory Embeddings</span>
+              <span>Memory Search Model</span>
             </h3>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Nomic embeds saved memories and archived chat turns on the CPU for retrieval. Missing or failing models return an explicit error with zero fallback.
+              The local memory model makes saved instructions and past chats searchable by meaning. If it is unavailable, memory search will say so instead of returning partial results.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -207,7 +221,7 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
               type="button"
               onClick={() => void refreshEmbeddingDiscovery(true)}
               disabled={isScanningEmbeds}
-              title={`Scan ${modelsDirectory} for Nomic embedding .gguf models`}
+              title={`Look in ${modelsDirectory} for compatible memory models`}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950 hover:bg-zinc-800 text-xs font-mono text-zinc-300 transition-colors cursor-pointer"
             >
               <FolderSearch className="w-3.5 h-3.5 text-accent" />
@@ -216,7 +230,7 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
             <button
               type="button"
               onClick={handleResetDefaults}
-              title="Reset all memory embedding parameters to defaults"
+              title="Restore recommended memory-search settings"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950 hover:bg-zinc-800 text-xs font-mono text-zinc-300 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5 text-accent" />
@@ -227,7 +241,7 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
 
         {embedStatus.checked && !embedStatus.available && (
           <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300 space-y-1">
-            <div>{embedStatus.error || `Selected embedding model "${embeddingModel || '(none selected)'}" is missing or unavailable.`}</div>
+            <div>{embedStatus.error || `The selected memory model "${embeddingModel || '(none selected)'}" is missing or unavailable.`}</div>
             {embedStatus.action && <div className="text-rose-200/80">{embedStatus.action}</div>}
           </div>
         )}
@@ -237,18 +251,21 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
           <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
             <ParamLabelWithTooltip
               htmlFor="settings-embedding-model"
-              label="CPU Embedding Model"
-              tooltip="Select a discovered Nomic embedding GGUF model. Nomic inference is CPU-only. Retrieval returns an explicit error if unavailable."
+              label="Memory Model"
+              tooltip="Choose the local model used to search memory. It runs on your computer and uses the CPU."
               activeTooltipId={activeTooltipId}
               onToggleTooltip={setActiveTooltipId}
             />
             <select
               id="settings-embedding-model"
               value={embeddingModel}
-              onChange={(e) => onUpdateMemoryEmbeddingConfig({ embeddingModel: e.target.value })}
+              onChange={(e) => {
+                setEmbedStatus({ checked: false, available: false });
+                onUpdateMemoryEmbeddingConfig({ embeddingModel: e.target.value });
+              }}
               className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent truncate cursor-pointer"
             >
-              <option value="">Select a required Nomic model</option>
+              <option value="">Select a memory model</option>
               {embeddingOptions.map((modelFile) => (
                 <option key={modelFile} value={modelFile}>
                   {discoveredEmbeddingFiles.some((file) => file.fileName === modelFile)
@@ -260,13 +277,13 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
             <p className="text-[0.75rem] text-zinc-500 truncate">
               {discoveredEmbeddingFiles.length > 0
                 ? `${discoveredEmbeddingFiles.length} auto-discovered in ${modelsDirectory}`
-                : 'No Nomic embedding model discovered'}
+                : 'No memory model found'}
             </p>
           </div>
 
           {/* 2. Vector Dimensions */}
           <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-embedding-dims" label="Vector Detail (Dimensions)" tooltip={`Precision of stored memory vectors. ${MEMORY_EMBEDDING_DEFAULTS.maxEmbeddingDimensions} keeps the full Nomic detail; smaller sizes use less storage and search faster. Changing it re-embeds archived memory.`} activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
+            <ParamLabelWithTooltip htmlFor="settings-embedding-dims" label="Memory Detail" tooltip={`Higher detail can improve matching but uses more storage. Changing this rebuilds the searchable memory index.`} activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
             <select
               id="settings-embedding-dims"
               value={embeddingDimensions}
@@ -277,16 +294,16 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
                 .sort((a, b) => b - a)
                 .map((dims) => (
                   <option key={dims} value={dims}>
-                    {dims}d{dims === MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions ? ' (default, full detail)' : ''}
+                    {dims}{dims === MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions ? ' (default, full detail)' : ''}
                   </option>
                 ))}
             </select>
-            <p className="text-[0.75rem] text-zinc-500">Higher = finer detail · Lower = faster</p>
+            <p className="text-[0.75rem] text-zinc-500">Higher = more detail · Lower = faster</p>
           </div>
 
           {/* 3. Batch Size */}
           <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-embedding-batch" label="Embedding Batch Size" tooltip={`How many text tokens Nomic embeds in one pass while indexing memories. The minimum is ${MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize}.`} activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
+            <ParamLabelWithTooltip htmlFor="settings-embedding-batch" label="Indexing Batch Size" tooltip={`How much text is processed at once while rebuilding memory search. Smaller batches use less temporary memory.`} activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
             <select
               id="settings-embedding-batch"
               value={embeddingBatchSize}
@@ -301,12 +318,12 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
                   </option>
                 ))}
             </select>
-            <p className="text-[0.75rem] text-zinc-500">{MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize} token minimum</p>
+            <p className="text-[0.75rem] text-zinc-500">At least {MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize} tokens per batch</p>
           </div>
 
           {/* 4. Hybrid Dense Weight */}
           <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-dense-weight" label="Search Balance" tooltip="Blend between meaning-based similarity and exact keyword matching when ranking memories." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
+            <ParamLabelWithTooltip htmlFor="settings-dense-weight" label="Search Balance" tooltip="Balance similar meanings against exact words when ranking results." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
             <input
               id="settings-dense-weight"
               type="range"
@@ -318,13 +335,13 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
               className="w-full accent-slider"
             />
             <p className="text-[0.75rem] text-zinc-500 tabular-nums">
-              {Math.round(hybridDenseWeight * 100)}% vector · {Math.round((1 - hybridDenseWeight) * 100)}% keyword
+              {Math.round(hybridDenseWeight * 100)}% meaning · {Math.round((1 - hybridDenseWeight) * 100)}% exact words
             </p>
           </div>
 
           {/* 5. Score Normalization */}
           <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-normalize-embeddings" label="Score Normalization" tooltip="Scales embedding vectors to unit length so similarity ratings stay comparable across memories of different lengths." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
+            <ParamLabelWithTooltip htmlFor="settings-normalize-embeddings" label="Consistent Scores" tooltip="Adjusts scores so short and long memories can be compared more fairly. Recommended for most users." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
             <select
               id="settings-normalize-embeddings"
               value={normalizeEmbeddings ? 'true' : 'false'}
@@ -332,9 +349,9 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
               className="w-full px-3 py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent"
             >
               <option value="true">Enabled (Recommended)</option>
-              <option value="false">Disabled (Raw Magnitude)</option>
+              <option value="false">Disabled</option>
             </select>
-            <p className="text-[0.75rem] text-zinc-500">Keeps similarity scores uniform</p>
+            <p className="text-[0.75rem] text-zinc-500">Makes match scores easier to compare</p>
           </div>
         </div>
       </div>
@@ -344,16 +361,16 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
         <div className="border-b border-zinc-800/80 pb-3.5">
           <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
             <Cpu className="w-4 h-4 text-accent" />
-            <span>Memory Retrieval</span>
+            <span>When Memory Is Used</span>
           </h3>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Tune how Nomic ranks saved memories and archived conversation turns when the model requests context.
+            Choose how closely a saved item must match before Octopus uses it.
           </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-min-score" label={`Minimum Relevance (${minScore.toFixed(2)})`} tooltip="Minimum Nomic relevance score for saved memories and archived conversation turns." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
+            <ParamLabelWithTooltip htmlFor="settings-min-score" label={`Minimum Match (${minScore.toFixed(2)})`} tooltip="Lower this to include looser matches. Raise it to return only closely related results." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
             <input
               id="settings-min-score"
               type="range"
@@ -364,7 +381,7 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
               onChange={(e) => onUpdateMemoryEmbeddingConfig({ minScore: Number(e.target.value) })}
               className="w-full accent-slider"
             />
-            <p className="text-[0.75rem] text-zinc-500">Prunes low-relevance noise</p>
+            <p className="text-[0.75rem] text-zinc-500">Higher values keep only closer matches</p>
           </div>
         </div>
       </div>

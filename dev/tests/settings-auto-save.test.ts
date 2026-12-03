@@ -40,23 +40,15 @@ test('model settings keep the text-to-speech controls available while settings l
     activeChatModelId: '',
     defaultTemperature: 0.7,
     memoryEmbeddingConfig: { ...DEFAULT_MEMORY_EMBEDDING_CONFIG },
-    darkMode: true,
-    onToggleDarkMode: () => {},
-    accentTheme: 'copper',
-    onSelectAccentTheme: () => {},
-    uiDensity: 'comfortable',
-    onSelectUiDensity: () => {},
     onSelectGlobalProviderAndModel: () => {},
     onSelectActiveChatModel: () => {},
     onUpdateMemoryEmbeddingConfig: () => {},
     onRefreshProviders: () => {},
     onExportWorkspaceJson: () => {},
     onImportWorkspaceJson: () => {},
-    onRestoreEncryptedWorkspace: async () => {},
-    onExportEncryptedWorkspace: async () => ({})
   }));
   assert.equal(markup.split('data-testid="tts-settings-card"').length - 1, 1);
-  assert.ok(markup.includes('Local Text-to-Speech'));
+  assert.ok(markup.includes('Read Aloud'));
 });
 
 test('generation autosave skips model reload when hardware settings are unchanged', async (t) => {

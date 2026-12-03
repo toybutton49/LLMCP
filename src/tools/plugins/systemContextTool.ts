@@ -191,7 +191,7 @@ export const systemContextPlugin: RegisteredToolPlugin = {
       'Provides local date, time, timezone, operating system, and llama.cpp status when Octopus requests it.',
     parameterSummary: 'format?: "json" | "compact", section?: "all" | "time" | "runtime"'
   },
-  aliases: ['sys_context', 'clock', 'datetime', 'current_time', 'timezone'],
+  aliases: ['sys_ctx', 'sys_context', 'clock', 'datetime', 'current_time', 'timezone'],
   schema: {
     name: 'system_context',
     description:

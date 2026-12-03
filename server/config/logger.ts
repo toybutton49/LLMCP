@@ -21,7 +21,7 @@ export interface ServerLogEntry {
   metadata?: Record<string, unknown>;
 }
 
-const MAX_SERVER_LOGS = 300;
+const MAX_SERVER_LOGS = 1200;
 const VALID_LOG_LEVELS: readonly ServerLogLevel[] = ['INFO', 'WARN', 'ERROR', 'DEBUG'];
 const VALID_LOG_SUBSYSTEMS: readonly ServerLogSubsystem[] = [
   'inference', 'tool', 'context', 'knowledge', 'storage', 'system'
@@ -137,7 +137,7 @@ class ServerRuntimeLogger {
     if (filter?.subsystem) {
       items = items.filter((e) => e.subsystem === filter.subsystem);
     }
-    const limit = filter?.limit && filter.limit > 0 ? filter.limit : 200;
+    const limit = filter?.limit && filter.limit > 0 ? filter.limit : 300;
     return items.slice(0, limit);
   }
 
@@ -158,7 +158,7 @@ export function registerServerLogRoutes(app: Express): void {
     const levelRaw = typeof req.query.level === 'string' ? req.query.level.toUpperCase() : undefined;
     const subsystemRaw =
       typeof req.query.subsystem === 'string' ? req.query.subsystem.toLowerCase() : undefined;
-    const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 150;
+    const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 300;
 
     const level = isServerLogLevel(levelRaw) ? levelRaw : undefined;
     const subsystem = isServerLogSubsystem(subsystemRaw) ? subsystemRaw : undefined;

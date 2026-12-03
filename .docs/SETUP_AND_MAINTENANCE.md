@@ -67,7 +67,7 @@ $env:LLMCP_MODELS_DIR = 'D:\models'; npm run dev
 ```
 
 `LOCAL_DB_PATH` must resolve to a JSON file inside the workspace. A database
-location saved in **Settings > Data & Security** is recorded separately and
+location saved in **Settings > Data & Backups** is recorded separately and
 can become the selected database after restart. Enter a workspace-relative path
 using forward slashes in that UI. The vector file does not automatically
 follow a database location selected in Settings.
@@ -112,34 +112,26 @@ shared code in `src\utils` or `src\data`, stop and restart `npm run dev`.
 
 ## Backup and restore
 
-1. In **Settings > Data & Security**, export a plain JSON snapshot or an AES-256-GCM
-   encrypted snapshot. The encrypted export flushes the current workspace
-   first and requires a separate export passphrase.
-   The plain export includes chats, directives, branding, memory configuration,
-   and selected engine settings, but omits some settings such as per-model
-   hardware configurations and text-to-speech settings. The encrypted export
-   captures the server workspace, and its restore keeps the current database
-   location.
+1. In **Settings > Data & Backups**, export a plain JSON snapshot. It includes
+   chats, directives, branding, memory configuration, and selected engine
+   settings, but omits some settings such as per-model hardware configurations
+   and text-to-speech settings.
 2. Neither snapshot contains the separate vector file, `turn-traces.json`, or
    model weights. Stop the application and back up those files separately if
    needed. Determine the actual vector path from `LLMCP_VECTOR_DB_PATH` or
    the base `LOCAL_DB_PATH`; it may differ from the database path in Settings.
-   Treat the vector backup as sensitive plaintext unless you encrypt it yourself.
+   Treat the vector backup as sensitive plaintext.
 3. Keep backups outside the checkout: the user-data wipe scans it for
    recognizable app data and exports. Retained records from deleted chats
    exist only in the vector store, so a workspace snapshot alone cannot
    recover them.
 4. Importing can replace current chats and settings, so back up the current
-   workspace first. Use the appropriate plain or encrypted import in
-   **Settings > Data & Security**. Imports synchronize existing vector sources
+   workspace first. Use the plain JSON import in
+   **Settings > Data & Backups**. Imports synchronize existing vector sources
    but do not restore or clear the separate vector file. If restoring that file
    or a trace file separately, stop LLMCP before replacing it, then restart.
-   Re-index from **Memory > Directives > Re-index everything** if embeddings
+   Use **Memory > Instructions > Refresh Memory Search** if embeddings
    need rebuilding.
-
-The local vault lock blocks workspace and inference API access while locked,
-but it does not encrypt the live workspace or vector files. Encrypted export
-protects the exported workspace snapshot, not separately copied files.
 
 ## Maintenance
 
@@ -175,8 +167,8 @@ npm run clean:data -- --apply
 
 The script removes:
 
-- Workspace databases, chats, drafts, saved memories/directives, vault state,
-  separate settings databases, and database-location pointers.
+- Workspace databases, chats, drafts, saved memories/directives, separate
+  settings databases, and database-location pointers.
 - Vector databases, turn traces, and associated backups and temporary files.
   Configured and selected custom database paths are resolved before deletion.
   An explicitly configured external vector file and its matching sidecars are
@@ -210,7 +202,7 @@ needed. Keep any backup you intentionally want to retain outside the checkout.
 ## Troubleshooting
 
 - **In the app:** **Settings > Diagnostics** shows runtime health and turn
-  traces; **Usage & Logs > Runtime Logs** shows runtime log entries.
+  traces; **Usage & Logs > Recent Activity** shows recent system events.
 - **From a terminal:** `Invoke-RestMethod http://localhost:3000/api/logs`
   returns server runtime log entries; adjust the URL for the active port.
 - **Model will not load:** check that `llama version` works and the
@@ -218,6 +210,6 @@ needed. Keep any backup you intentionally want to retain outside the checkout.
 - **Memory errors:** the Nomic model must exist in the configured models
   directory and be selected in **Settings > Memory**. Missing or failing
   embeddings are reported instead of silently skipped.
-- **Copy unavailable:** **Memory > Probe & Query > Exact text** uses the
+- **Copy unavailable:** **Memory > Search > Exact text** uses the
   browser clipboard API; insecure LAN HTTP or denied permission can prevent
   copying. The UI displays the error.

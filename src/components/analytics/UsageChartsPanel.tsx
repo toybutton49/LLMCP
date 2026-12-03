@@ -60,6 +60,9 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
         : t.cumulativeTokens
     )
   );
+  const formatDuration = (durationMs: number) =>
+    durationMs >= 1000 ? `${(durationMs / 1000).toFixed(1)} s` : `${durationMs} ms`;
+  const formatMemorySize = (sizeMiB: number) => `${(sizeMiB / 1024).toFixed(1)} GB`;
 
   return (
     <div className="space-y-6">
@@ -67,46 +70,46 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3.5">
         <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
           <div className="flex items-center justify-between text-xs text-zinc-500 mb-1">
-            <span>Total Tokens</span>
+            <span>Total Token Use</span>
             <Layers className="w-4 h-4 text-accent" />
           </div>
           <div className="text-xl font-bold font-mono text-zinc-900 dark:text-zinc-100">
             {analytics.totalTokens.toLocaleString()}
           </div>
           <div className="text-[0.75rem] text-zinc-400 mt-1">
-            Prompt: {analytics.totalPromptTokens} · Output: {analytics.totalCompletionTokens}
+            Message: {analytics.totalPromptTokens} · Reply: {analytics.totalCompletionTokens}
           </div>
         </div>
 
         <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
           <div className="flex items-center justify-between text-xs text-zinc-500 mb-1">
-            <span>Avg Response Latency</span>
+            <span>Average Reply Time</span>
             <Clock className="w-4 h-4 text-sky-500" />
           </div>
           <div className="text-xl font-bold font-mono text-zinc-900 dark:text-zinc-100">
-            {analytics.avgLatencyMs} ms
+            {formatDuration(analytics.avgLatencyMs)}
           </div>
           <div className="text-[0.75rem] text-zinc-400 mt-1">
-            Local loopback roundtrip
+            Average time to complete a reply
           </div>
         </div>
 
         <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
           <div className="flex items-center justify-between text-xs text-zinc-500 mb-1">
-            <span>Generation Throughput</span>
+            <span>Reply Speed</span>
             <Zap className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="text-xl font-bold font-mono text-zinc-900 dark:text-zinc-100">
-            {analytics.avgTokPerSec} tok/s
+            {analytics.avgTokPerSec} tokens/sec
           </div>
           <div className="text-[0.75rem] text-zinc-400 mt-1">
-            Built-in llama.cpp throughput
+            Reply speed from the local model
           </div>
         </div>
 
         <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
           <div className="flex items-center justify-between text-xs text-zinc-500 mb-1">
-            <span>{runtimeStatus?.context?.active ? 'Active Context' : 'Context Window'}</span>
+            <span>{runtimeStatus?.context?.active ? 'Current Conversation Space' : 'Conversation Space'}</span>
             <Activity className="w-4 h-4 text-violet-500" />
           </div>
           <div className="text-xl font-bold font-mono text-zinc-900 dark:text-zinc-100">
@@ -118,14 +121,14 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
           </div>
           <div className="text-[0.75rem] text-zinc-400 mt-1">
             {runtimeStatus?.model.contextTrimmed || runtimeStatus?.model.pressureAdjusted
-              ? `>= ${runtimeStatus.offload.thresholdPercent}% max context; oldest turns trimmed into the ${runtimeStatus.model.effectiveContextTokens.toLocaleString()}-tok window and vector-indexed`
-              : `${runtimeStatus?.model.contextUsedPercent ?? runtimeStatus?.contextPressure?.usedPercent ?? 0}% of max context (threshold ${runtimeStatus?.offload.thresholdPercent ?? 90}%)`}
+              ? `At the ${runtimeStatus.offload.thresholdPercent}% limit. Older turns were saved for later recall.`
+              : `${runtimeStatus?.model.contextUsedPercent ?? runtimeStatus?.contextPressure?.usedPercent ?? 0}% of available context used`}
           </div>
         </div>
 
         <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
           <div className="flex items-center justify-between text-xs text-zinc-500 mb-1">
-            <span>GPU VRAM</span>
+            <span>GPU Memory</span>
             <Activity className="w-4 h-4 text-accent" />
           </div>
           <div className="text-xl font-bold font-mono text-zinc-900 dark:text-zinc-100">
@@ -136,15 +139,15 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
           <div className="text-[0.75rem] text-zinc-400 mt-1">
             {runtimeStatus?.gpu.available
               ? runtimeStatus.gpu.devices.map((device) =>
-                  `${device.usedMiB.toLocaleString()} / ${device.totalMiB.toLocaleString()} MiB`
+                  `${formatMemorySize(device.usedMiB)} / ${formatMemorySize(device.totalMiB)}`
                 ).join(' · ')
-              : runtimeStatus?.gpu.error || runtimeStatusError || 'NVIDIA telemetry unavailable'}
+              : runtimeStatus?.gpu.error || runtimeStatusError || 'GPU readings are unavailable'}
           </div>
         </div>
 
         <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
           <div className="flex items-center justify-between text-xs text-zinc-500 mb-1">
-            <span>Archived-Message Index</span>
+            <span>Memory Index</span>
             <Activity className="w-4 h-4 text-sky-500" />
           </div>
           <div className="text-xl font-bold font-mono text-zinc-900 dark:text-zinc-100">
@@ -153,7 +156,7 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
           <div className="text-[0.75rem] text-zinc-400 mt-1">
             {runtimeStatus?.offload.state === 'blocked' || runtimeStatus?.offload.state === 'error'
               ? runtimeStatus.offload.lastError
-              : `${runtimeStatus?.offload.staleRecords ?? 0} pending · ${runtimeStatus?.offload.indexedRecords ?? 0} indexed`}
+              : `${runtimeStatus?.offload.staleRecords ?? 0} waiting · ${runtimeStatus?.offload.indexedRecords ?? 0} ready`}
           </div>
         </div>
       </div>
@@ -162,7 +165,7 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
       <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
-            <span className="text-zinc-500">Chat Filter:</span>
+            <span className="text-zinc-500">Chat:</span>
             <select
               aria-label="Filter analytics by chat session"
               value={selectedSessionFilter}
@@ -179,7 +182,7 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-zinc-500">Window:</span>
+            <span className="text-zinc-500">Show:</span>
             {([10, 25, 50] as const).map((w) => (
               <button
                 key={w}
@@ -209,7 +212,7 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
                   : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400'
               }`}
             >
-              {m}
+              {m === 'tokens' ? 'Tokens' : m === 'latency' ? 'Reply time' : 'Total use'}
             </button>
           ))}
         </div>
@@ -221,17 +224,17 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
           <div className="flex items-center gap-2">
             <BarChart3 className="w-4 h-4 text-accent" />
             <h3 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-              Turn-by-Turn {chartMetric.toUpperCase()} Histogram ({analytics.windowedTurns.length} turns displayed)
+              {chartMetric === 'tokens' ? 'Tokens by Turn' : chartMetric === 'latency' ? 'Response Time by Turn' : 'Cumulative Tokens'} ({analytics.windowedTurns.length} shown)
             </h3>
           </div>
           <span className="text-[0.75rem] font-mono text-zinc-400">
-            Peak: {maxTurnVal.toLocaleString()} {chartMetric === 'latency' ? 'ms' : 'tok'}
+            Peak: {chartMetric === 'latency' ? formatDuration(maxTurnVal) : `${maxTurnVal.toLocaleString()} tokens`}
           </span>
         </div>
 
         {analytics.windowedTurns.length === 0 ? (
           <div className="py-16 text-center text-xs text-zinc-400">
-            No turn data recorded yet. Send a message to the built-in server to generate usage statistics.
+            No usage data yet. Start a chat to see your local model statistics.
           </div>
         ) : (
           <div className="space-y-2">
@@ -260,7 +263,7 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
                     />
                     <div className="hidden group-hover:block absolute bottom-full mb-2 z-20 p-2 rounded-lg bg-zinc-950 text-zinc-100 text-[0.6875rem] font-mono whitespace-nowrap shadow-xl border border-zinc-800">
                       <div>Turn #{turn.turnIndex} ({turn.role})</div>
-                      <div>{turn.tokens} tokens · {turn.latencyMs}ms</div>
+                      <div>{turn.tokens} tokens · {formatDuration(turn.latencyMs)}</div>
                       <div className="text-zinc-400 truncate max-w-[200px]">{turn.preview}</div>
                     </div>
                   </div>

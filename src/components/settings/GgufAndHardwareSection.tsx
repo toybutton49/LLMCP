@@ -30,6 +30,51 @@ export interface DiscoveredGguf {
   engine?: string;
 }
 
+export function sortDiscoveredGgufsBySize(models: DiscoveredGguf[]): DiscoveredGguf[] {
+  return [...models].sort((left, right) => {
+    const leftSize = left.sizeBytes && left.sizeBytes > 0 ? left.sizeBytes : Number.POSITIVE_INFINITY;
+    const rightSize = right.sizeBytes && right.sizeBytes > 0 ? right.sizeBytes : Number.POSITIVE_INFINITY;
+    if (leftSize !== rightSize) return leftSize - rightSize;
+    return (left.name || left.id || '').localeCompare(right.name || right.id || '');
+  });
+}
+
+export function formatGgufDisplayName(model: DiscoveredGguf): string {
+  const raw = (model.name || model.id || model.fileName || '').trim();
+  if (!raw) return 'Unknown model';
+  let base = raw.toLowerCase().endsWith('.gguf') ? raw.slice(0, -5) : raw;
+  const quantization = (model.quantization || '').trim();
+  if (quantization && base.toLowerCase().endsWith(quantization.toLowerCase())) {
+    base = base.slice(0, -quantization.length).replaceAll('-', ' ').replaceAll('_', ' ').trim();
+  }
+  const words: string[] = [];
+  for (let part of base.split(' ').flatMap((value) => value.split('-')).flatMap((value) => value.split('_'))) {
+    part = part.trim();
+    if (!part) continue;
+    const lower = part.toLowerCase();
+    if (lower === 'it') continue;
+    if (lower.startsWith('qwen') && part.length > 4) {
+      words.push('Qwen', part.slice(4));
+      continue;
+    }
+    const isParameterSize = part.length > 1 &&
+      (part.endsWith('B') || part.endsWith('b'));
+    let allDigitsBeforeSize = true;
+    for (let i = 0; i < part.length - 1; i++) {
+      if (part[i] < '0' || part[i] > '9') allDigitsBeforeSize = false;
+    }
+    if (isParameterSize && allDigitsBeforeSize) {
+      words.push(`${part.slice(0, -1)}B`);
+      continue;
+    }
+    if (lower === 'gemma') words.push('Gemma');
+    else if (lower === 'omni') words.push('Omni');
+    else if (lower === 'instruct') words.push('Instruct');
+    else words.push(part);
+  }
+  return words.join(' ');
+}
+
 interface GgufAndHardwareSectionProps {
   maxCpuThreads: number | null;
   settings: AppSettings;
@@ -77,9 +122,10 @@ export function GgufAndHardwareSection({
   const gpuLayersValue = settings.llamaGpuLayers ?? HARDWARE_DEFAULTS.gpuLayers;
   const threadsValue = Math.min(maxCpuThreads ?? 1, settings.llamaThreads || HARDWARE_DEFAULTS.threads);
   const formatGpuLayers = (layers: number) =>
-    layers === HARDWARE_DEFAULTS.minGpuLayers ? 'All (full offload)' : layers === 0 ? '0 (CPU only)' : String(layers);
+    layers === HARDWARE_DEFAULTS.minGpuLayers ? 'All available GPU' : layers === 0 ? 'CPU only' : String(layers);
   const contextOptions = buildContextOptions(selectedContext);
   const cleanModelsDir = modelsDir.endsWith('/') ? modelsDir.slice(0, -1) : modelsDir;
+  const sortedDiscoveredGgufs = sortDiscoveredGgufsBySize(discoveredGgufs);
 
   return (
     <>
@@ -88,11 +134,10 @@ export function GgufAndHardwareSection({
           <div>
             <h4 className="text-sm font-medium text-zinc-100 flex items-center gap-2">
               <FolderSearch className="w-4 h-4 text-accent" />
-              Auto-Discovered Chat Models (<code className="text-accent font-mono">{modelsDir}</code>)
+              Available Chat Models (<code className="text-accent font-mono">{modelsDir}</code>)
             </h4>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Compatible chat <code className="text-zinc-200 font-mono">.gguf</code> files placed in <code className="text-accent font-mono">{modelsDir}</code> are discovered automatically. This screen does not upload model files.
-              Choosing a model applies across your workspace immediately. Hardware and generation changes save automatically after a short pause.
+              Put local <code className="text-zinc-200 font-mono">.gguf</code> chat models in <code className="text-accent font-mono">{modelsDir}</code>, then refresh this list. This screen does not upload model files. Selecting a model applies it to the whole app, and settings save automatically.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -122,8 +167,8 @@ export function GgufAndHardwareSection({
               </label>
               <span className="text-xs text-zinc-400">
                 {discoveredGgufs.length > 0
-                  ? `${discoveredGgufs.length} chat model(s) auto-discovered in ${cleanModelsDir}`
-                  : `No chat .gguf files detected in ${modelsDir}. Copy a compatible chat .gguf into ${modelsDir} and refresh.`}
+                  ? `${discoveredGgufs.length} chat ${discoveredGgufs.length === 1 ? 'model' : 'models'} found in ${cleanModelsDir}`
+                  : `No chat models were found in ${modelsDir}. Add a compatible .gguf file, then refresh.`}
               </span>
             </div>
             <select
@@ -137,20 +182,23 @@ export function GgufAndHardwareSection({
               }}
               className="w-full sm:max-w-md bg-zinc-900 border border-zinc-800 rounded-lg px-3.5 py-2 text-xs font-mono text-zinc-100 focus-accent cursor-pointer"
             >
-              <option value="">Select an auto-discovered chat model</option>
+              <option value="">Select a local chat model</option>
               {settings.activeModelId &&
-                !discoveredGgufs.some((m) => (m.name || m.id) === settings.activeModelId) && (
+                !sortedDiscoveredGgufs.some((m) => (m.name || m.id) === settings.activeModelId) && (
                   <option value={settings.activeModelId} disabled>
                     {settings.activeModelId} (missing from {modelsDir})
                   </option>
                 )}
-              {discoveredGgufs.map((m, idx) => {
+              {sortedDiscoveredGgufs.map((m, idx) => {
                 const modelId = m.name || m.id || '';
                 if (!modelId) return null;
-                const detail = m.sizeBytes ? ` (${m.quantization || 'GGUF'} · ${formatBytes(m.sizeBytes)})` : '';
+                const detail = m.sizeBytes
+                  ? ` (${(m.quantization || 'GGUF').toLowerCase()} - ${formatBytes(m.sizeBytes)})`
+                  : '';
+                const displayName = formatGgufDisplayName(m);
                 return (
                   <option key={modelId || idx} value={modelId}>
-                    {modelId}{detail}
+                    {displayName}{detail}
                   </option>
                 );
               })}
@@ -165,16 +213,16 @@ export function GgufAndHardwareSection({
         <div>
           <h4 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
             <Sliders className="w-4 h-4 text-accent" />
-            Built-In llama.cpp Core &amp; Hardware Allocation
+            Model Performance &amp; Hardware
           </h4>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Saving applies settings to LLMCP&apos;s built-in server and reloads its active model.
+            These controls balance speed, memory use, and the amount of conversation the model can keep in mind.
           </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-3.5 space-y-1.5">
-            <label htmlFor="settings-context-size" className="block text-xs font-medium text-zinc-300">Context Ceiling (n_ctx)</label>
+            <label htmlFor="settings-context-size" className="block text-xs font-medium text-zinc-300">Conversation Memory</label>
             <select
               id="settings-context-size"
               value={selectedContext}
@@ -195,7 +243,7 @@ export function GgufAndHardwareSection({
 
           <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-3.5 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <label htmlFor="settings-gpu-layers" className="block text-xs font-medium text-zinc-300">GPU Layers (n_gpu_layers)</label>
+              <label htmlFor="settings-gpu-layers" className="block text-xs font-medium text-zinc-300">GPU Use</label>
               <output htmlFor="settings-gpu-layers" className="font-mono text-xs text-accent">{formatGpuLayers(gpuLayersValue)}</output>
             </div>
             <input
@@ -208,12 +256,12 @@ export function GgufAndHardwareSection({
               onChange={(e) => setSettings((prev) => ({ ...prev, llamaGpuLayers: Number(e.target.value) }))}
               className="w-full accent-slider"
             />
-            <span className="text-[0.75rem] text-zinc-500 block">{HARDWARE_DEFAULTS.minGpuLayers} = Full VRAM offload · 0 = CPU only</span>
+            <span className="text-[0.75rem] text-zinc-500 block">All = use the GPU when possible · 0 = CPU only</span>
           </div>
 
           <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-3.5 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <label htmlFor="settings-cpu-threads" className="block text-xs font-medium text-zinc-300">CPU Threads (--threads)</label>
+              <label htmlFor="settings-cpu-threads" className="block text-xs font-medium text-zinc-300">CPU Use</label>
               <output htmlFor="settings-cpu-threads" className="font-mono text-xs text-accent">{threadsValue}</output>
             </div>
             <input
@@ -228,13 +276,13 @@ export function GgufAndHardwareSection({
               className="w-full accent-slider"
             />
             <span className="text-[0.75rem] text-zinc-500 block">
-              {maxCpuThreads === null ? 'Detecting server CPU capacity...' : `${maxCpuThreads} logical CPU cores available on this PC`}
+              {maxCpuThreads === null ? 'Checking available CPU capacity...' : `${maxCpuThreads} CPU threads available on this computer`}
             </span>
           </div>
 
           <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-3.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span id="settings-flash-attention-label" className="text-xs font-medium text-zinc-300">Flash Attention</span>
+              <span id="settings-flash-attention-label" className="text-xs font-medium text-zinc-300">Fast Attention</span>
               <button
                 type="button"
                 aria-labelledby="settings-flash-attention-label"
@@ -251,11 +299,11 @@ export function GgufAndHardwareSection({
             </div>
             <input
               type="text"
-              aria-label="Loopback router endpoint"
+              aria-label="Local model server address"
               value={settings.llamaCppEndpoint ?? DEFAULT_LLAMA_CPP_BASE_URL}
               onChange={(e) => setSettings((prev) => ({ ...prev, llamaCppEndpoint: e.target.value }))}
               className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 focus-accent"
-              title="Loopback llama.cpp router address"
+              title="Local address used to reach the llama.cpp model server"
             />
           </div>
         </div>

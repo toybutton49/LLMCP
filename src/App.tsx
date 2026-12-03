@@ -7,7 +7,6 @@ import { useChatController } from './hooks/useChatController';
 import { useAppHandlers } from './hooks/useAppHandlers';
 import { StatusNoticeBanner } from './components/layout/StatusNoticeBanner';
 import { RouterReadinessBanner } from './components/layout/RouterReadinessBanner';
-import { VaultUnlockGate } from './components/layout/VaultUnlockGate';
 import { DuplicateDirectiveModal } from './components/memory/DuplicateDirectiveModal';
 
 const MemoryAndPromptsView = lazy(() =>
@@ -72,10 +71,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [ws]);
 
-  if (ws.vaultLocked) {
-    return <VaultUnlockGate branding={ws.branding} onUnlock={ws.unlockVault} />;
-  }
-
   if (!ws.isHydrated) {
     return (
       <div role={ws.hydrationError ? 'alert' : 'status'} className="p-6 space-y-3">
@@ -91,9 +86,7 @@ export default function App() {
 
   return (
     <div
-      className={`flex h-screen h-dvh w-screen overflow-hidden bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans antialiased ${
-        ws.uiDensity === 'compact' ? 'text-[0.8125rem]' : ''
-      }`}
+      className="flex h-screen h-dvh w-screen overflow-hidden bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans antialiased"
     >
       <Sidebar
         activeTab={ws.activeTab}
@@ -106,10 +99,6 @@ export default function App() {
         onDeleteSession={ws.handleDeleteSession}
         searchQuery={ws.searchQuery}
         onSearchChange={ws.setSearchQuery}
-        darkMode={ws.darkMode}
-        onToggleDarkMode={() => ws.setDarkMode((d) => !d)}
-        accentTheme={ws.accentTheme}
-        onSelectAccentTheme={ws.setAccentTheme}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         collapsed={ws.sidebarCollapsed}
@@ -230,12 +219,6 @@ export default function App() {
               modelTtlSeconds={ws.modelTtlSeconds}
               onUpdateModelTtl={ws.setModelTtlSeconds}
               memoryEmbeddingConfig={ws.memoryEmbeddingConfig}
-              darkMode={ws.darkMode}
-              onToggleDarkMode={() => ws.setDarkMode((d) => !d)}
-              accentTheme={ws.accentTheme}
-              onSelectAccentTheme={ws.setAccentTheme}
-              uiDensity={ws.uiDensity}
-              onSelectUiDensity={ws.setUiDensity}
               onSelectGlobalProviderAndModel={ws.handleSelectGlobalProviderAndModel}
               onSelectActiveChatModel={(modelId) => {
                 ws.setSessions((prev) => prev.map((s) => ({ ...s, modelId: '' })));
@@ -247,14 +230,9 @@ export default function App() {
               onRefreshProviders={ws.refreshProviders}
               onExportWorkspaceJson={handlers.handleExportWorkspaceJson}
               onImportWorkspaceJson={handlers.handleImportWorkspaceJson}
-              onRestoreEncryptedWorkspace={ws.restoreEncryptedWorkspace}
-              onExportEncryptedWorkspace={ws.exportEncryptedWorkspace}
               ttsModelId={ws.ttsModelId}
               ttsVoice={ws.ttsVoice}
               ttsSpeed={ws.ttsSpeed}
-              hasMasterPassphrase={ws.hasMasterPassphrase}
-              vaultLocked={ws.vaultLocked}
-              onVaultLockedChange={ws.handleVaultStateChanged}
               onUpdateTtsSettings={(updates) => {
                 if (typeof updates.ttsModelId === 'string') ws.setTtsModelId(updates.ttsModelId);
                 if (typeof updates.ttsVoice === 'string') ws.setTtsVoice(updates.ttsVoice);

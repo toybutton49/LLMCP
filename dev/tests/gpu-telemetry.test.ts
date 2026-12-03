@@ -35,7 +35,7 @@ test('context pressure triggers at >= 90 percent of max context (e.g. 8192), ind
   assert.equal(evaluateContextPressure(1843, 2048, 90).pressure, 'normal');
 
   const sessionEstimate = estimateSessionContextTokens({
-    uiState: { darkMode: true, sidebarCollapsed: false, activeTab: 'chat', activeSessionId: 'sess-ctx' },
+    uiState: { sidebarCollapsed: false, activeTab: 'chat', activeSessionId: 'sess-ctx' },
     sessions: [{
       id: 'sess-ctx', title: 'Test', providerId: 'llamacpp', modelId: '', temperature: 0.7,
       enabledPluginIds: [], updatedAt: '', messageCount: 1

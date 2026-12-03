@@ -60,6 +60,7 @@ export interface WorkspaceMessage {
   content: string;
   reasoningContent?: string;
   thinkingDurationMs?: number;
+  reasoningTruncated?: boolean;
   providerId?: string;
   modelId?: string;
   citationsSummary?: string;
@@ -69,6 +70,8 @@ export interface WorkspaceMessage {
   latencyMs?: number;
   generationMs?: number;
   tokenCount?: number;
+  visibleTokenCount?: number;
+  reasoningTokenCount?: number;
   tokenEstimate?: number;
   /** Set when the model stopped at the Maximum Response Tokens limit. */
   truncated?: boolean;

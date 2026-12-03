@@ -54,8 +54,3 @@ export function collectRetainedMessageIds(
   }
   return ids;
 }
-
-export function appendRoundAnswerText(previousAnswer: string, roundContent: string): string {
-  if (!roundContent.trim()) return previousAnswer;
-  return previousAnswer ? `${previousAnswer}\n\n${roundContent}` : roundContent;
-}

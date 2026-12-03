@@ -31,7 +31,11 @@ const env = {
   LOCAL_DB_PATH: path.relative(root, path.join(sandbox, 'llmcp-db.json')).split('\\').join('/'),
   LLMCP_VECTOR_DB_PATH: path.join(sandbox, 'octo-vector-db.json')
 };
-if (!live) env.LLMCP_MODELS_DIR = path.join(sandbox, 'models');
+if (!live) {
+  env.LLMCP_MODELS_DIR = path.join(sandbox, 'models');
+  // Offline runs use a canned stdio MCP server instead of live DDGS metasearch.
+  env.LLMCP_DDGS_COMMAND = JSON.stringify([process.execPath, path.join(testsDir, 'fixtures', 'fake-ddgs-mcp.mjs')]);
+}
 try {
   const result = spawnSync(process.execPath, [tsx, '--test', `--test-concurrency=${live ? 1 : 2}`, ...files], {
     cwd: root,

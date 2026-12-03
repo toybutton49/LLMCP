@@ -2,14 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { composeSystemInstruction } from '../../src/utils/promptAndMutations';
 import { sanitizeLoopbackEndpoint, sanitizeJsonObject } from '../../src/utils/endpointSecurity';
-import { deduplicateModelIds, isNomicEmbeddingModel, resolveCanonicalModelId, getModelComparisonStem } from '../../src/utils/modelIdResolver';
-import {
-  hashPassphrase,
-  verifyPassphrase,
-  encryptVaultSnapshot,
-  decryptVaultSnapshot,
-  normalizeProviderId
-} from '../../server-db';
+import { deduplicateExactModelIds, deduplicateModelIds, isNomicEmbeddingModel, resolveCanonicalModelId, getModelComparisonStem } from '../../src/utils/modelIdResolver';
+import { normalizeProviderId } from '../../server-db';
 import { analyzeMessageFactGrounding } from '../../src/utils/sourceVerification';
 
 test('llama.cpp GGUF Model Deduplication and Auxiliary Artifact Filtering', () => {
@@ -35,6 +29,15 @@ test('llama.cpp GGUF Model Deduplication and Auxiliary Artifact Filtering', () =
     'qwen/qwen3.5-2b',
     'google/gemma-4-e2b'
   ]);
+  assert.deepEqual(
+    deduplicateExactModelIds([
+      'gemma-4-12B-it-Q4_K_M',
+      'gemma-4-12B-it-Q4_0',
+      'gemma-4-12B-it-Q4_0.gguf'
+    ]),
+    ['gemma-4-12B-it-Q4_K_M', 'gemma-4-12B-it-Q4_0'],
+    'local quantization variants remain separate selectable models'
+  );
 
   assert.equal(
     resolveCanonicalModelId('Qwen3.5-2B-Q8_0', deduped),
@@ -54,6 +57,14 @@ test('llama.cpp GGUF Model Deduplication and Auxiliary Artifact Filtering', () =
   assert.equal(
     resolveCanonicalModelId('qwen3.5:4b', ['Qwen3.5-4B-Q4_K_M', 'gemma-4-E2B-it-Q4_K_M']),
     'Qwen3.5-4B-Q4_K_M'
+  );
+  assert.equal(
+    resolveCanonicalModelId(
+      'gemma-4-12B-it-Q4_0',
+      ['gemma-4-12B-it-Q4_K_M', 'gemma-4-12B-it-Q4_0']
+    ),
+    'gemma-4-12B-it-Q4_0',
+    'an exact local quantization selection is not replaced by a family sibling'
   );
   assert.equal(
     resolveCanonicalModelId('Qwen3.5-4B-Q4_K_M', [
@@ -93,24 +104,6 @@ test('Security: Loopback Endpoint and JSON Sanitization', () => {
   assert.equal((cleanedJson as Record<string, unknown>).__proto__, undefined);
 });
 
-test('PBKDF2 Hashing and AES-256-GCM Snapshot Encryption', () => {
-  const passphrase = 'UltraSecureTestKey123';
-  const hashed = hashPassphrase(passphrase);
-  assert.ok(verifyPassphrase(passphrase, hashed));
-  assert.ok(!verifyPassphrase('WrongPassword', hashed));
-
-  const secretPayload = JSON.stringify({ database: 'llmcp', local: true, timestamp: Date.now() });
-  const envelope = encryptVaultSnapshot(secretPayload, passphrase);
-  assert.ok(envelope.encryptedVault && envelope.iv && envelope.authTag && envelope.salt);
-
-  const decrypted = decryptVaultSnapshot(envelope, passphrase);
-  assert.equal(decrypted, secretPayload);
-
-  assert.throws(() => {
-    decryptVaultSnapshot(envelope, 'IncorrectKey');
-  });
-});
-
 test('Provider Normalization to Built-in llama.cpp', () => {
   assert.equal(normalizeProviderId('llamacpp'), 'llamacpp');
   assert.equal(normalizeProviderId('any_legacy'), 'llamacpp');
@@ -148,6 +141,27 @@ test('Fact Grounding and Source Verification Engine: Categorizes Proof Levels', 
   assert.equal(webAnalysis.badgeVariant, 'emerald');
   assert.ok(webAnalysis.sources.length > 0);
   assert.equal(webAnalysis.sources[0].domain, 'react.dev');
+
+  const directFetchAnalysis = analyzeMessageFactGrounding({
+    id: 'direct-page',
+    role: 'assistant',
+    content: 'Fetched release data.',
+    toolInvocations: [{
+      pluginId: 'web_search',
+      pluginName: 'Live Web Search & Reader',
+      inputSummary: 'URL: https://nodejs.org/en/about/previous-releases',
+      outputSummary: [
+        'Title: "Node Releases" (420 words)',
+        '',
+        'v27 Alpha https://nodejs.org/download/release/v27',
+        '',
+        'v26 LTS https://nodejs.org/download/release/v26'
+      ].join('\n'),
+      durationMs: 80
+    }]
+  });
+  assert.equal(directFetchAnalysis.sources.length, 1, 'a direct fetch is one source, not one per embedded link');
+  assert.equal(directFetchAnalysis.sources[0].url, 'https://nodejs.org/en/about/previous-releases');
 
   const sysMsg = {
     id: 'msg_4',

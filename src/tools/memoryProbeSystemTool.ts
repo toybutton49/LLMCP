@@ -4,7 +4,7 @@ export const MEMORY_PROBE_TOOL_NAME = 'memory_probe';
 
 export const MEMORY_PROBE_TOOL_SCHEMA: CallableToolSchema = {
   name: MEMORY_PROBE_TOOL_NAME,
-  description: 'Search saved directives and archived chat turns when recall or missing context requires it. No permission needed.',
+  description: 'READ-ONLY search of saved memory. Cannot save or modify memory; never claim this call saved anything.',
   parameters: {
     type: 'OBJECT',
     properties: {

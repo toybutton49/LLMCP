@@ -11,10 +11,6 @@ export function stripOuterBoldMarkers(raw: string): string {
   return trimmed;
 }
 
-function isAsciiLetter(code: number): boolean {
-  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
-}
-
 function hasUnsafeUrlChars(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
@@ -64,15 +60,42 @@ function isCitationBracketLabel(label: string): boolean {
   const trimmed = label.trim();
   if (trimmed.length < 2 || trimmed.length > 52) return false;
   if (trimmed.includes('\n') || trimmed.includes('[') || trimmed.includes(']')) return false;
-  for (let i = 0; i < trimmed.length; i++) {
-    if (isAsciiLetter(trimmed.charCodeAt(i))) {
-      return true;
-    }
-  }
+  const lower = trimmed.toLowerCase();
+  if (lower[0] === 'm') return lower.slice(1).split('').every((ch) => ch >= '0' && ch <= '9');
+  if (lower.startsWith('source ')) return lower.slice(7).split('').every((ch) => ch >= '0' && ch <= '9');
+  if (lower.startsWith('web source ')) return lower.slice(11).split('').every((ch) => ch >= '0' && ch <= '9');
   return false;
 }
 
 export function renderInlineTokens(text: string): React.ReactNode[] {
+  let normalized = '';
+  for (let index = 0; index < text.length;) {
+    if (text.startsWith('\\text{', index)) {
+      const end = text.indexOf('}', index + 6);
+      if (end !== -1) {
+        normalized += text.slice(index + 6, end);
+        index = end + 1;
+        continue;
+      }
+    }
+    if (text.startsWith('\\times', index)) {
+      normalized += '×';
+      index += 6;
+      continue;
+    }
+    if (text.startsWith('\\cdot', index)) {
+      normalized += '·';
+      index += 5;
+      continue;
+    }
+    if (text.startsWith('\\left', index) || text.startsWith('\\right', index)) {
+      index += text[index + 1] === 'l' ? 5 : 6;
+      continue;
+    }
+    normalized += text[index];
+    index++;
+  }
+  text = normalized;
   const nodes: React.ReactNode[] = [];
   let i = 0;
   let plainStart = 0;
@@ -84,6 +107,54 @@ export function renderInlineTokens(text: string): React.ReactNode[] {
   };
 
   while (i < text.length) {
+    if (text.startsWith('$$', i)) {
+      const closeBlock = text.indexOf('$$', i + 2);
+      if (closeBlock !== -1) {
+        flushPlain(i);
+        nodes.push(React.createElement('span', {
+          key: keyCounter++,
+          className: 'font-mono text-zinc-900 dark:text-stone-100'
+        }, renderInlineTokens(text.slice(i + 2, closeBlock).trim())));
+        i = closeBlock + 2;
+        plainStart = i;
+        continue;
+      }
+    }
+
+    if (text[i] === '$') {
+      const closeInline = text.indexOf('$', i + 1);
+      if (closeInline !== -1) {
+        const math = text.slice(i + 1, closeInline).trim();
+        const looksLikeMath =
+          math.length <= 120 &&
+          (math.includes('=') || math.includes('+') || math.includes(' - ') ||
+            math.includes('×') || math.includes('\\times') || math.includes('\\cdot') ||
+            (math.split('').every((ch) => (ch >= '0' && ch <= '9') || ch === ' ')));
+        if (looksLikeMath) {
+          flushPlain(i);
+          nodes.push(React.createElement('span', {
+            key: keyCounter++,
+            className: 'font-mono text-zinc-900 dark:text-stone-100'
+          }, renderInlineTokens(math)));
+          i = closeInline + 1;
+          plainStart = i;
+          continue;
+        }
+      }
+    }
+
+    if (
+      text[i] === '\\' &&
+      i + 1 < text.length &&
+      '\\$[]*`()_'.includes(text[i + 1])
+    ) {
+      flushPlain(i);
+      nodes.push(React.createElement('span', { key: keyCounter++ }, text[i + 1]));
+      i += 2;
+      plainStart = i;
+      continue;
+    }
+
     if (text[i] === '`') {
       const closeTick = text.indexOf('`', i + 1);
       if (closeTick !== -1) {

@@ -1,8 +1,6 @@
 // Shared workspace, memory, and tool domain types used by both the client and the server.
 
 export type LocalProviderId = 'llamacpp';
-export type WorkbenchAccentId = 'copper' | 'emerald' | 'crimson' | 'violet';
-export type UiDensityId = 'comfortable' | 'compact';
 export type ReasoningEffortLevel = 'low' | 'medium' | 'high';
 
 export interface GlobalWorkflowSettings {
@@ -48,7 +46,9 @@ export type MemoryCategory =
   | 'constraint'
   | 'system_directive'
   | 'user_prompt'
-  | 'workflow';
+  | 'workflow'
+  // Saved chat replies: searchable through memory_probe but never injected as a directive.
+  | 'reference';
 
 export interface MemoryFactInput {
   id: string;

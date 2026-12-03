@@ -94,6 +94,14 @@ export class PipelineTraceManager {
     // Defensive clone to break object mutation identity so React state updates trigger re-renders
     const cloned: PipelineTrace = {
       ...trace,
+      ...(Array.isArray(trace.timeline)
+        ? {
+            timeline: trace.timeline.map((event) => ({
+              ...event,
+              ...(event.details ? { details: { ...event.details } } : {})
+            }))
+          }
+        : {}),
       stages: Array.isArray(trace.stages)
         ? trace.stages.map((s) => ({ ...s, details: s.details ? { ...s.details } : undefined }))
         : [],

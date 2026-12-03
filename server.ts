@@ -8,7 +8,6 @@ import {
   createNetworkAccessMiddleware,
   listReachableNetworkUrls
 } from './server/config/networkAccess';
-import { createVaultLockMiddleware } from './server/config/vaultLock';
 import { RUNTIME_DEFAULTS } from './src/data/runtimeDefaults';
 import { serverLogger, registerServerLogRoutes } from './server/config/logger';
 import { ensureLocalDb, getLocalDbRelativePath } from './server-db';
@@ -145,10 +144,9 @@ async function initializeServer(
   // Security, Network Access (Loopback + LAN + Tailscale), & Origin Guard Headers
   app.use(createNetworkAccessMiddleware());
 
-  const snapshotLimit = RUNTIME_DEFAULTS.maxSnapshotPayloadBytes;
-  app.use('/api/local-db/decrypt-import', express.json({ limit: snapshotLimit }));
-  // The workspace sync body carries every chat and memory, so it needs the same headroom as imports.
-  app.use('/api/local-db/sync', express.json({ limit: snapshotLimit }));
+  const workspaceLimit = RUNTIME_DEFAULTS.maxWorkspacePayloadBytes;
+  // The workspace sync body carries every chat and memory.
+  app.use('/api/local-db/sync', express.json({ limit: workspaceLimit }));
   app.use(express.json({ limit: RUNTIME_DEFAULTS.maxJsonPayloadBytes }));
   app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (typeof err === 'object' && err !== null && (err as { type?: unknown }).type === 'entity.too.large') {
@@ -214,14 +212,12 @@ async function initializeServer(
   });
   contextOffloadManager.schedulePendingIndex();
 
-  app.use('/api', createVaultLockMiddleware(getLocalDb));
-
   // 0. Structured Runtime Telemetry & Error Reporting Routes (/api/logs)
   registerServerLogRoutes(app);
   registerTraceRoutes(app, new TraceStore(() => path.resolve(__dirname, getLocalDbRelativePath())));
   registerRuntimeRoutes(app, getLocalDb, contextOffloadManager);
 
-  // 1. Workspace, Settings, Memory, GGUF Native Engine, and Encrypted Snapshot Routes
+  // 1. Workspace, Settings, Memory, and GGUF Native Engine Routes
   registerWorkspaceRoutes(app, getLocalDb, setLocalDb, PORT, () => contextOffloadManager.schedulePendingIndex());
   registerMemoryMaintenanceRoutes(app, getLocalDb, { offload: contextOffloadManager });
 

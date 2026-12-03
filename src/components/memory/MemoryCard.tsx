@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  BookOpen,
   Shield,
   User,
   Cpu,
@@ -91,11 +92,17 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
           label: 'Preference',
           classes: 'bg-sky-950/40 text-sky-300 border-sky-800/40'
         };
+      case 'reference':
+        return {
+          icon: <BookOpen className="w-3 h-3 text-teal-400" />,
+          label: 'Reference',
+          classes: 'bg-teal-950/40 text-teal-300 border-teal-800/40'
+        };
       case 'system_directive':
       default:
         return {
           icon: <Shield className="w-3 h-3 text-accent" />,
-          label: 'Directive',
+          label: 'Instruction',
           classes: 'bg-accent/10 text-accent border-accent/20'
         };
     }
@@ -120,11 +127,12 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
               onChange={(e) => setEditCategory(e.target.value as MemoryCategory)}
               className="flex-1 px-2.5 py-1 text-xs rounded bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100"
             >
-              <option value="system_directive">System Directive</option>
+              <option value="system_directive">System Instruction</option>
               <option value="constraint">Constraint / Guardrail</option>
               <option value="architecture">Architecture Rule</option>
               <option value="preference">User Preference</option>
               <option value="project">Project Context</option>
+              <option value="reference">Reference (probe only)</option>
             </select>
             <select
               value={editImportance}
@@ -232,7 +240,7 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
           <button
             type="button"
             onClick={() => setIsEditing(true)}
-            title="Edit directive"
+            title="Edit instruction"
             className="p-1 text-zinc-400 hover:text-zinc-200 cursor-pointer"
           >
             <Pencil className="w-3 h-3" />
@@ -240,7 +248,7 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
           <button
             type="button"
             onClick={() => setIsConfirmDeleteOpen(true)}
-            title="Delete directive"
+            title="Delete instruction"
             className="p-1 text-zinc-400 hover:text-rose-500 cursor-pointer"
           >
             <Trash2 className="w-3 h-3" />
@@ -280,8 +288,8 @@ export const MemoryCard: React.FC<MemoryCardProps> = ({
           setIsConfirmDeleteOpen(false);
           onDelete(memory.id);
         }}
-        title="Delete Directive?"
-        description="Are you sure you want to delete this memory directive? It stops being applied to chats. Its archived record stays in the append-only memory store."
+        title="Delete Instruction?"
+        description="Remove this saved instruction? It will no longer be used in chats, though its archived search record remains."
         itemName={memory.key}
         confirmLabel="Delete"
       />

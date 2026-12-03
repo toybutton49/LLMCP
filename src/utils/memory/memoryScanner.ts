@@ -27,7 +27,17 @@ function resolveProgrammaticCategory(tokens: string[]): {
     return { category: 'constraint', promptType: 'system', importance: 5, confidence: 0.95 };
   }
 
-  // 2. Architectural & System Stack Specifications
+  // 2. Project & repository context
+  if (
+    tokenSet.has('project') ||
+    tokenSet.has('codename') ||
+    tokenSet.has('repo') ||
+    tokenSet.has('repository')
+  ) {
+    return { category: 'project', promptType: 'user', importance: 3, confidence: 0.88 };
+  }
+
+  // 3. Architectural & System Stack Specifications
   if (
     tokenSet.has('architecture') ||
     tokenSet.has('database') ||
@@ -40,7 +50,7 @@ function resolveProgrammaticCategory(tokens: string[]): {
     return { category: 'architecture', promptType: 'system', importance: 4, confidence: 0.92 };
   }
 
-  // 3. User Preferences & Identity Directives
+  // 4. User Preferences & Identity Directives
   if (
     tokenSet.has('prefer') ||
     tokenSet.has('preference') ||
@@ -48,15 +58,6 @@ function resolveProgrammaticCategory(tokens: string[]): {
     tokenSet.has('identity')
   ) {
     return { category: 'preference', promptType: 'user', importance: 3, confidence: 0.90 };
-  }
-
-  // 4. Project & Repository Directives
-  if (
-    tokenSet.has('project') ||
-    tokenSet.has('repo') ||
-    tokenSet.has('repository')
-  ) {
-    return { category: 'project', promptType: 'user', importance: 3, confidence: 0.88 };
   }
 
   // 5. Universal Directives & Invariants
@@ -247,10 +248,21 @@ export function extractDiamondMemoryCandidate(
 
   const lowerPrompt = rawClean.toLowerCase();
   const explicitMemory = lowerPrompt.includes('remember that ') ||
-    lowerPrompt.includes('remember to ') || lowerPrompt.includes('keep in mind ');
-  const queryLeadPrefixes = ['using my ', 'according to ', 'based on ', 'from my ', 'from the ', 'in my ', 'check my '];
+    lowerPrompt.includes('remember to ') || lowerPrompt.includes('keep in mind ') ||
+    lowerPrompt.includes('from now on') || lowerPrompt.includes('going forward') ||
+    lowerPrompt.includes('in future') || lowerPrompt.includes('for future');
+  const statesPersonalPreference =
+    lowerPrompt.startsWith('i prefer ') ||
+    lowerPrompt.startsWith('we prefer ') ||
+    lowerPrompt.includes('my preference is ') ||
+    lowerPrompt.includes('our preference is ');
+  const queryLeadPrefixes = [
+    'using my ', 'according to ', 'based on ', 'from my ', 'from the ', 'in my ', 'check my ',
+    'recall ', 'retrieve ', 'apply the ', 'follow the ', 'follow my ', 'use the ',
+    'use memory_probe ', 'using memory_probe '
+  ];
   const hasExplicitDirectiveVerb = tokens.includes('always') || tokens.includes('never') ||
-    tokens.includes('must') || tokens.includes('prefer') || explicitMemory;
+    tokens.includes('must') || statesPersonalPreference || explicitMemory;
   if (!hasExplicitDirectiveVerb && queryLeadPrefixes.some((prefix) => lowerPrompt.startsWith(prefix))) {
     return null;
   }
@@ -269,7 +281,26 @@ export function extractDiamondMemoryCandidate(
     return null;
   }
 
-  const { category, promptType, importance, confidence } = resolveProgrammaticCategory(statementTokens);
+  const durableIntent = explicitMemory ||
+    tokens.includes('always') ||
+    tokens.includes('never') ||
+    tokens.includes('must') ||
+    statesPersonalPreference ||
+    tokens.includes('rule') ||
+    tokens.includes('directive') ||
+    tokens.includes('standard') ||
+    lowerPrompt.includes('we use ') ||
+    lowerPrompt.includes('our stack ') ||
+    lowerPrompt.includes('our standard ');
+  if (!durableIntent) return null;
+
+  let { category, promptType, importance, confidence } = resolveProgrammaticCategory(statementTokens);
+  if (explicitMemory && confidence < 0.8) {
+    category = 'system_directive';
+    promptType = 'user';
+    importance = 4;
+    confidence = 0.9;
+  }
   // If no directive intent tokens are present, ignore
   if (confidence < 0.8) {
     return null;

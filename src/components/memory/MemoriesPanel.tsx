@@ -78,7 +78,7 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setNotice(`Exported ${memories.length} directive(s) to JSON.`);
+    setNotice(`Exported ${memories.length} saved instruction(s) to JSON.`);
     setTimeout(() => setNotice(null), 3000);
   };
 
@@ -101,7 +101,7 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
           onAddMemory(inc);
         }
       }
-      setNotice(`Imported ${mergeRes.added} new and updated ${mergeRes.updated} directive(s).`);
+      setNotice(`Imported ${mergeRes.added} new and updated ${mergeRes.updated} instruction(s).`);
       setTimeout(() => setNotice(null), 3500);
     };
     reader.readAsText(file);
@@ -126,17 +126,17 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
       {/* Stats Summary Bar */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60">
-          <div className="text-[0.75rem] font-medium text-zinc-500 dark:text-zinc-400">Total Directives</div>
+          <div className="text-[0.75rem] font-medium text-zinc-500 dark:text-zinc-400">Saved Instructions</div>
           <div className="text-lg font-bold text-zinc-900 dark:text-zinc-100 mt-0.5">{stats.total}</div>
         </div>
         <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60">
-          <div className="text-[0.75rem] font-medium text-zinc-500 dark:text-zinc-400">Active Directives</div>
+          <div className="text-[0.75rem] font-medium text-zinc-500 dark:text-zinc-400">Active Instructions</div>
           <div className="text-lg font-bold text-accent mt-0.5">{stats.active}</div>
         </div>
         <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60">
           <div
             className="text-[0.75rem] font-medium text-zinc-500 dark:text-zinc-400"
-            title="Active directives injected into every prompt. Any beyond the prompt budget are retrieved on demand by memory_probe."
+            title="Active instructions included in each prompt. If the prompt is too full, Octopus can retrieve the others from memory."
           >
             In Every Prompt
           </div>
@@ -146,8 +146,8 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
           </div>
         </div>
         <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60">
-          <div className="text-[0.75rem] font-medium text-zinc-500 dark:text-zinc-400">Active Tokens</div>
-          <div className="text-lg font-bold text-zinc-900 dark:text-zinc-100 mt-0.5">~{stats.activeTokens}</div>
+          <div className="text-[0.75rem] font-medium text-zinc-500 dark:text-zinc-400">Approx. Size</div>
+          <div className="text-lg font-bold text-zinc-900 dark:text-zinc-100 mt-0.5">~{stats.activeTokens} tokens</div>
         </div>
       </div>
 
@@ -157,9 +157,10 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
           <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
           <input
             type="text"
+            aria-label="Search saved instructions"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search directives by topic, content, or #tag..."
+            placeholder="Search by topic, text, or #tag..."
             className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400"
           />
         </div>
@@ -169,7 +170,7 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
             type="button"
             onClick={handleExportJson}
             className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 flex items-center gap-1.5 cursor-pointer"
-            title="Export directives to JSON"
+            title="Export saved directives as JSON"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export</span>
@@ -179,7 +180,7 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             className="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 flex items-center gap-1.5 cursor-pointer"
-            title="Import directives from JSON"
+            title="Import saved directives from JSON"
           >
             <Upload className="w-3.5 h-3.5" />
             <span>Import</span>
@@ -205,7 +206,7 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
             className="px-3.5 py-1.5 rounded-lg bg-accent text-zinc-950 font-semibold text-xs flex items-center gap-1.5 cursor-pointer ml-auto sm:ml-0"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Add Directive</span>
+            <span>Add Instruction</span>
           </button>
         </div>
       </div>
@@ -232,7 +233,7 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
               : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800'
           }`}
         >
-          Directives ({stats.byCategory.system_directive})
+          Instructions ({stats.byCategory.system_directive})
         </button>
         <button
           type="button"
@@ -285,12 +286,12 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
         <div className="p-12 text-center rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 space-y-3">
           <Shield className="w-8 h-8 text-zinc-400 mx-auto" />
           <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-            {searchQuery ? 'No matching directives found' : 'No memory directives registered yet'}
+            {searchQuery ? 'No matching instructions found' : 'No instructions saved yet'}
           </h3>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-md mx-auto">
             {searchQuery
-              ? `No directives matched your query "${searchQuery}". Try a different search term or clear the filter.`
-              : 'Add persistent directives, constraints, or preferences so the local LLM adheres to your standards across all chats.'}
+              ? `No instructions matched "${searchQuery}". Try a different word or clear the search.`
+              : 'Add an instruction, preference, or project fact that Octopus should remember.'}
           </p>
           {!searchQuery && (
             <button
@@ -299,7 +300,7 @@ export const MemoriesPanel: React.FC<MemoriesPanelProps> = ({
               className="px-4 py-2 rounded-xl bg-accent text-zinc-950 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer mt-2"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Create First Directive</span>
+              <span>Add First Instruction</span>
             </button>
           )}
         </div>

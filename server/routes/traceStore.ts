@@ -13,6 +13,16 @@ export function isPipelineTrace(value: unknown): value is PipelineTrace {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const trace = value as PipelineTrace;
   const statuses = ['pending', 'running', 'success', 'warn', 'error'];
+  const optionalTokenFields = [
+    'directivesTokens',
+    'chatHistoryTokens',
+    'toolSchemasTokens',
+    'promptTokens',
+    'maxContextTokens',
+    'maxGenerationTokens',
+    'headroomTokens',
+    'runtimePromptTokens'
+  ] as const;
   return typeof trace.id === 'string' && trace.id.length > 0 && trace.id.length <= 200 &&
     typeof trace.sessionId === 'string' && typeof trace.prompt === 'string' &&
     trace.providerId === 'llamacpp' && typeof trace.modelId === 'string' &&
@@ -20,6 +30,11 @@ export function isPipelineTrace(value: unknown): value is PipelineTrace {
     (trace.finishedAt === undefined || (typeof trace.finishedAt === 'string' && Number.isFinite(Date.parse(trace.finishedAt)))) &&
     Number.isFinite(trace.totalLatencyMs) && trace.totalLatencyMs >= 0 &&
     Number.isInteger(trace.toolsExecuted) && trace.toolsExecuted >= 0 &&
+    (trace.timeline === undefined || (Array.isArray(trace.timeline) && trace.timeline.length <= 256 &&
+      trace.timeline.every((event) => event && typeof event.at === 'string' &&
+        Number.isFinite(Date.parse(event.at)) && typeof event.type === 'string' &&
+        (event.phase === undefined || typeof event.phase === 'string') &&
+        (event.message === undefined || typeof event.message === 'string')))) &&
     (trace.error === undefined || typeof trace.error === 'string') &&
     Array.isArray(trace.stages) && trace.stages.length <= TRACE_DEFAULTS.maxStages &&
     trace.stages.every((stage) => stage && typeof stage.stage === 'string' &&
@@ -27,6 +42,8 @@ export function isPipelineTrace(value: unknown): value is PipelineTrace {
       typeof stage.summary === 'string' && Number.isFinite(stage.durationMs) && stage.durationMs >= 0) &&
     !!trace.tokenBreakdown && ['systemTokens', 'userTokens', 'completionTokens', 'totalTokens', 'headroomPct']
       .every((key) => Number.isFinite(trace.tokenBreakdown[key as keyof PipelineTrace['tokenBreakdown']])) &&
+    optionalTokenFields.every((key) => trace.tokenBreakdown[key] === undefined ||
+      Number.isFinite(trace.tokenBreakdown[key])) &&
     Buffer.byteLength(JSON.stringify(value), 'utf8') <= TRACE_DEFAULTS.maxTraceBytes;
 }
 

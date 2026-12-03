@@ -50,6 +50,15 @@ test('Diamond Memory Scanner: Programmatic Heuristic Fact & Directive Extraction
   assert.ok(candPref, 'Candidate preference extracted');
   assert.equal(candPref.candidate.category, 'preference');
   assert.equal(candPref.candidate.promptType, 'user');
+  assert.equal(
+    extractDiamondMemoryCandidate('Start a multi-turn research project and prefer official Microsoft sources for this turn.'),
+    null,
+    'one-off research instructions are not durable memory'
+  );
+  const projectCandidate = extractDiamondMemoryCandidate(
+    'Project codename: BLUE HARBOR. This system must preserve the 99.9% uptime target.'
+  );
+  assert.equal(projectCandidate?.candidate.category, 'project');
 
   // 4. Non-directive conversation text rejection
   const genericPrompt = 'Hello, can you help me write a function to format dates today?';

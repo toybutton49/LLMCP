@@ -5,13 +5,114 @@ import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 
 interface RuntimeLogsPanelProps {
   logs?: StructuredLogEntry[];
+  serverLogs?: StructuredLogEntry[];
+  onCountChange?: (count: number) => void;
 }
 
-export const RuntimeLogsPanel: React.FC<RuntimeLogsPanelProps> = ({ logs: externalLogs }) => {
+type ServerLogEntry = {
+  id: string;
+  isoTimestamp?: string;
+  timestamp?: string;
+  level?: LogLevel;
+  subsystem?: LogSubsystem;
+  message?: string;
+  durationMs?: number;
+  metadata?: Record<string, unknown>;
+};
+
+export function mapServerLogEntries(logs: ServerLogEntry[]): StructuredLogEntry[] {
+  return logs.map((srv) => ({
+    id: srv.id,
+    timestamp: srv.isoTimestamp || srv.timestamp || new Date().toISOString(),
+    level: (srv.level || 'INFO') as LogLevel,
+    subsystem: (srv.subsystem || 'system') as LogSubsystem,
+    event: `server.${srv.subsystem || 'system'}`,
+    message: srv.message || '',
+    durationMs: srv.durationMs,
+    metadata: srv.metadata
+  }));
+}
+
+function semanticLogIdentity(entry: StructuredLogEntry): string | null {
+  let message = entry.message.trim();
+  if (message.startsWith('[')) {
+    const end = message.indexOf('] ');
+    if (end > 0) {
+      const eventName = message.slice(1, end);
+      return [
+        entry.level.toUpperCase(),
+        entry.subsystem,
+        eventName.startsWith('chat.') ? eventName.slice(5) : eventName
+      ].join('|');
+    }
+  }
+  let eventName = entry.event.startsWith('server.') ? message : entry.event;
+  if (eventName.startsWith('chat.')) eventName = eventName.slice(5);
+  const isEventName = [...eventName].every((character) =>
+    (character >= 'a' && character <= 'z') ||
+    (character >= 'A' && character <= 'Z') ||
+    (character >= '0' && character <= '9') ||
+    character === '_' ||
+    character === '.' ||
+    character === '-'
+  );
+  if (isEventName && eventName.includes('.')) {
+    return [entry.level.toUpperCase(), entry.subsystem, eventName].join('|');
+  }
+  return null;
+}
+
+function semanticLogKey(entry: StructuredLogEntry): string {
+  const identity = semanticLogIdentity(entry);
+  if (identity) return identity;
+  const message = entry.message.trim();
+  return [
+    entry.level.toUpperCase(),
+    entry.subsystem,
+    message
+  ].join('|');
+}
+
+export function mergeRuntimeLogEntries(
+  clientEntries: StructuredLogEntry[],
+  serverEntries: StructuredLogEntry[]
+): StructuredLogEntry[] {
+  const merged: StructuredLogEntry[] = [];
+  const recentMatches = new Map<string, Array<{ index: number; time: number }>>();
+  const addEntry = (entry: StructuredLogEntry, preferEntry: boolean) => {
+    const identity = semanticLogIdentity(entry) || semanticLogKey(entry);
+    const time = Date.parse(entry.timestamp);
+    if (Number.isFinite(time)) {
+      const matches = recentMatches.get(identity) || [];
+      const duplicate = matches.find((candidate) => Math.abs(candidate.time - time) <= 2_500);
+      if (duplicate) {
+        if (preferEntry) {
+          merged[duplicate.index] = entry;
+          duplicate.time = time;
+        }
+        return;
+      }
+      matches.push({ index: merged.length, time });
+      recentMatches.set(identity, matches);
+    }
+    merged.push(entry);
+  };
+  for (const entry of clientEntries) addEntry(entry, false);
+  for (const entry of serverEntries) addEntry(entry, true);
+  return merged.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+}
+
+export const RuntimeLogsPanel: React.FC<RuntimeLogsPanelProps> = ({
+  logs: externalLogs,
+  serverLogs: prefetchedServerLogs,
+  onCountChange
+}) => {
   const [clientLogs, setClientLogs] = useState<StructuredLogEntry[]>(() =>
     externalLogs || orchestrator.loggingOrchestrator.getEntries()
   );
-  const [serverLogs, setServerLogs] = useState<StructuredLogEntry[]>([]);
+  const [serverLogs, setServerLogs] = useState<StructuredLogEntry[]>(
+    prefetchedServerLogs || []
+  );
   const [levelFilter, setLevelFilter] = useState<LogLevel | 'all'>('all');
   const [subsystemFilter, setSubsystemFilter] = useState<LogSubsystem | 'all'>('all');
   const [searchFilter, setSearchFilter] = useState('');
@@ -26,28 +127,7 @@ export const RuntimeLogsPanel: React.FC<RuntimeLogsPanelProps> = ({ logs: extern
       if (!res.ok) throw new Error(`Server log request failed (${res.status}).`);
       const data = await res.json();
       if (!data || !Array.isArray(data.logs)) throw new Error('Server log request returned invalid data.');
-      const mapped: StructuredLogEntry[] = data.logs.map(
-        (srv: {
-          id: string;
-          isoTimestamp?: string;
-          timestamp?: string;
-          level?: LogLevel;
-          subsystem?: LogSubsystem;
-          message?: string;
-          durationMs?: number;
-          metadata?: Record<string, unknown>;
-        }) => ({
-          id: srv.id,
-          timestamp: srv.isoTimestamp || srv.timestamp || new Date().toISOString(),
-          level: (srv.level || 'INFO') as LogLevel,
-          subsystem: (srv.subsystem || 'system') as LogSubsystem,
-          event: `server.${srv.subsystem || 'system'}`,
-          message: srv.message || '',
-          durationMs: srv.durationMs,
-          metadata: srv.metadata
-        })
-      );
-      setServerLogs(mapped);
+      setServerLogs(mapServerLogEntries(data.logs as ServerLogEntry[]));
       setServerError('');
     } catch (error) {
       setServerError(error instanceof Error ? error.message : String(error));
@@ -61,6 +141,12 @@ export const RuntimeLogsPanel: React.FC<RuntimeLogsPanelProps> = ({ logs: extern
       setClientLogs(externalLogs);
     }
   }, [externalLogs]);
+
+  useEffect(() => {
+    if (prefetchedServerLogs) {
+      setServerLogs(prefetchedServerLogs);
+    }
+  }, [prefetchedServerLogs]);
 
   useEffect(() => {
     const unsubscribe = orchestrator.loggingOrchestrator.subscribe(() => {
@@ -84,16 +170,7 @@ export const RuntimeLogsPanel: React.FC<RuntimeLogsPanelProps> = ({ logs: extern
           metadata?: Record<string, unknown>;
         }> };
         if (!Array.isArray(payload.logs)) throw new Error('Server log stream returned invalid data.');
-        setServerLogs(payload.logs.map((srv) => ({
-          id: srv.id,
-          timestamp: srv.isoTimestamp || srv.timestamp || new Date().toISOString(),
-          level: srv.level || 'INFO',
-          subsystem: srv.subsystem || 'system',
-          event: `server.${srv.subsystem || 'system'}`,
-          message: srv.message || '',
-          durationMs: srv.durationMs,
-          metadata: srv.metadata
-        })));
+        setServerLogs(mapServerLogEntries(payload.logs as ServerLogEntry[]));
         setServerError('');
       } catch (error) {
         setServerError(error instanceof Error ? error.message : String(error));
@@ -110,14 +187,14 @@ export const RuntimeLogsPanel: React.FC<RuntimeLogsPanelProps> = ({ logs: extern
   }, []);
 
   // Merge client and server logs chronologically (newest first)
-  const combinedLogs = React.useMemo(() => {
-    const map = new Map<string, StructuredLogEntry>();
-    for (const entry of clientLogs) map.set(entry.id, entry);
-    for (const entry of serverLogs) map.set(entry.id, entry);
-    return Array.from(map.values()).sort((a, b) =>
-      b.timestamp.localeCompare(a.timestamp)
-    );
-  }, [clientLogs, serverLogs]);
+  const combinedLogs = React.useMemo(
+    () => mergeRuntimeLogEntries(clientLogs, serverLogs),
+    [clientLogs, serverLogs]
+  );
+
+  useEffect(() => {
+    onCountChange?.(combinedLogs.length);
+  }, [combinedLogs.length, onCountChange]);
 
   const normalizedLogQuery = searchFilter.trim().toLowerCase();
   const filteredLogs = combinedLogs.filter((log) => {
@@ -157,8 +234,12 @@ export const RuntimeLogsPanel: React.FC<RuntimeLogsPanelProps> = ({ logs: extern
     const a = document.createElement('a');
     a.href = url;
     a.download = `llmcp-runtime-logs-${Date.now()}.json`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 1000);
   };
 
   const getLevelBadge = (level: LogLevel) => {
@@ -190,11 +271,10 @@ export const RuntimeLogsPanel: React.FC<RuntimeLogsPanelProps> = ({ logs: extern
           <Terminal className="w-4 h-4 text-accent" />
           <div>
             <h2 className="text-sm font-semibold">
-              Application Runtime Logs
+              Recent Activity
             </h2>
             <p className="text-xs text-zinc-500">
-              Unified client + server ring buffer ({filteredLogs.length} visible of{' '}
-              {combinedLogs.length} events)
+              Recent activity from this page and the local server ({filteredLogs.length} of {combinedLogs.length} shown)
             </p>
           </div>
         </div>
@@ -257,7 +337,7 @@ export const RuntimeLogsPanel: React.FC<RuntimeLogsPanelProps> = ({ logs: extern
             type="button"
             onClick={fetchServerLogs}
             className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-300 cursor-pointer"
-            title="Sync server logs"
+            title="Refresh server activity"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingServer ? 'animate-spin' : ''}`} />
             Sync
@@ -325,8 +405,8 @@ export const RuntimeLogsPanel: React.FC<RuntimeLogsPanelProps> = ({ logs: extern
           setIsConfirmClearOpen(false);
           handleClear();
         }}
-        title="Clear Runtime Logs?"
-        description="Are you sure you want to clear all runtime event logs? This will wipe the client and server log history."
+        title="Clear Recent Activity?"
+        description="This clears the recent activity shown here. It does not delete chats or memory."
         confirmLabel="Clear Logs"
       />
     </div>

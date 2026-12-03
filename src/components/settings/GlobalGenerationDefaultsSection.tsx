@@ -80,17 +80,17 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
       <div>
         <h4 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
           <SlidersHorizontal className="w-4 h-4 text-accent" />
-          Global Generation Defaults
+          Default Reply Settings
         </h4>
         <p className="text-xs text-zinc-400 mt-1">
-          Sent with every chat request: {(settings.defaultContextLength || HARDWARE_DEFAULTS.contextSize).toLocaleString()} context tokens, {clampedThinkingBudget.toLocaleString()} reasoning tokens, and {clampedMaxOutput.toLocaleString()} response tokens. Factory defaults are {HARDWARE_DEFAULTS.contextSize.toLocaleString()}, {GENERATION_DEFAULTS.thinkingBudget.toLocaleString()}, and {GENERATION_DEFAULTS.maxTokens.toLocaleString()}.
+          Used for new replies: {(settings.defaultContextLength || HARDWARE_DEFAULTS.contextSize).toLocaleString()} tokens of context, up to {clampedThinkingBudget.toLocaleString()} thinking tokens, and up to {clampedMaxOutput.toLocaleString()} reply tokens.
         </p>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-4 space-y-4">
           <h5 className="text-xs font-semibold text-zinc-200">
-            Sampling Controls
+            Reply Style
           </h5>
           {([
             {
@@ -155,10 +155,10 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
         <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-4 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <h5 className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
-              <OctopusIcon className="w-3.5 h-3.5 text-accent" /> Reasoning &amp; Output
+              <OctopusIcon className="w-3.5 h-3.5 text-accent" /> Thinking &amp; Reply Size
             </h5>
             <span className="text-[0.75rem] text-zinc-400" data-testid="effective-reasoning-budget">
-              {`Reasoning cap this turn: ${effectiveReasoningBudget.toLocaleString()} of ${clampedMaxOutput.toLocaleString()} tokens`}
+              {`Thinking space: ${effectiveReasoningBudget.toLocaleString()} tokens`}
             </span>
           </div>
           <label className="flex items-center justify-between gap-3 text-xs text-zinc-300">
@@ -186,8 +186,8 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
               <div className="flex items-center justify-between gap-2 text-xs text-zinc-300">
                 <SettingTooltip
                   id="reasoning-budget"
-                  label="Reasoning Token Budget"
-                  tooltip={`Upper limit for reasoning before the answer. Reasoning shares the response budget, so the effective cap is limited by the reasoning mode (${Object.entries(GENERATION_DEFAULTS.reasoningEffortRatios).map(([effort, ratio]) => `${effort} ${Math.round(ratio * 100)}%`).join(', ')}) and always reserves up to ${GENERATION_DEFAULTS.reasoningAnswerReserveTokens} tokens for the answer. Default ${GENERATION_DEFAULTS.thinkingBudget.toLocaleString()}.`}
+                  label="Thinking Space"
+                  tooltip={`The most space Octopus may use for thinking. The selected thinking level can lower this limit, and room is always reserved for the final answer. Default: ${GENERATION_DEFAULTS.thinkingBudget.toLocaleString()} tokens.`}
                   activeId={activeTooltipId}
                   onToggle={setActiveTooltipId}
                 />
@@ -214,8 +214,8 @@ export const GlobalGenerationDefaultsSection: React.FC<GlobalGenerationDefaultsS
             <div className="flex items-center justify-between gap-2 text-xs text-zinc-300">
               <SettingTooltip
                 id="max-response-tokens"
-                label="Maximum Response Tokens"
-                tooltip={`The longest reply Octopus can write in a single turn, including any reasoning (about ${approxWordsPerThousandTokens} words per 1,000 tokens). Range ${GENERATION_DEFAULTS.minMaxTokens.toLocaleString()} - ${GENERATION_DEFAULTS.maxMaxTokens.toLocaleString()}; it is further limited by the model's context size.`}
+                label="Maximum Reply Size"
+                tooltip={`The maximum size of one reply, including thinking. As a rough guide, 1,000 tokens is about ${approxWordsPerThousandTokens} words. The available context can lower this limit.`}
                 activeId={activeTooltipId}
                 onToggle={setActiveTooltipId}
               />

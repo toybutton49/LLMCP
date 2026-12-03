@@ -12,15 +12,20 @@ export function directivePromptLine(memory: MemoryFactInput): string {
   return `- [${memory.category.toUpperCase()}] ${memory.key}: ${memory.fact}`;
 }
 
+export function isPromptDirective(memory: MemoryFactInput): boolean {
+  return memory.isActive && memory.category !== 'reference';
+}
+
 /**
  * Every active directive applies to every chat. When they outgrow the prompt budget, the most
  * important (then most recently updated) are injected and the rest stay reachable through memory_probe.
+ * Reference memories (saved replies) are only reachable through memory_probe.
  */
 export function selectPromptDirectives(
   memories: MemoryFactInput[],
   budgetTokens: number = MEMORY_DIRECTIVE_DEFAULTS.promptTokenBudget
 ): DirectiveSelection {
-  const active = memories.filter((memory) => memory.isActive);
+  const active = memories.filter(isPromptDirective);
   const importance = (memory: MemoryFactInput) =>
     typeof memory.importance === 'number' ? memory.importance : MEMORY_DIRECTIVE_DEFAULTS.defaultImportance;
   const ranked = [...active].sort((a, b) =>

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { classifyGgufRole, readGgufMetadata } from '../../server/db/ggufMetadata';
-import { scanLocalFilesystemModels } from '../../server/db/cryptoAndModels';
+import { scanLocalFilesystemModels } from '../../server/db/modelScanner';
 import { ggufFixture } from './gguf-fixture';
 
 function str(value: string): Buffer {

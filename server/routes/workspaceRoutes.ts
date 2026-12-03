@@ -1,5 +1,5 @@
 import type { Express } from 'express';
-import { deduplicateModelIds } from '../../src/utils/modelIdResolver';
+import { deduplicateExactModelIds } from '../../src/utils/modelIdResolver';
 import { sanitizeJsonObject, sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
 import { GENERATION_DEFAULTS, RUNTIME_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { clampTtsSpeed, isKnownKokoroVoice } from '../../src/utils/ttsText';
@@ -10,21 +10,16 @@ import { estimateSessionContextTokens, getContextBudgetForUsage, publishContextP
 import {
   LocalDatabaseSchema,
   bumpWorkspaceRevision,
-  encryptVaultSnapshot,
   getWorkspaceRevision,
-  hashPassphrase,
-  normalizeAccentTheme,
   normalizeBranding,
   normalizeProviderId,
   normalizeReasoningEffort,
   normalizeMemoryEmbeddingConfig,
-  normalizeUiDensity,
   normalizeUiState,
   resetLocalDbToFreshInstall,
   saveLocalDb,
   stripRetiredMemoryFields,
-  validateWorkspaceDatabasePath,
-  verifyPassphrase
+  validateWorkspaceDatabasePath
 } from '../../server-db';
 import {
   buildSettingsPayload,
@@ -34,13 +29,9 @@ import {
 import { APP_ENV } from '../config/env';
 import { registerNativeAndQueryRoutes } from './nativeAndQueryRoutes';
 import { updateActiveModelTtl } from '../llamacpp/llamaCppTtl';
-import { registerSnapshotImportRoute } from './snapshotImport';
 import { validateWorkspaceSync } from './workspaceValidation';
 import { registerMemoryProbeRoute } from './memoryProbeRoute';
 import { asyncRoute, clampInt, clampNumber, isPlainObjectBody, sanitizeObjectBody } from './routeHelpers';
-
-const MAX_AUTH_FAILURES = 5;
-const AUTH_COOLDOWN_MS = 15_000;
 
 export function registerWorkspaceRoutes(
   app: Express,
@@ -49,12 +40,8 @@ export function registerWorkspaceRoutes(
   port: number,
   onWorkspaceSaved: () => void = () => {}
 ): void {
-  let consecutiveAuthFailures = 0;
-  let authLockedUntilMs = 0;
-
   registerMemoryProbeRoute(app, getLocalDb);
   registerNativeAndQueryRoutes(app, getLocalDb);
-  registerSnapshotImportRoute(app, getLocalDb, setLocalDb);
 
   // 1. Local Disk Database Persistence Endpoints
   app.get('/api/local-db', (_req, res) => {
@@ -62,8 +49,6 @@ export function registerWorkspaceRoutes(
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       revision: getWorkspaceRevision(),
-      hasMasterPassphrase: Boolean(localDb.vaultMasterHash),
-      vaultLocked: Boolean(localDb.vaultLocked),
       uiState: localDb.uiState,
       branding: localDb.engineSettings.branding,
       engineSettings: localDb.engineSettings,
@@ -72,17 +57,6 @@ export function registerWorkspaceRoutes(
       messagesBySession: localDb.messagesBySession,
       memories: localDb.memories
     });
-  });
-
-  app.post('/api/local-db/encrypt-export', (req, res) => {
-    const passphrase = typeof req.body?.passphrase === 'string' ? req.body.passphrase.trim() : '';
-    if (passphrase.length < 8 || passphrase.length > 128) {
-      res.status(400).json({ error: 'Passphrase must be between 8 and 128 characters.' });
-      return;
-    }
-    const envelope = encryptVaultSnapshot(JSON.stringify(getLocalDb()), passphrase);
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ envelope });
   });
 
   app.post('/api/local-db/reset', (_req, res) => {
@@ -199,12 +173,6 @@ export function registerWorkspaceRoutes(
           Number.isFinite(incoming.engineSettings.ttsSpeed)
             ? clampTtsSpeed(incoming.engineSettings.ttsSpeed)
             : localDb.engineSettings.ttsSpeed,
-        accentTheme: normalizeAccentTheme(
-          incoming.engineSettings.accentTheme || localDb.engineSettings.accentTheme
-        ),
-        uiDensity: normalizeUiDensity(
-          incoming.engineSettings.uiDensity || localDb.engineSettings.uiDensity
-        ),
         branding: incoming.engineSettings.branding
           ? normalizeBranding(incoming.engineSettings.branding)
           : localDb.engineSettings.branding
@@ -360,12 +328,6 @@ export function registerWorkspaceRoutes(
         nextEngine.modelTtlSeconds ?? APP_ENV.modelTtlSeconds
       );
     }
-    if (typeof body.accentTheme === 'string') {
-      nextEngine.accentTheme = normalizeAccentTheme(body.accentTheme);
-    }
-    if (typeof body.uiDensity === 'string') {
-      nextEngine.uiDensity = normalizeUiDensity(body.uiDensity);
-    }
     if (isPlainObjectBody(body.branding)) {
       nextEngine.branding = normalizeBranding({
         ...nextEngine.branding,
@@ -373,7 +335,7 @@ export function registerWorkspaceRoutes(
       });
     }
     if (Array.isArray(body.customGgufModels)) {
-      nextEngine.customGgufModels = deduplicateModelIds(
+      nextEngine.customGgufModels = deduplicateExactModelIds(
         body.customGgufModels.map((m) => String(m).trim())
       ).slice(0, 50);
     }
@@ -458,80 +420,7 @@ export function registerWorkspaceRoutes(
     });
   }));
 
-  // 4. Salted PBKDF2 Local Vault Passphrase Verification & Lock State
-  app.get('/api/local-auth/status', (_req, res) => {
-    const localDb = getLocalDb();
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({
-      hasMasterPassphrase: Boolean(localDb.vaultMasterHash),
-      vaultLocked: Boolean(localDb.vaultLocked)
-    });
-  });
-
-  app.post('/api/local-auth/verify', (req, res) => {
-    if (!isPlainObjectBody(req.body)) {
-      res.status(400).json({ error: 'Request body must be a JSON object.' });
-      return;
-    }
-    const nowMs = Date.now();
-    if (nowMs < authLockedUntilMs) {
-      const retryAfterSeconds = Math.max(1, Math.ceil((authLockedUntilMs - nowMs) / 1000));
-      res.setHeader('Retry-After', String(retryAfterSeconds));
-      res.status(429).json({
-        error: `Too many failed passphrase attempts. Wait ${retryAfterSeconds}s before retrying.`,
-        retryAfterSeconds
-      });
-      return;
-    }
-    const localDb = getLocalDb();
-    const { passphrase, action } = req.body as {
-      passphrase?: string;
-      action?: 'lock' | 'unlock';
-    };
-    if (!passphrase || typeof passphrase !== 'string' || passphrase.trim().length < 4) {
-      res.status(400).json({ error: 'Passphrase must be at least 4 characters.' });
-      return;
-    }
-    const cleanPass = passphrase.trim().slice(0, 128);
-    if (!localDb.vaultMasterHash) {
-      consecutiveAuthFailures = 0;
-      authLockedUntilMs = 0;
-      localDb.vaultMasterHash = hashPassphrase(cleanPass);
-      localDb.vaultLocked = true;
-      saveLocalDb(localDb);
-      res.json({ ok: true, status: 'locked', vaultLocked: true, hasMasterPassphrase: true });
-      return;
-    }
-    if (verifyPassphrase(cleanPass, localDb.vaultMasterHash)) {
-      consecutiveAuthFailures = 0;
-      authLockedUntilMs = 0;
-      const nextLocked = action === 'lock';
-      localDb.vaultLocked = nextLocked;
-      saveLocalDb(localDb);
-      res.json({
-        ok: true,
-        status: nextLocked ? 'locked' : 'unlocked',
-        vaultLocked: nextLocked,
-        hasMasterPassphrase: true
-      });
-    } else {
-      consecutiveAuthFailures += 1;
-      if (consecutiveAuthFailures >= MAX_AUTH_FAILURES) {
-        authLockedUntilMs = Date.now() + AUTH_COOLDOWN_MS;
-        consecutiveAuthFailures = 0;
-        const retryAfterSeconds = Math.ceil(AUTH_COOLDOWN_MS / 1000);
-        res.setHeader('Retry-After', String(retryAfterSeconds));
-        res.status(429).json({
-          error: `Too many failed passphrase attempts. Wait ${retryAfterSeconds}s before retrying.`,
-          retryAfterSeconds
-        });
-        return;
-      }
-      res.status(401).json({ error: 'Invalid local vault passphrase.' });
-    }
-  });
-
-  // 5. Local Providers Endpoint (Built-In llama.cpp Core)
+  // 4. Local Providers Endpoint (Built-In llama.cpp Core)
   app.get('/api/providers', asyncRoute(async (_req, res) => {
     const localDb = getLocalDb();
     const discovered = await discoverInstalledModels(localDb);

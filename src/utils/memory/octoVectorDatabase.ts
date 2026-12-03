@@ -15,6 +15,7 @@ import {
   ORIGIN_SCORE_MULTIPLIERS,
   getNeuralEmbeddingHash,
   isPrunedOrAbortedTurnText,
+  isLowValueAssistantTurn,
   resolveOriginRole
 } from './octoVectorRecords';
 import {
@@ -295,7 +296,7 @@ export class OctoVectorDatabase {
         cuid: memoryCuid,
         sourceKey: `memory:${mem.id}`,
         recordType: 'memory_directive',
-        originRole: 'persistent_rule',
+        originRole: mem.category === 'reference' ? 'assistant_synthesis' : 'persistent_rule',
         title: mem.key || 'Directive',
         text: mem.fact,
         importance: mem.importance,
@@ -334,6 +335,10 @@ export class OctoVectorDatabase {
           continue;
         }
         if (isPrunedOrAbortedTurnText(msg.content)) {
+          this.syncedTurnCache.set(sourceKey, { rawContent: msg.content, memoryRecall, sessionTitle: sTitle, createdAt, chunkKeys: [] });
+          continue;
+        }
+        if (role === 'assistant' && isLowValueAssistantTurn(msg.content)) {
           this.syncedTurnCache.set(sourceKey, { rawContent: msg.content, memoryRecall, sessionTitle: sTitle, createdAt, chunkKeys: [] });
           continue;
         }

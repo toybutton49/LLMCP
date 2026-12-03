@@ -51,7 +51,7 @@ function stripTrailingQuantOrInstruct(stem: string): string {
  * Identifies non-chat model artifacts such as multimodal projector weights (mmproj-*)
  * or text embedding models so they do not appear in chat.
  */
-export function isAuxiliaryOrEmbeddingModel(rawId: string): boolean {
+export function isEmbeddingModelId(rawId: string): boolean {
   if (!rawId || typeof rawId !== 'string') return true;
   const trimmed = rawId.trim().toLowerCase();
   if (!trimmed) return true;
@@ -62,8 +62,7 @@ export function isAuxiliaryOrEmbeddingModel(rawId: string): boolean {
   ) {
     return true;
   }
-  const auxMarkers = [
-    'mmproj',
+  const embeddingMarkers = [
     'embed',
     'embedding',
     'bge-',
@@ -74,7 +73,22 @@ export function isAuxiliaryOrEmbeddingModel(rawId: string): boolean {
     'e5_',
     'minilm'
   ];
-  return auxMarkers.some((marker) => trimmed.includes(marker));
+  return embeddingMarkers.some((marker) => trimmed.includes(marker));
+}
+
+export function isAuxiliaryOrEmbeddingModel(rawId: string): boolean {
+  if (isEmbeddingModelId(rawId)) return true;
+  const trimmed = rawId.trim().toLowerCase();
+  if (!trimmed) return true;
+  const auxiliaryMarkers = [
+    'mmproj',
+    'text-to-speech',
+    'kokoro',
+    'vieneu',
+    '-tts-',
+    '-tts_'
+  ];
+  return auxiliaryMarkers.some((marker) => trimmed.includes(marker));
 }
 
 export function isNomicEmbeddingModel(rawId: string): boolean {
@@ -156,6 +170,25 @@ export function deduplicateModelIds(
   return Array.from(byStem.values()).map((entry) => entry.id);
 }
 
+export function deduplicateExactModelIds(
+  rawModels: string[],
+  isExcluded: (id: string) => boolean = isAuxiliaryOrEmbeddingModel
+): string[] {
+  if (!Array.isArray(rawModels)) return [];
+  const seen = new Set<string>();
+  const exactModels: string[] = [];
+  for (const raw of rawModels) {
+    if (typeof raw !== 'string') continue;
+    const cleaned = stripGgufExt(raw);
+    if (!cleaned || isExcluded(cleaned)) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    exactModels.push(cleaned);
+  }
+  return exactModels;
+}
+
 /**
  * Resolves a stored or selected model ID to its canonical deduplicated counterpart.
  */
@@ -163,13 +196,15 @@ export function resolveCanonicalModelId(
   currentModelId: string | undefined | null,
   availableModels: string[]
 ): string {
-  const deduped = deduplicateModelIds(availableModels, () => false);
   const raw = typeof currentModelId === 'string' ? stripGgufExt(currentModelId) : '';
 
   // No model is ever chosen implicitly; the user picks one when chatting.
   if (!raw || isAuxiliaryOrEmbeddingModel(raw)) {
     return '';
   }
+  const exact = availableModels.find((model) => stripGgufExt(model).toLowerCase() === raw.toLowerCase());
+  if (exact) return stripGgufExt(exact);
+  const deduped = deduplicateModelIds(availableModels, () => false);
   if (deduped.includes(raw)) {
     return raw;
   }

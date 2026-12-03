@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { GgufAndHardwareSection } from '../../src/components/settings/GgufAndHardwareSection';
+import { GgufAndHardwareSection, formatGgufDisplayName, sortDiscoveredGgufsBySize } from '../../src/components/settings/GgufAndHardwareSection';
 import { registerNativeAndQueryRoutes } from '../../server/routes/nativeAndQueryRoutes';
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeMemoryEmbeddingConfig } from '../../server/db/localDatabase';
-import { scanLocalFilesystemModels } from '../../server/db/cryptoAndModels';
+import { scanLocalFilesystemModels } from '../../server/db/modelScanner';
 import { embeddingRetrieval, resolveEmbeddingModel } from '../../server/llamacpp/embeddingRetrieval';
 import { DEFAULT_MEMORY_EMBEDDING_CONFIG } from '../../src/hooks/workspaceStateDefaults';
 import { StorageOrchestrator } from '../../src/orchestrators/storageOrchestrator';
@@ -100,9 +100,48 @@ test('model setup bounds selectable CPU threads to the server hardware', () => {
   assert.ok(control);
   assert.ok(control.includes('max="4"'));
   assert.ok(control.includes('value="4"'), 'a config from a larger PC is clamped for this PC');
-  assert.ok(markup.includes('4 logical CPU cores available'));
+  assert.ok(markup.includes('4 CPU threads available'));
   const detecting = controlTag(render(null));
   assert.ok(detecting.includes('disabled=""'), 'selection waits for real hardware metadata');
+});
+
+test('model selector sorts valid chat GGUF files from smallest to largest', () => {
+  const models = [
+    { id: 'large', sizeBytes: 8_000_000_000 },
+    { id: 'unknown' },
+    { id: 'small-b', sizeBytes: 1_500_000_000 },
+    { id: 'small-a', sizeBytes: 1_500_000_000 }
+  ];
+  assert.deepEqual(
+    sortDiscoveredGgufsBySize(models).map((model) => model.id),
+    ['small-a', 'small-b', 'large', 'unknown']
+  );
+  assert.deepEqual(models.map((model) => model.id), ['large', 'unknown', 'small-b', 'small-a']);
+});
+
+test('model selector presents readable names without changing the stored model ID', () => {
+  assert.equal(
+    formatGgufDisplayName({
+      id: 'Qwen3.5-9b-Q4_K_M',
+      fileName: 'Qwen3.5-9b-Q4_K_M.gguf',
+      quantization: 'Q4_K_M'
+    }),
+    'Qwen 3.5 9B'
+  );
+  assert.equal(
+    formatGgufDisplayName({
+      id: 'gemma-4-12B-it-Q4_K_M',
+      quantization: 'Q4_K_M'
+    }),
+    'Gemma 4 12B'
+  );
+  assert.equal(
+    formatGgufDisplayName({
+      id: 'LFM3-Omni-2B-Q8_0',
+      quantization: 'Q8_0'
+    }),
+    'LFM3 Omni 2B'
+  );
 });
 
 test('model setup explains manual placement and rejects metadata-only imports', async () => {

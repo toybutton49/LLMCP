@@ -13,9 +13,20 @@ import {
   type EmbeddingModel
 } from '../../server/llamacpp/embeddingRetrieval';
 import type { AuxiliaryLlamaServer } from '../../server/llamacpp/auxiliaryServer';
-import { probeOctoMemoryWithModel } from '../../server/llamacpp/octoMemoryRetrieval';
+import { inferProjectScope, probeOctoMemoryWithModel } from '../../server/llamacpp/octoMemoryRetrieval';
 import { LLMCPOrchestrator } from '../../src/orchestrators';
 import { MEMORY_PROBE_DEFAULTS } from '../../src/data/runtimeDefaults';
+
+test('memory retrieval infers an explicit project scope from saved chat titles', () => {
+  assert.equal(
+    inferProjectScope('RED COMET thread project timeline and Redis trade-offs', [
+      { title: 'Blue Harbor checkpoint', sessionTitle: 'Project BLUE HARBOR' },
+      { title: 'Red Comet checkpoint', sessionTitle: 'Project RED COMET' }
+    ]),
+    'red comet'
+  );
+  assert.equal(inferProjectScope('general architecture trade-offs', []), null);
+});
 
 test('Octo Heart memory probe uses configured neural retrieval and origin weights', async (t) => {
   const records: VectorDbRecord[] = [

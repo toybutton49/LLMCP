@@ -164,6 +164,34 @@ function formatProbeContext(
   return { context, references, tokenCount };
 }
 
+export function inferProjectScope(
+  query: string,
+  records: Array<Pick<VectorDbRecord, 'title' | 'sessionTitle'>>
+): string | null {
+  const words = tokenizeWords(query, 1);
+  if (words.length < 2) return null;
+  const generic = new Set([
+    'project', 'thread', 'research', 'schedule', 'team', 'details', 'context',
+    'current', 'stored', 'previous', 'all', 'the', 'this', 'that'
+  ]);
+  const searchableTitles = records.map((record) =>
+    `${record.sessionTitle || ''} ${record.title || ''}`.toLowerCase()
+  );
+  let bestPhrase: string | null = null;
+  let bestCount = 0;
+  for (let index = 0; index < words.length - 1; index++) {
+    const pair = words.slice(index, index + 2);
+    if (pair.some((word) => generic.has(word))) continue;
+    const phrase = pair.join(' ');
+    const count = searchableTitles.filter((title) => title.includes(phrase)).length;
+    if (count > bestCount) {
+      bestCount = count;
+      bestPhrase = phrase;
+    }
+  }
+  return bestCount > 0 ? bestPhrase : null;
+}
+
 export async function probeWorkspaceMemory(
   localDb: Pick<LocalDatabaseSchema, 'memoryEmbeddingConfig' | 'memories' | 'messagesBySession' | 'sessions'>,
   options: VectorProbeOptions & {
@@ -324,8 +352,39 @@ export async function probeOctoMemoryWithModel(
 
   hits.sort((a, b) => b.hybridScore - a.hybridScore);
 
+  const projectScope = inferProjectScope(cleanQuery, records);
+  const scopedHits = projectScope
+    ? hits.filter((hit) => `${hit.sessionTitle || ''} ${hit.title || ''} ${hit.text}`.toLowerCase().includes(projectScope))
+    : [];
+  const rankedHits = scopedHits.length > 0 ? scopedHits : hits;
 
-  const topHits = selectDistinctHits(hits, options.topK ?? MEMORY_PROBE_DEFAULTS.topK, knownVectorsBySource);
+  const correctionTerms = new Set([
+    'corrected', 'current', 'latest', 'authoritative', 'superseded',
+    'reconcile', 'revised'
+  ]);
+  const seeksCorrection = tokenizeWords(cleanQuery.toLowerCase(), 2)
+    .some((term) => correctionTerms.has(term));
+  const conversationTimes = rankedHits
+    .filter((hit) => hit.recordType === 'conversation_turn')
+    .map((hit) => Date.parse(hit.createdAt))
+    .filter(Number.isFinite);
+  if (seeksCorrection && conversationTimes.length > 1) {
+    const oldest = Math.min(...conversationTimes);
+    const newest = Math.max(...conversationTimes);
+    const span = Math.max(1, newest - oldest);
+    for (const hit of rankedHits) {
+      if (hit.recordType !== 'conversation_turn') continue;
+      const ageWeight = (Date.parse(hit.createdAt) - oldest) / span;
+      hit.hybridScore = Number((hit.hybridScore * (0.9 + (ageWeight * 0.2))).toFixed(4));
+    }
+    rankedHits.sort((a, b) => b.hybridScore - a.hybridScore);
+  }
+
+  const strongestHit = rankedHits[0]?.hybridScore ?? 0;
+  const relativeFloor = strongestHit * 0.65;
+  const meaningfulHits = rankedHits.filter((hit) => hit.hybridScore >= Math.max(minScore, relativeFloor));
+
+  const topHits = selectDistinctHits(meaningfulHits, options.topK ?? MEMORY_PROBE_DEFAULTS.topK, knownVectorsBySource);
   const { context, references, tokenCount } = formatProbeContext(topHits, cleanQuery,
     options.maxTokens ?? MEMORY_PROBE_DEFAULTS.maxTokens, Math.max(1, Math.floor(options.handleStart ?? 1)));
 

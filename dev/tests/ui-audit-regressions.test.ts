@@ -9,8 +9,67 @@ import { INITIAL_SESSIONS } from '../../src/data/seedData';
 import { computeMemoryStats } from '../../src/utils/memory';
 import { estimateTokenCount } from '../../src/utils/tokens';
 import type { MemoryFactInput } from '../../src/utils/workspaceTypes';
+import { mergeRuntimeLogEntries } from '../../src/components/analytics/RuntimeLogsPanel';
+import type { StructuredLogEntry } from '../../src/orchestrators';
+import { StructuredJsonMessage } from '../../src/components/chat/StructuredJsonMessage';
 
-test('Active Tokens excludes paused directives and reaches zero when all are paused', () => {
+test('user prompts preserve arithmetic operators literally', () => {
+  const prompt = 'Verify 180*6*1.10 and 33264+1080+2100+576 exactly.';
+  const markup = renderToStaticMarkup(React.createElement(StructuredJsonMessage, {
+    message: {
+      id: 'literal-user',
+      role: 'user',
+      content: prompt,
+      createdAt: '2026-12-02T00:00:00.000Z'
+    },
+    onCopy() {},
+    copiedId: null
+  }));
+  assert.ok(markup.includes('literal-user-prompt'));
+  assert.ok(markup.includes('180*6*1.10'));
+  assert.ok(markup.includes('33264+1080+2100+576'));
+  assert.equal(markup.includes('<em>'), false);
+});
+
+test('runtime logs deduplicate mirrored client/server entries semantically', () => {
+  const client: StructuredLogEntry = {
+    id: 'client-1', timestamp: '2026-12-02T18:00:00.123Z', level: 'INFO',
+    subsystem: 'inference', event: 'stream.done',
+    message: 'Completed streaming response (100 tokens).'
+  };
+  const server: StructuredLogEntry = {
+    id: 'server-1', timestamp: '2026-12-02T18:00:00.123Z', level: 'INFO',
+    subsystem: 'inference', event: 'server.inference',
+    message: '[stream.done] Completed streaming response (100 tokens).'
+  };
+  const unique = mergeRuntimeLogEntries([client], [server]);
+  assert.equal(unique.length, 1);
+  assert.equal(unique[0].id, 'server-1');
+});
+
+test('runtime logs deduplicate mirrored entries across post latency and compact server events', () => {
+  const client: StructuredLogEntry = {
+    id: 'client-2', timestamp: '2026-12-02T18:00:00.998Z', level: 'INFO',
+    subsystem: 'inference', event: 'stream.start',
+    message: 'Routing chat stream to built-in server.'
+  };
+  const server: StructuredLogEntry = {
+    id: 'server-2', timestamp: '2026-12-02T18:00:01.040Z', level: 'INFO',
+    subsystem: 'inference', event: 'server.inference',
+    message: 'chat.stream.start'
+  };
+  const repeatedNextTurn: StructuredLogEntry = {
+    ...client,
+    id: 'client-3',
+    timestamp: '2026-12-02T18:01:00.998Z'
+  };
+  const unique = mergeRuntimeLogEntries([client, repeatedNextTurn], [server]);
+  assert.equal(unique.length, 2);
+  assert.equal(unique.some((entry) => entry.id === 'server-2'), true);
+  assert.equal(unique.some((entry) => entry.id === 'client-3'), true);
+});
+
+test('Memory size excludes paused instructions and reaches zero when all are paused', () => {
   const active: MemoryFactInput = { id: 'a', key: 'Units', fact: 'Use metric units.', category: 'preference', isActive: true };
   const inactive: MemoryFactInput = { id: 'b', key: 'Paused', fact: 'Inactive text '.repeat(80), category: 'constraint', isActive: false };
   const expected = estimateTokenCount(`${active.key}: ${active.fact}`);
@@ -21,12 +80,12 @@ test('Active Tokens excludes paused directives and reaches zero when all are pau
     memories, onAddMemory() {}, onUpdateMemory() {}, onToggleMemory() {}, onDeleteMemory() {}
   }));
   const markup = render([active, inactive]);
-  const start = markup.indexOf('>Active Tokens<');
+  const start = markup.indexOf('>Approx. Size<');
   assert.ok(start >= 0);
-  assert.ok(markup.slice(start, start + 220).includes(`~${expected}<`));
+  assert.ok(markup.slice(start, start + 220).includes(`~${expected} tokens`));
   const paused = render([{ ...active, isActive: false }, inactive]);
-  const pausedStart = paused.indexOf('>Active Tokens<');
-  assert.ok(paused.slice(pausedStart, pausedStart + 220).includes('~0<'));
+  const pausedStart = paused.indexOf('>Approx. Size<');
+  assert.ok(paused.slice(pausedStart, pausedStart + 220).includes('~0 tokens'));
 });
 
 test('chat header keeps Web Search opt-in and exposes always-on memory', () => {
@@ -50,9 +109,10 @@ test('chat header keeps Web Search opt-in and exposes always-on memory', () => {
   }
 });
 
-test('Diagnostics retains live traces but has no system tests or baseline controls', () => {
+test('Diagnostics uses the compact runtime card without trace or baseline controls', () => {
   const markup = renderToStaticMarkup(React.createElement(OrchestratorSettingsSection));
-  assert.ok(markup.includes('Live Turn Trace'));
+  assert.ok(markup.includes('Runtime Diagnostics'));
+  assert.equal(markup.includes('Live Turn Trace'), false);
   assert.equal(markup.includes('Self-Test'), false);
   assert.equal(markup.includes('Baseline'), false);
   assert.equal(markup.includes('Execute Diagnostic'), false);

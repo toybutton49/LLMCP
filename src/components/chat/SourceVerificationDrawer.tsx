@@ -7,7 +7,6 @@ import {
   ExternalLink,
   Copy,
   Check,
-  Search,
   Wrench
 } from 'lucide-react';
 import { WorkspaceMessage } from '../../data/seedData';
@@ -30,6 +29,16 @@ interface SourceVerificationDrawerProps {
   onVerifyWithWeb?: (claimOrPrompt: string) => void;
 }
 
+export function summarizeWebSearchActivity(queries: string[], toolCount: number): string {
+  if (toolCount > 1 || queries.length > 1) {
+    return `${Math.max(toolCount, queries.length)} searches`;
+  }
+  const query = queries[0] || '';
+  return query && query.length <= 72 && !query.includes('{') && !query.includes('}')
+    ? query
+    : 'Multi-query research';
+}
+
 /**
  * Activity above each Octopus answer: reasoning toggle, web search chip, memory probe
  * chips and other tool chips on one row, with reasoning, sources and tool details below.
@@ -39,8 +48,7 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
   isStreaming = false,
   reasoningContent,
   showReasoning = false,
-  reasoningStreaming = false,
-  onVerifyWithWeb
+  reasoningStreaming = false
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [reasoningOpen, setReasoningOpen] = useState(isStreaming);
@@ -53,10 +61,19 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
   // Older saved answers have no structured query; their summary is already labeled and quoted.
   const webQueries = [...new Set(webTools.map((tool) => (tool.query?.trim() ? `"${tool.query.trim()}"` : tool.inputSummary.trim())).filter(Boolean))];
   const webSourceCount = analysis.sources.filter((source) => source.sourceKind === 'web').length;
+  const webChipQuery = summarizeWebSearchActivity(webQueries, webTools.length);
   const memoryProbes = message.memoryProbes || [];
   const showGroundingPill = webTools.length === 0 && !isStreaming;
   const hasDetails = analysis.sources.length > 0 || tools.length > 0;
-  const showActions = !isStreaming && (Boolean(onVerifyWithWeb) || hasDetails);
+  if (
+    !showReasoning &&
+    webTools.length === 0 &&
+    memoryProbes.length === 0 &&
+    otherTools.length === 0 &&
+    !hasDetails
+  ) {
+    return null;
+  }
   if (!showReasoning && webTools.length === 0 && memoryProbes.length === 0 && otherTools.length === 0 && isStreaming) {
     return null;
   }
@@ -123,7 +140,7 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
             >
               <Globe className="w-3.5 h-3.5 shrink-0 text-accent" />
               <span className="font-medium shrink-0 whitespace-nowrap">{CHAT_ACTIVITY_TEXT.webSearch}</span>
-              {webQueries.length > 0 && <span className="min-w-0 truncate max-w-[16rem]">{webQueries.join(', ')}</span>}
+              {webChipQuery && <span className="min-w-0 truncate max-w-[16rem]">{webChipQuery}</span>}
               {webSourceCount > 0 && (
                 <span className="opacity-75 shrink-0 whitespace-nowrap tabular-nums">· {CHAT_ACTIVITY_TEXT.webSources(webSourceCount)}</span>
               )}
@@ -134,21 +151,18 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
           {memoryProbes.map((probe, i) => <MemoryProbeChip key={`probe_${i}`} probe={probe} />)}
 
           {otherTools.map((tool, i) => (
-            <button
-              type="button"
+            <span
               key={`tool_${i}`}
-              onClick={() => setIsOpen((prev) => !prev)}
-              aria-expanded={isOpen}
               title={tool.inputSummary}
-              className={`${chip} font-mono bg-zinc-100 dark:bg-zinc-800/70 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:border-accent/40 cursor-pointer`}
+              className={`${chip} font-mono bg-zinc-100 dark:bg-zinc-800/70 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700`}
             >
               <Wrench className="w-3 h-3 shrink-0" />
               <span>{tool.pluginName}</span>
               <span className="opacity-70">({CHAT_ACTIVITY_TEXT.toolDuration(tool.durationMs)})</span>
-            </button>
+            </span>
           ))}
 
-          {showGroundingPill && (
+          {showGroundingPill && !hasDetails && (
             <span className={`${chip} font-medium ${getBadgeStyle()}`}>
               <span>{analysis.levelLabel}</span>
               {analysis.citationCount > 0 && (
@@ -158,44 +172,25 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
           )}
         </div>
 
-        {showActions && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            {onVerifyWithWeb && (
-              <button
-                type="button"
-                onClick={() => onVerifyWithWeb(message.content)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.75rem] font-medium bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 transition-colors cursor-pointer"
-                title={CHAT_ACTIVITY_TEXT.verifyWithWebTitle}
-              >
-                <Search className="w-3 h-3 text-accent shrink-0" />
-                <span>{CHAT_ACTIVITY_TEXT.verifyWithWeb}</span>
-              </button>
-            )}
-
-            {hasDetails && (
-              <button
-                type="button"
-                onClick={() => setIsOpen((prev) => !prev)}
-                aria-expanded={isOpen}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.75rem] font-medium text-accent hover:bg-accent-subtle transition-colors cursor-pointer"
-              >
-                <span>{analysis.sources.length > 0
-                  ? (isOpen ? CHAT_ACTIVITY_TEXT.hideSources : CHAT_ACTIVITY_TEXT.inspectSources)
-                  : (isOpen ? CHAT_ACTIVITY_TEXT.hideToolDetails : CHAT_ACTIVITY_TEXT.toolDetails)}</span>
-                {isOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-              </button>
-            )}
-          </div>
-        )}
       </div>
 
       {showReasoning && reasoningOpen && reasoningContent && (
-        <pre
-          data-testid="reasoning-trace"
-          className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 text-[0.75rem] font-mono text-zinc-600 dark:text-zinc-400 whitespace-pre-wrap max-h-60 overflow-y-auto leading-relaxed"
-        >
-          {reasoningContent}
-        </pre>
+        <div className="space-y-1.5">
+          {message.reasoningTruncated && (
+            <p
+              role="status"
+              className="rounded-md border border-accent/30 bg-accent/10 px-2.5 py-1.5 text-[0.75rem] text-zinc-700 dark:text-zinc-300"
+            >
+              Thinking reached its limit, so Octopus shortened the hidden reasoning and saved room for the answer.
+            </p>
+          )}
+          <pre
+            data-testid="reasoning-trace"
+            className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 text-[0.75rem] font-mono text-zinc-600 dark:text-zinc-400 whitespace-pre-wrap max-h-60 overflow-y-auto leading-relaxed"
+          >
+            {reasoningContent}
+          </pre>
+        </div>
       )}
 
       {isOpen && hasDetails && (
@@ -259,7 +254,7 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
           </div>
           {tools.length > 0 && (
             <div className="space-y-2">
-              <h3 className="font-medium text-zinc-600 dark:text-zinc-300">{CHAT_ACTIVITY_TEXT.toolDetails}</h3>
+              <h3 className="font-medium text-zinc-600 dark:text-zinc-300">Tool details</h3>
               {tools.map((tool, i) => (
                 <details
                   key={`${tool.pluginId}-${i}`}

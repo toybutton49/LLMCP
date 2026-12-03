@@ -29,6 +29,8 @@ information from previous conversations.
 You need:
 
 - Node.js 22.13 or newer and Git.
+- Python 3.10 or newer, for the local DDGS web search server (optional; only
+  needed for Web Search).
 - An official llama.cpp installation.
 - A compatible chat model in GGUF format and a Nomic embedding model such as
   `nomic-embed-text-v1.5.Q8_0.gguf`. Model weights are not included.
@@ -47,6 +49,17 @@ You need:
    cd LLMCP
    npm ci
    ```
+
+   For Web Search, also install the [DDGS](https://github.com/deedy5/ddgs)
+   metasearch MCP server into the project folder:
+
+   ```powershell
+   python -m venv .venv-ddgs
+   .venv-ddgs\Scripts\pip install "ddgs[mcp]"
+   ```
+
+   LLMCP starts `ddgs mcp` from `.venv-ddgs` on the first search (or `ddgs` on
+   your `PATH`; set `LLMCP_DDGS_COMMAND` to use another executable).
 
 3. **Add your models.** Copy the chat and Nomic GGUF files into the `models`
    folder. Check the models' licenses and hardware requirements before use.
@@ -78,7 +91,7 @@ For more setup options, see the [setup guide](.docs/SETUP_AND_MAINTENANCE.md#set
   a search explicitly. Queries go to external search providers and pages.
   Expand **Web search** on an Octopus reply to inspect its sources and tool results.
 - **Thinking** can be set to Off, Low, Medium, or High for each chat.
-- **Memory > Probe & Query** lets you search saved memory. Manage directives in
+- **Memory > Search** lets you find saved information. Manage instructions in
   **Memory**, or type `/directive <text>` in Chat to save an instruction.
 - **Settings > Diagnostics** shows runtime health and recent turn traces.
 
@@ -101,9 +114,8 @@ See the [testing guide](.docs/TESTING.md) to run the standard and live tests.
 - Workspace exports do **not** include vector memory, traces, or model
   weights. Deleting a chat does not necessarily remove its vector memories.
   See [backup and restore](.docs/SETUP_AND_MAINTENANCE.md#backup-and-restore).
-- Locking the vault restricts access through LLMCP but does not encrypt the
-  live workspace or vector files. Encrypted export protects the exported
-  workspace snapshot.
+- Workspace snapshots are plain JSON. Protect exported backups with your
+  operating system or a separate backup tool if encryption is required.
 - LLMCP listens on all network interfaces by default. To make it accessible
   only from this computer, start it with:
 

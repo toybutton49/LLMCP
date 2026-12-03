@@ -32,7 +32,7 @@
 ## API endpoints
 
 - Base URL: `http://localhost:3000` - Use the port configured for your instance.
-- Requests: `POST` bodies use JSON unless noted; some writes require the current workspace revision or trace generation. Unlock the vault before calling protected routes.
+- Requests: `POST` bodies use JSON unless noted; some writes require the current workspace revision or trace generation.
 - `Invoke-RestMethod http://localhost:3000/api/logs` - Read runtime logs; adjust the URL for your port.
 
 ### Chat and runtime
@@ -65,12 +65,8 @@
 - `POST /api/local-db/sync` - Save workspace changes with revision checks.
 - `POST /api/local-db/query` - Query workspace records by exact fields or text.
 - `POST /api/local-db/reset` - Reset workspace data and settings; retained vector memories are not wiped. Use the complete wipe script to remove user data across stores.
-- `POST /api/local-db/encrypt-export` - Export an encrypted workspace snapshot using an export passphrase.
-- `POST /api/local-db/decrypt-import` - Restore an encrypted workspace snapshot.
 - `GET /api/settings` - Read settings and discovered models.
 - `POST /api/settings/keys` - Update application settings.
-- `GET /api/local-auth/status` - Check vault configuration and lock state.
-- `POST /api/local-auth/verify` - Set the initial vault passphrase or verify it to lock or unlock the vault.
 
 ### Memory
 

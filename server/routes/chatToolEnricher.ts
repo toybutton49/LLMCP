@@ -235,11 +235,14 @@ export async function executeModelToolCallOnServer(
     const liveNote = liveTurnCount > 0
       ? ` The ${liveTurnCount} turn(s) from the current conversation are not searched because they are already in your context; answer from them directly when they hold the fact.`
       : '';
+    const followUpNote = result.hits.length > 0
+      ? ' The records below are the retrieved evidence. Synthesize the requested answer now; do not call memory_probe again unless every returned record is unrelated.'
+      : '';
     return {
       pluginId: MEMORY_PROBE_TOOL_NAME,
       pluginName: 'Memory Probe',
       inputSummary: `Nomic memory retrieval: "${query.slice(0, 80)}" (scope=${scope}, topK=${topK})`,
-      outputSummary: `Model: ${result.model} (${result.dimensions} dimensions).${scopeNote} Searched ${result.searchedRecords} of ${result.totalIndexedRecords} stored records in scope "${effectiveScope}" in ${result.durationMs}ms; matched ${result.hits.length} hit(s).${liveNote} Each record below is labeled with a handle (M1, M2...); cite records by handle.\n\n${result.formattedContext || (result.hits.length ? 'Matching records could not fit in the available context budget.' : 'No records met the configured retrieval threshold.')}`,
+      outputSummary: `Model: ${result.model} (${result.dimensions} dimensions).${scopeNote} Searched ${result.searchedRecords} of ${result.totalIndexedRecords} stored records in scope "${effectiveScope}" in ${result.durationMs}ms; matched ${result.hits.length} hit(s).${liveNote}${followUpNote} Each record below is labeled with a handle (M1, M2...); cite records by handle.\n\n${result.formattedContext || (result.hits.length ? 'Matching records could not fit in the available context budget.' : 'No records met the configured retrieval threshold.')}`,
       durationMs: Math.max(1, Math.round(performance.now() - start)),
       memoryProbe: {
         query,
@@ -265,17 +268,27 @@ export async function executeModelToolCallOnServer(
       ).toLowerCase();
       const urlArg = String(args.url || '').trim();
       const queryArg = String(args.query || args.input || args.prompt || '').trim();
+      const queryUrls = extractUrlsFromText(queryArg);
+      const lowerQuery = queryArg.toLowerCase();
+      const requestsDirectFetch =
+        lowerQuery.startsWith('fetch ') ||
+        lowerQuery.startsWith('open ') ||
+        lowerQuery.startsWith('read ') ||
+        lowerQuery.startsWith('visit ');
+      const queryAsUrl = queryUrls.length === 1 && (queryArg === queryUrls[0] || requestsDirectFetch)
+        ? queryUrls[0]
+        : '';
 
-      if ((mode.includes('fetch') || urlArg.startsWith('http')) && urlArg) {
+      if ((mode.includes('fetch') || urlArg.startsWith('http') || Boolean(queryAsUrl)) && (urlArg || queryAsUrl)) {
         const fetched = await performWebFetch(
-          urlArg,
-          Number(args.maxChars) || 4000
+          urlArg || queryAsUrl,
+          Number(args.maxChars) || WEB_SEARCH_DEFAULTS.pageFetchChars
         );
         return {
           pluginId: 'web_search',
           pluginName: 'Live Web Search & Reader',
           inputSummary: `URL: ${fetched.url}`,
-          outputSummary: `Title: "${fetched.title}" (${fetched.wordCount} words)\n\n${fetched.content.slice(0, 2400)}`,
+          outputSummary: `Title: "${fetched.title}" (${fetched.wordCount} words)\n\n${fetched.content}`,
           durationMs: Math.max(1, Math.round(performance.now() - start))
         };
       }
