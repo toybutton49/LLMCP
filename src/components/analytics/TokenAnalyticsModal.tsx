@@ -238,9 +238,9 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="token-analytics-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+      className="app-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
     >
-      <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-2xl overflow-hidden">
+      <div className="app-modal-panel w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -458,7 +458,7 @@ export const TokenAnalyticsModal: React.FC<TokenAnalyticsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 border-t border-zinc-200 dark:border-zinc-800 bg-stone-50/80 dark:bg-zinc-950 flex items-center justify-between">
+        <div className="app-dialog-actions px-6 py-3 border-t border-zinc-200 dark:border-zinc-800 bg-stone-50/80 dark:bg-zinc-950 flex items-center justify-between">
           <span className="text-[0.75rem] text-zinc-500 font-mono">
             Token counts are estimates (about {TOKENS_PER_WORD_ESTIMATE} tokens per word).
           </span>

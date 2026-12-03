@@ -72,8 +72,8 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   };
 
   return (
-    <header className="min-h-14 px-3 sm:px-5 py-2 border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-xs flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0 relative z-30 select-none">
-      <div className="flex items-center gap-2 min-w-[180px] flex-1">
+    <header className="chat-header min-h-14 px-3 sm:px-5 py-2 border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-xs flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0 relative z-30 select-none">
+      <div className="chat-header-title flex items-center gap-2 min-w-0 sm:min-w-[180px] flex-1">
         {isEditingTitle ? (
           <div className="flex items-center gap-1.5 min-w-0 w-full">
             <input
@@ -127,7 +127,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 max-w-full">
+      <div className="chat-header-actions flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 max-w-full">
         <span
           role="status"
           aria-label="Memory is always on"

@@ -30,7 +30,7 @@ export const MemoryAndPromptsView: React.FC<MemoryAndPromptsViewProps> = ({
   ];
 
   return (
-    <div className="flex-1 h-full overflow-y-auto bg-stone-50/30 dark:bg-zinc-950 p-4 sm:p-6">
+    <div className="app-page flex-1 h-full overflow-y-auto bg-stone-50/30 dark:bg-zinc-950 p-4 sm:p-6">
       <div className="max-w-5xl mx-auto space-y-6">
         <div className="pb-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -55,7 +55,7 @@ export const MemoryAndPromptsView: React.FC<MemoryAndPromptsViewProps> = ({
         <p className="text-xs text-zinc-600 dark:text-zinc-400">
           Search for saved information, or manage standing instructions that shape future replies.
         </p>
-        <nav className="flex flex-wrap gap-2" aria-label="Memory sections">
+        <nav className="app-mobile-tabs flex flex-wrap gap-2" aria-label="Memory sections">
           {sections.map((item) => (
             <button key={item.id} type="button" aria-current={section === item.id ? 'page' : undefined}
               aria-controls={`memory-${item.id}`} onClick={() => setSection(item.id)}

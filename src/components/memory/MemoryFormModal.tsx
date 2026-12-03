@@ -66,9 +66,9 @@ export const MemoryFormModal: React.FC<MemoryFormModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="memory-directive-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+      className="app-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden">
+      <div className="app-modal-panel w-full max-w-lg rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden">
         <div className="p-4 sm:p-5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <div className="p-1.5 rounded-lg bg-accent/10 text-accent">
@@ -207,7 +207,7 @@ export const MemoryFormModal: React.FC<MemoryFormModalProps> = ({
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+          <div className="app-dialog-actions flex justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
             <button
               type="button"
               onClick={onClose}

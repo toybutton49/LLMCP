@@ -205,7 +205,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
 
   return (
-    <div className="flex-1 h-full overflow-y-auto bg-zinc-950 p-4 sm:p-6">
+    <div className="app-page flex-1 h-full overflow-y-auto bg-zinc-950 p-4 sm:p-6">
       <div className="max-w-5xl mx-auto space-y-6">
         <div className="pb-4 border-b border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -218,7 +218,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-zinc-800 pb-3" role="tablist" aria-label="Settings sections">
+        <div className="app-mobile-tabs flex flex-wrap items-center gap-1.5 border-b border-zinc-800 pb-3" role="tablist" aria-label="Settings sections">
           {categories.map((cat) => (
             <button
               key={cat.id}

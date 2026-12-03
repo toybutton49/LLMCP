@@ -8,6 +8,7 @@ import { useAppHandlers } from './hooks/useAppHandlers';
 import { StatusNoticeBanner } from './components/layout/StatusNoticeBanner';
 import { RouterReadinessBanner } from './components/layout/RouterReadinessBanner';
 import { DuplicateDirectiveModal } from './components/memory/DuplicateDirectiveModal';
+import { useDynamicViewport } from './hooks/useDynamicViewport';
 
 const MemoryAndPromptsView = lazy(() =>
   import('./components/MemoryAndPromptsView').then((module) => ({ default: module.MemoryAndPromptsView }))
@@ -20,6 +21,7 @@ const UsageAnalyticsView = lazy(() =>
 );
 
 export default function App() {
+  useDynamicViewport();
   const ws = useWorkspaceState();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [chatDrafts, setChatDrafts] = useState<Record<string, string>>({});
@@ -86,7 +88,7 @@ export default function App() {
 
   return (
     <div
-      className="flex h-screen h-dvh w-screen overflow-hidden bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans antialiased"
+      className="app-viewport-shell flex overflow-hidden bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 font-sans antialiased"
     >
       <Sidebar
         activeTab={ws.activeTab}
@@ -108,7 +110,7 @@ export default function App() {
       />
 
       <div className="flex flex-col flex-1 h-full min-w-0 overflow-hidden relative">
-        <div className="mobile-safe-area-top lg:hidden flex items-center justify-between px-3 py-2 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shrink-0">
+        <div className="mobile-safe-area-top mobile-app-topbar lg:hidden flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shrink-0">
           <button
             type="button"
             onClick={() => setMobileMenuOpen(true)}

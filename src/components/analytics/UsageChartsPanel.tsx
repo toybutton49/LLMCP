@@ -162,15 +162,15 @@ export const UsageChartsPanel: React.FC<UsageChartsPanelProps> = ({
       </div>
 
       {/* Filter and Granular Settings Controls */}
-      <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
+      <div className="app-analytics-filters p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="app-analytics-filter-groups flex flex-wrap items-center gap-3">
+          <div className="app-analytics-select-row flex items-center gap-2">
             <span className="text-zinc-500">Chat:</span>
             <select
               aria-label="Filter analytics by chat session"
               value={selectedSessionFilter}
               onChange={(e) => onSelectSessionFilter(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 font-mono text-xs"
+              className="min-w-0 max-w-full px-2.5 py-1.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 font-mono text-xs"
             >
               <option value="ALL">All Chats Combined</option>
               {sessions.map((s) => (

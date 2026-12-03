@@ -171,7 +171,7 @@ export const UsageAnalyticsView: React.FC<UsageAnalyticsViewProps> = ({
   }, [targetSessions, messagesBySession, turnWindow]);
 
   return (
-    <div className="flex-1 h-full overflow-y-auto bg-stone-50/30 dark:bg-zinc-950 p-4 sm:p-6">
+    <div className="app-page flex-1 h-full overflow-y-auto bg-stone-50/30 dark:bg-zinc-950 p-4 sm:p-6">
       <div className="max-w-6xl mx-auto space-y-6">
         <div className="pb-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -186,7 +186,7 @@ export const UsageAnalyticsView: React.FC<UsageAnalyticsViewProps> = ({
             </div>
           </div>
 
-          <div className="inline-flex shrink-0 whitespace-nowrap rounded-lg p-0.5 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+          <div className="app-mobile-tabs inline-flex shrink-0 whitespace-nowrap rounded-lg p-0.5 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
             <button
               type="button"
               onClick={() => setSubTab('usage_graphs')}

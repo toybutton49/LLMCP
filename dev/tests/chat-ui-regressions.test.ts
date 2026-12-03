@@ -15,6 +15,7 @@ import { orchestrator } from '../../src/orchestrators';
 import type { WorkspaceMessage } from '../../src/data/seedData';
 import fs from 'node:fs';
 import { cleanToolEchoedAnswer, EMPTY_TOOL_ANSWER } from '../../src/hooks/chatAnswerCleanup';
+import { syncDynamicViewportVariables } from '../../src/hooks/useDynamicViewport';
 
 test('Stop cancels streaming without submitting a preserved composer draft', async (t) => {
   const dom = new Window({ url: 'http://localhost:3000' });
@@ -221,6 +222,37 @@ test('shared UI controls provide readable touch targets and visible keyboard foc
   assert.ok(css.includes('min-height: 2rem'));
   assert.ok(css.includes(':focus-visible'));
   assert.ok(css.includes('outline: 2px solid var(--ic-accent-light)'));
+});
+
+test('mobile app shell follows the browser visual viewport above bottom controls', () => {
+  const dom = new Window({ url: 'http://localhost:3000' });
+  const root = dom.document.documentElement;
+  syncDynamicViewportVariables(root as unknown as HTMLElement, {
+    innerHeight: 844,
+    visualViewport: {
+      height: 612,
+      offsetTop: 18
+    } as VisualViewport
+  });
+
+  assert.equal(root.style.getPropertyValue('--visual-viewport-height'), '612px');
+  assert.equal(root.style.getPropertyValue('--visual-viewport-top'), '18px');
+
+  const css = fs.readFileSync('src/index.css', 'utf8');
+  assert.ok(css.includes('height: var(--visual-viewport-height, 100dvh)'));
+  assert.ok(css.includes('top: var(--visual-viewport-top, 0px)'));
+  assert.ok(css.includes('env(safe-area-inset-bottom, 0px)'));
+  assert.ok(css.includes('calc(var(--visual-viewport-height, 100dvh) * 0.28)'));
+});
+
+test('mobile scaling keeps forms zoom-safe and overlays inside the visual viewport', () => {
+  const css = fs.readFileSync('src/index.css', 'utf8');
+  assert.ok(css.includes('font-size: 1rem !important'));
+  assert.ok(css.includes('.app-modal-backdrop'));
+  assert.ok(css.includes('height: var(--visual-viewport-height, 100dvh)'));
+  assert.ok(css.includes('grid-template-columns: repeat(2, minmax(0, 1fr))'));
+  assert.ok(css.includes('.chat-header-actions'));
+  assert.ok(css.includes('env(safe-area-inset-bottom, 0px)'));
 });
 
 test('raw tool transcripts never replace the visible answer', () => {

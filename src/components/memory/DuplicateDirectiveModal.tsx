@@ -15,14 +15,14 @@ interface DuplicateDirectiveModalProps {
 
 export const DuplicateDirectiveModal: React.FC<DuplicateDirectiveModalProps> = ({ pending, onResolve }) => (
   <div
-    className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+    className="app-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
     role="dialog"
     aria-modal="true"
     aria-labelledby="duplicate-directive-title"
     data-testid="duplicate-directive-modal"
     onKeyDown={(event) => { if (event.key === 'Escape') onResolve({ kind: 'cancel' }); }}
   >
-    <div className="w-full max-w-lg max-h-[85dvh] flex flex-col rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden">
+    <div className="app-modal-panel w-full max-w-lg max-h-[85dvh] flex flex-col rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl overflow-hidden">
       <div className="px-5 pt-5 pb-3 flex items-start gap-3">
         <div className="p-2 rounded-lg bg-accent/10 text-accent shrink-0">
           <Copy className="w-4 h-4" />
@@ -67,7 +67,7 @@ export const DuplicateDirectiveModal: React.FC<DuplicateDirectiveModalProps> = (
         ))}
       </div>
 
-      <div className="px-5 py-3 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2">
+      <div className="app-dialog-actions px-5 py-3 border-t border-zinc-200 dark:border-zinc-800 flex justify-end gap-2">
         <button
           type="button"
           autoFocus

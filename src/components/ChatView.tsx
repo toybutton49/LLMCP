@@ -391,7 +391,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       />
 
       {liveMemoryCandidate && (
-        <div className="px-4 sm:px-6 py-2 bg-zinc-900/90 border-b border-zinc-800 flex items-center justify-between gap-3 text-xs">
+        <div className="mobile-chat-banner px-4 sm:px-6 py-2 bg-zinc-900/90 border-b border-zinc-800 flex items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2 min-w-0">
             <BookmarkPlus className="w-3.5 h-3.5 text-accent shrink-0" />
             <span className="text-zinc-300 truncate">
@@ -425,7 +425,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       <div
         ref={scrollContainerRef}
         onScroll={handleResponseScroll}
-        className={`overflow-y-auto overscroll-y-contain p-3 sm:p-4 space-y-3 relative ${
+        className={`chat-message-scroll overflow-y-auto overscroll-y-contain p-3 sm:p-4 space-y-3 relative ${
           composerFlowsBelowMessages ? 'flex-none' : 'flex-1 min-h-0'
         }`}
       >

@@ -52,15 +52,15 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   }, [inputPrompt]);
 
   return (
-    <div className="chat-composer-safe-area px-4 sm:px-6 py-3 border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shrink-0">
+    <div className="chat-composer-safe-area px-3 sm:px-6 py-2 sm:py-3 border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 shrink-0">
       <form onSubmit={onSubmitPrompt} className="max-w-4xl mx-auto">
         <div
           data-testid="structured-json-composer"
           data-schema-version="2.0"
-          className="rounded-lg border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-900 focus-within:border-accent transition-colors"
+          className="chat-composer-card rounded-lg border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-900 focus-within:border-accent transition-colors"
         >
           {/* Prompt Textarea */}
-          <div className="px-4 pt-3.5 pb-2">
+          <div className="chat-composer-input px-4 pt-3.5 pb-2">
             <textarea
               ref={textareaRef}
               rows={3}
@@ -77,7 +77,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               placeholder="Message Octopus... (Shift+Enter for a new line)"
               aria-label="Prompt input"
               title={DIRECTIVE_TEXT.composerHint}
-              className="w-full px-1 py-1 text-base sm:text-sm bg-transparent text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none resize-none leading-relaxed max-h-56 overflow-y-auto"
+              className="chat-composer-textarea w-full px-1 py-1 text-base sm:text-sm bg-transparent text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none resize-none leading-relaxed overflow-y-auto"
             />
             {inputPrompt.trimStart().startsWith('/') && (
               <p className="px-1 text-[0.75rem] text-zinc-500 dark:text-zinc-400" role="note">
@@ -87,7 +87,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           </div>
 
           {/* Bottom Controls Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-t border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-50 dark:bg-zinc-950/60 rounded-b-lg">
+          <div className="chat-composer-controls flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-t border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-50 dark:bg-zinc-950/60 rounded-b-lg">
             <div className="flex items-center gap-2">
               <div
                 role="status"
@@ -100,7 +100,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                     ? `Older turns were saved for later recall to keep this chat responsive. Active context: ${combinedContextTokens.toLocaleString()} / ${safeMaxContext.toLocaleString()} tokens.`
                     : `Estimated context used: ${combinedContextTokens.toLocaleString()} / ${safeMaxContext.toLocaleString()} tokens (${contextUsedPct}%).${contextOverflowTokens > 0 ? ` This draft is ${contextOverflowTokens.toLocaleString()} tokens too long and should be split up.` : ''}`
                 }
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs tabular-nums border select-none ${
+                className={`chat-composer-context-meter inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs tabular-nums border select-none ${
                   isHighContextPressure
                     ? 'bg-rose-500/15 text-rose-400 border-rose-500/40 font-semibold'
                     : contextTrimmed
