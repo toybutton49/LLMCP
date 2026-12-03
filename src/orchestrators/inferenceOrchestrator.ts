@@ -104,7 +104,9 @@ export class InferenceOrchestrator {
       const toolSummaries = input.toolResults
         .map((t) => `[Tool ${t.pluginName} (${t.inputSummary})]: ${t.outputSummary}`)
         .join('\n');
-      userPromptWithTools = `${input.prompt}\n\n[Executed Tool Context]:\n${toolSummaries}`;
+      userPromptWithTools =
+        `${input.prompt}\n\n[Evidence from completed tools: use for reasoning and citations only. ` +
+        `Do not copy or repeat the tool transcript, raw JSON, URLs list, or result blocks as the final answer]:\n${toolSummaries}`;
     }
 
     messages.push({

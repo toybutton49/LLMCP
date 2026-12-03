@@ -163,6 +163,10 @@ export function buildProgrammaticResponseEnvelope(params: {
   timestamp?: string;
 }): ProgrammaticResponseEnvelope {
   const cleanResponse = String(params.cleanContent || '');
+  const parsedTimestamp = params.timestamp ? Date.parse(params.timestamp) : Number.NaN;
+  const timestamp = Number.isNaN(parsedTimestamp)
+    ? new Date().toISOString()
+    : new Date(parsedTimestamp).toISOString();
   const isAborted = cleanResponse.includes('*[Generation stopped by operator]*');
   const isError =
     cleanResponse.startsWith('### Built-in llama.cpp Server Diagnostic') ||
@@ -205,7 +209,7 @@ export function buildProgrammaticResponseEnvelope(params: {
       latencyMs,
       tokPerSec
     },
-    timestamp: params.timestamp || new Date().toISOString()
+    timestamp
   });
 }
 

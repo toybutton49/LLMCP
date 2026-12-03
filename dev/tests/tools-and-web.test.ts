@@ -361,6 +361,34 @@ test('Built-in calculator evaluates arithmetic without a code execution workspac
   );
   assert.equal(result.pluginId, 'precision_calculator');
   assert.equal(result.outputSummary, 'Result: 4608');
+
+  const days = invokeToolCallByName(
+    'precision_calculator',
+    { expression: 'days_between(2026-12-03,2028-04-30)' },
+    { providerId: 'llamacpp' }
+  );
+  assert.equal(days.outputSummary, 'Result: 514');
+
+  const quotedDays = invokeToolCallByName(
+    'precision_calculator',
+    { expression: 'days_between("2026-12-03", "2028-04-30")' },
+    { providerId: 'llamacpp' }
+  );
+  assert.equal(quotedDays.outputSummary, 'Result: 514');
+
+  const commonDateSyntax = invokeToolCallByName(
+    'precision_calculator',
+    { expression: '(date(2028,4,30) - date(2026,12,3)).days' },
+    { providerId: 'llamacpp' }
+  );
+  assert.equal(commonDateSyntax.outputSummary, 'Result: 514');
+
+  const commentedArithmetic = invokeToolCallByName(
+    'precision_calculator',
+    { expression: '28 + 365 # full year\n+ 31' },
+    { providerId: 'llamacpp' }
+  );
+  assert.equal(commentedArithmetic.outputSummary, 'Result: 424');
 });
 
 test('Built-in Web Grounding: Detects factual inquiries and triggers live search', () => {

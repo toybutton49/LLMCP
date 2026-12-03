@@ -14,6 +14,7 @@ import {
 import { orchestrator } from '../../src/orchestrators';
 import type { WorkspaceMessage } from '../../src/data/seedData';
 import fs from 'node:fs';
+import { cleanToolEchoedAnswer, EMPTY_TOOL_ANSWER } from '../../src/hooks/chatAnswerCleanup';
 
 test('Stop cancels streaming without submitting a preserved composer draft', async (t) => {
   const dom = new Window({ url: 'http://localhost:3000' });
@@ -220,4 +221,33 @@ test('shared UI controls provide readable touch targets and visible keyboard foc
   assert.ok(css.includes('min-height: 2rem'));
   assert.ok(css.includes(':focus-visible'));
   assert.ok(css.includes('outline: 2px solid var(--ic-accent-light)'));
+});
+
+test('raw tool transcripts never replace the visible answer', () => {
+  const output = 'Result excerpt\n' + 'source data '.repeat(80);
+  const content = [
+    '**Live Web Search & Reader** (Search: node lifecycle)',
+    output,
+    '**Calculator** (Expression: date(...))',
+    'Unable to evaluate this expression.'
+  ].join('\n\n');
+  const cleaned = cleanToolEchoedAnswer(content, [{
+    pluginId: 'web_search',
+    pluginName: 'Live Web Search & Reader',
+    inputSummary: 'Search: node lifecycle',
+    outputSummary: output,
+    durationMs: 100
+  }]);
+  assert.equal(cleaned, EMPTY_TOOL_ANSWER);
+});
+
+test('saved messages with legacy timestamp offsets still render', () => {
+  const envelope = orchestrator.chatOrchestrator.buildProgrammaticResponseEnvelope({
+    sessionId: 'sess-legacy',
+    modelId: 'legacy-model',
+    rawContent: 'Older saved answer.',
+    timestamp: '2026-12-03T08:00:00-05:00'
+  });
+  assert.equal(envelope.timestamp, '2026-12-03T13:00:00.000Z');
+  assert.equal(envelope.response, 'Older saved answer.');
 });

@@ -17,6 +17,7 @@ import { useChatStreamingState } from './useChatStreamingState';
 import { parseChatStreamEvent, readMemoryProbeRecord, recordMemoryProbeStage, recordToolDispatchStages, recordTokenStreamingStage } from './chatStreamEvents';
 import type { MemoryProbeRecord } from '../data/seedData';
 import { formatAppError } from '../utils/appErrors';
+import { cleanToolEchoedAnswer } from './chatAnswerCleanup';
 export { buildModelLifecyclePreview, normalizeModelTtlSeconds } from './modelLoadCommand';
 
 export function useChatController({
@@ -401,12 +402,8 @@ export function useChatController({
         const extracted = orchestrator.chatOrchestrator.extractThinkingAndContent(finalContent, finalThinking);
         const reasoningContent = extracted.reasoningContent || undefined;
         const cleanContent =
-          extracted.cleanContent ||
-          (collectedTools.length > 0
-            ? collectedTools.map((t) => `**${t.pluginName}** (${t.inputSummary})\n${t.outputSummary}`).join('\n\n')
-            : reasoningContent
-              ? ''
-              : 'No response tokens were returned by the model.');
+          cleanToolEchoedAnswer(extracted.cleanContent, collectedTools) ||
+          (reasoningContent ? '' : 'No response tokens were returned by the model.');
         if (!finalTokens) {
           finalTokens = estimateTokenCount(`${reasoningContent || ''} ${cleanContent}`);
         }
