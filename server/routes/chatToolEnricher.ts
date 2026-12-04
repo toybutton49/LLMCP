@@ -214,8 +214,8 @@ export async function executeModelToolCallOnServer(
     const probeOptions = {
       query,
       topK,
-      minCosineScore: localDb.memoryEmbeddingConfig.minScore,
-      hybridDenseWeight: localDb.memoryEmbeddingConfig.hybridDenseWeight,
+      minCosineScore: MEMORY_PROBE_DEFAULTS.minCosineScore,
+      hybridDenseWeight: MEMORY_PROBE_DEFAULTS.hybridDenseWeight,
       maxTokens: Math.max(1, Math.min(APP_ENV.memoryProbeMaxTokens, options.memoryProbeMaxTokens ?? APP_ENV.memoryProbeMaxTokens)),
       handleStart: options.nextMemoryHandle ?? 1,
       // Turns still in the hot window are already in the model's context; the probe returns archived memory instead.

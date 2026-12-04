@@ -79,6 +79,7 @@ Do NOT half install or half wire or add any feature with demo or placeholder dat
 - Reasoning defaults to Medium and remains selectable (Off, Low, Medium, High) with a bounded thinking budget. Tell the model its context window, effective active context budget, response limit, and thinking cap on every round.
 - Start complete model-requested tools without blocking ongoing generation; independent memory queries may overlap reasoning on the separate CPU embedder. Feed results back before the next model round, preserve call IDs, and bound rounds, fan-out, and duplicate calls.
 - Memory is always on. Model-directed memory probing uses the internal `memory_probe` system tool and the selected local Nomic model against the persistent CUID-tagged vector database. Never expose a manual probe toggle or report deterministic keyword probing as model-backed retrieval.
+- Archived/current conversation recall is server-preflighted when older chats can contribute. Relevance balance, score normalization, and minimum match thresholds are fixed application invariants and must not be exposed as user-tunable settings.
 - Surface offload and retrieval results or failures in the active chat UI; never replace a failed query with empty success-shaped data.
 
 ### 20. Tests Must Detect Regressions, Not Hide Them

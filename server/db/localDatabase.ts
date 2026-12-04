@@ -239,19 +239,11 @@ export function normalizeMemoryEmbeddingConfig(
     embeddingBatchSize: typeof raw?.embeddingBatchSize === 'number' && Number.isFinite(raw.embeddingBatchSize)
       ? Math.max(defaults.minEmbeddingBatchSize, Math.min(defaults.maxEmbeddingBatchSize, Math.round(raw.embeddingBatchSize)))
       : base.embeddingBatchSize,
-    normalizeEmbeddings: typeof raw?.normalizeEmbeddings === 'boolean'
-      ? raw.normalizeEmbeddings
-      : base.normalizeEmbeddings,
-    hybridDenseWeight: typeof raw?.hybridDenseWeight === 'number' && Number.isFinite(raw.hybridDenseWeight)
-      ? Math.max(0, Math.min(1, Number(raw.hybridDenseWeight.toFixed(2))))
-      : base.hybridDenseWeight,
-    // Upgrade the pre-Nomic 0.08 cutoff and the overly strict 0.45 cutoff to the current default.
-    minScore: typeof raw?.minScore === 'number' &&
-        Number.isFinite(raw.minScore) &&
-        raw.minScore !== defaults.legacyPreNomicMinScore &&
-        raw.minScore !== defaults.legacyStrictMinScore
-      ? Math.max(defaults.minAllowedScore, Math.min(defaults.maxAllowedScore, raw.minScore))
-      : base.minScore
+    // Retrieval ranking is an application invariant, not a user preference. Persisted
+    // legacy values are accepted for backwards compatibility but never control recall.
+    normalizeEmbeddings: defaults.normalizeEmbeddings,
+    hybridDenseWeight: defaults.hybridDenseWeight,
+    minScore: defaults.minScore
   };
 }
 

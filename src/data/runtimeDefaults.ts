@@ -90,7 +90,7 @@ export const MEMORY_EMBEDDING_DEFAULTS = {
   // Tokens kept free inside each physical batch for the embedder's [CLS]/[SEP] markers.
   specialTokenReserve: 4,
   normalizeEmbeddings: true,
-  hybridDenseWeight: 0.55,
+  hybridDenseWeight: 0.65,
   hybridDenseWeightStep: 0.05,
   minScore: 0.28,
   minScoreStep: 0.01,
@@ -121,8 +121,11 @@ export const MEMORY_DIRECTIVE_DEFAULTS = {
 } as const;
 
 export const MEMORY_PROBE_DEFAULTS = {
+  /** Fixed by the application: user-tunable relevance can silently break long-term recall. */
   minCosineScore: 0.28,
   topK: 4,
+  automaticTopK: 8,
+  automaticMaxTokens: 800,
   directiveTopK: 12,
   userTopK: 8,
   userTopKOptions: [3, 5, 8, 10, 15, 20],
@@ -138,6 +141,7 @@ export const MEMORY_PROBE_DEFAULTS = {
   importanceMultipliers: [0.9, 0.98, 1, 1.03, 1.06] as const,
   // Hits at least this similar (Nomic cosine) to a higher-ranked hit yield their slot to distinct records.
   duplicateSimilarity: 0.9,
+  relativeFloorRatio: 0.65,
   maxEmbeddedRecordChars: 1800,
   recordChunkOverlapChars: 120,
   recordChunkSize: 2000

@@ -161,13 +161,6 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
   const embeddingModel = memoryEmbeddingConfig.embeddingModel || '';
   const embeddingDimensions = memoryEmbeddingConfig.embeddingDimensions || MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions;
   const embeddingBatchSize = memoryEmbeddingConfig.embeddingBatchSize || MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize;
-  const normalizeEmbeddings = memoryEmbeddingConfig.normalizeEmbeddings ?? MEMORY_EMBEDDING_DEFAULTS.normalizeEmbeddings;
-  const hybridDenseWeight =
-    typeof memoryEmbeddingConfig.hybridDenseWeight === 'number'
-      ? memoryEmbeddingConfig.hybridDenseWeight
-      : MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight;
-
-  const minScore = typeof memoryEmbeddingConfig.minScore === 'number' ? memoryEmbeddingConfig.minScore : MEMORY_EMBEDDING_DEFAULTS.minScore;
 
   const embeddingOptions = Array.from(
     new Set([
@@ -185,9 +178,7 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
       embeddingModel: autoSelected,
       embeddingDimensions: MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions,
       embeddingBatchSize: MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize,
-      normalizeEmbeddings: MEMORY_EMBEDDING_DEFAULTS.normalizeEmbeddings,
-      hybridDenseWeight: MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight,
-      minScore: MEMORY_EMBEDDING_DEFAULTS.minScore
+      normalizeEmbeddings: MEMORY_EMBEDDING_DEFAULTS.normalizeEmbeddings
     });
   };
 
@@ -246,7 +237,7 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {/* Discovered embedding model */}
           <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
             <ParamLabelWithTooltip
@@ -321,69 +312,24 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
             <p className="text-[0.75rem] text-zinc-500">At least {MEMORY_EMBEDDING_DEFAULTS.minEmbeddingBatchSize} tokens per batch</p>
           </div>
 
-          {/* 4. Hybrid Dense Weight */}
-          <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-dense-weight" label="Search Balance" tooltip="Balance similar meanings against exact words when ranking results." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
-            <input
-              id="settings-dense-weight"
-              type="range"
-              min={0}
-              max={1}
-              step={MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeightStep}
-              value={hybridDenseWeight}
-              onChange={(e) => onUpdateMemoryEmbeddingConfig({ hybridDenseWeight: Number(e.target.value) })}
-              className="w-full accent-slider"
-            />
-            <p className="text-[0.75rem] text-zinc-500 tabular-nums">
-              {Math.round(hybridDenseWeight * 100)}% meaning · {Math.round((1 - hybridDenseWeight) * 100)}% exact words
-            </p>
-          </div>
-
-          {/* 5. Score Normalization */}
-          <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-normalize-embeddings" label="Consistent Scores" tooltip="Adjusts scores so short and long memories can be compared more fairly. Recommended for most users." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
-            <select
-              id="settings-normalize-embeddings"
-              value={normalizeEmbeddings ? 'true' : 'false'}
-              onChange={(e) => onUpdateMemoryEmbeddingConfig({ normalizeEmbeddings: e.target.value === 'true' })}
-              className="w-full px-3 py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 focus-accent"
-            >
-              <option value="true">Enabled (Recommended)</option>
-              <option value="false">Disabled</option>
-            </select>
-            <p className="text-[0.75rem] text-zinc-500">Makes match scores easier to compare</p>
-          </div>
         </div>
       </div>
 
-      {/* Nomic-only retrieval controls. */}
       <div className="p-5 rounded-lg border border-zinc-800 bg-zinc-900/60 space-y-5">
         <div className="border-b border-zinc-800/80 pb-3.5">
           <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
             <Cpu className="w-4 h-4 text-accent" />
-            <span>When Memory Is Used</span>
+            <span>Recall Reliability</span>
           </h3>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Choose how closely a saved item must match before Octopus uses it.
+            Retrieval ranking is application-managed so saved history remains reliable across
+            sessions and context compaction.
           </p>
         </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="p-3.5 rounded-lg border border-zinc-800 bg-zinc-950 space-y-1.5">
-            <ParamLabelWithTooltip htmlFor="settings-min-score" label={`Minimum Match (${minScore.toFixed(2)})`} tooltip="Lower this to include looser matches. Raise it to return only closely related results." activeTooltipId={activeTooltipId} onToggleTooltip={setActiveTooltipId} />
-            <input
-              id="settings-min-score"
-              type="range"
-              min={MEMORY_EMBEDDING_DEFAULTS.minAllowedScore}
-              max={MEMORY_EMBEDDING_DEFAULTS.maxAllowedScore}
-              step={MEMORY_EMBEDDING_DEFAULTS.minScoreStep}
-              value={minScore}
-              onChange={(e) => onUpdateMemoryEmbeddingConfig({ minScore: Number(e.target.value) })}
-              className="w-full accent-slider"
-            />
-            <p className="text-[0.75rem] text-zinc-500">Higher values keep only closer matches</p>
-          </div>
-        </div>
+        <p className="text-xs text-zinc-500">
+          Meaning/keyword balance, score normalization, and minimum match thresholds are fixed
+          system invariants. This prevents accidental recall regressions from settings changes.
+        </p>
       </div>
     </div>
   );

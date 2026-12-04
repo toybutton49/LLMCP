@@ -42,10 +42,12 @@ possible and placement depends on the local llama.cpp build and hardware.
 2. `POST /api/chat/stream` validates the request, loads or reuses the selected
    chat model, fits history to the available context, and streams inference
    over SSE. Reasoning and response budgets are passed to llama.cpp.
-3. The model may request an exposed tool. `memory_probe` is always available to
-   the model; `web_search` is included only when enabled for that chat.
-   Ordinary chat turns do not automatically run memory or web searches before
-   inference. **Verify with web** is an explicit user-requested web search.
+3. Before inference, the server automatically probes persisted conversation
+   memory when another chat or archived turns are available. The probe runs on
+   the CPU Nomic embedder, excludes the current hot window, and injects bounded
+   evidence into the prompt. The model may request additional focused
+   `memory_probe` refinements; `web_search` is included only when enabled for
+   that chat. **Verify with web** is an explicit user-requested web search.
 4. The server validates and executes model-requested tools, sends their results
    into subsequent model rounds, and records activity for the UI. Rounds,
    fan-out, repeated calls, and output sizes are bounded.
@@ -93,6 +95,10 @@ reported rather than silently replaced by keyword-only retrieval.
   dense Nomic similarity, lexical relevance, importance, and origin weights.
   The current origin multipliers are `persistent_rule` 1.25, `user` 1.10,
   `tool_verified` 1.05, `assistant_synthesis` 0.95, and `memory_recall` 0.85.
+- Automatic recall runs before generation when another session or an archived
+  turn can contribute context. Identity questions are expanded into direct
+  name-statement queries. Relevance balance, normalization, and match cutoffs
+  are server-owned invariants and are not exposed as user settings.
 - Memory records use CUID identities. Long turns are chunked with overlap;
   aborted or diagnostic turns are excluded. The default vector size is 768,
   with 512, 256, 128, and 64 also selectable in **Settings > Memory**.

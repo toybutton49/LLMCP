@@ -95,9 +95,9 @@ test('legacy workspace database migrates embedding settings and drops document l
     embeddingModel: 'nomic-embed-text-v1.5.Q8_0.gguf',
     embeddingDimensions: 768,
     embeddingBatchSize: 1024,
-    normalizeEmbeddings: false,
+    normalizeEmbeddings: true,
     hybridDenseWeight: MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight,
-    minScore: 0.3
+    minScore: MEMORY_EMBEDDING_DEFAULTS.minScore
   });
   for (const key of LEGACY_KEYS) assert.equal(key in db, false, `${key} is dropped on load`);
   assert.equal('ragStorageDirectory' in db.engineSettings, false);
@@ -121,6 +121,22 @@ test('legacy workspace helpers prefer the new config and strip every legacy fiel
     normalizeMemoryEmbeddingConfig({ minScore: MEMORY_EMBEDDING_DEFAULTS.legacyStrictMinScore }).minScore,
     MEMORY_EMBEDDING_DEFAULTS.minScore,
     'the old 0.45 cutoff migrates to the Nomic-compatible default'
+  );
+  assert.deepEqual(
+    normalizeMemoryEmbeddingConfig({
+      normalizeEmbeddings: false,
+      hybridDenseWeight: 0,
+      minScore: 0.79
+    }),
+    {
+      embeddingModel: '',
+      embeddingDimensions: MEMORY_EMBEDDING_DEFAULTS.embeddingDimensions,
+      embeddingBatchSize: MEMORY_EMBEDDING_DEFAULTS.embeddingBatchSize,
+      normalizeEmbeddings: true,
+      hybridDenseWeight: MEMORY_EMBEDDING_DEFAULTS.hybridDenseWeight,
+      minScore: MEMORY_EMBEDDING_DEFAULTS.minScore
+    },
+    'retrieval ranking is a fixed application invariant'
   );
   const legacyOnly = { ragConfig: { embeddingModel: 'legacy.gguf' } };
   assert.deepEqual(readMemoryEmbeddingConfigSource(legacyOnly), { embeddingModel: 'legacy.gguf' });

@@ -348,7 +348,10 @@ test('Boost 9: Memory search settings use clear and plain English', () => {
 
   assert.ok(content.includes('Memory Detail'), 'Must use a human-friendly detail label');
   assert.ok(content.includes('Indexing Batch Size'), 'Must describe indexing in plain language');
-  assert.ok(content.includes('Consistent Scores'), 'Must use a clear score label');
+  assert.ok(content.includes('Recall Reliability'), 'Must explain that recall ranking is fixed');
+  assert.equal(content.includes('settings-min-score'), false, 'Users cannot weaken the recall threshold');
+  assert.equal(content.includes('settings-dense-weight'), false, 'Users cannot change semantic/lexical ranking');
+  assert.equal(content.includes('settings-normalize-embeddings'), false, 'Users cannot disable score normalization');
   assert.equal(content.includes('Matryoshka vector width'), false, 'Confusing jargon Matryoshka vector width must be removed');
   assert.equal(content.includes('Unit-sphere scaling'), false, 'Confusing jargon Unit-sphere scaling must be removed');
 });

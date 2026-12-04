@@ -294,7 +294,10 @@ test('isolated HTTP system flow persists, retrieves, uses tools, streams and rec
       reasoningEffort: chatReasoningEffort,
       enabledTools
     }),
-    messages: [{ role: 'user', content: chatPrompt }],
+    messages: [
+      { id: messages[0].id, role: 'user', content: messages[0].content },
+      { id: 'turn-two', role: 'user', content: chatPrompt }
+    ],
     preparedSystemPrompt: memory.fact,
     temperature: chatTemperature,
     reasoningEffort: chatReasoningEffort,

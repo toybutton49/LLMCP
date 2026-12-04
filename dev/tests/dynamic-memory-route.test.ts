@@ -27,6 +27,23 @@ test('chat dynamically embeds parallel probes, receives evidence, refines recall
   db.engineSettings.modelConfigs = { 'dynamic-chat': { contextSize: 8192, gpuLayers: 0, flashAttention: false, threads: 2 } };
   db.engineSettings.maxTokens = 512;
   db.engineSettings.modelTtlSeconds = 60;
+  db.sessions.push({
+    id: 'archived',
+    title: 'Previous project context',
+    providerId: 'llamacpp',
+    modelId: 'dynamic-chat',
+    temperature: 0.3,
+    enabledPluginIds: [],
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    messageCount: 1
+  });
+  db.messagesBySession.archived = [{
+    id: 'archived-user',
+    sessionId: 'archived',
+    role: 'user',
+    content: 'My preferred units are metric.',
+    createdAt: '2026-01-01T00:00:00.000Z'
+  }];
   const queries: string[] = [];
   const handles: string[] = [];
   const probe: NonNullable<Parameters<typeof executeModelToolCallOnServer>[3]> = async (_db, options) => {
@@ -98,15 +115,20 @@ test('chat dynamically embeds parallel probes, receives evidence, refines recall
   assert.equal(events.some((event) => event.type === 'error'), false, JSON.stringify(events));
   assert.equal(events.at(-1)?.type, 'done');
   assert.equal(payloads.length, 3, 'model may refine retrieval after the first two independent probes');
-  assert.deepEqual(queries, ['units', 'preferences', 'specific units preference']);
-  assert.equal(new Set(handles).size, 3, 'concurrent and later probes must not reuse memory reference handles');
+  assert.deepEqual(queries, [
+    prompt,
+    'units',
+    'preferences',
+    'specific units preference'
+  ], 'server recall runs before model-directed refinements');
+  assert.equal(new Set(handles).size, 4, 'automatic, concurrent, and later probes must not reuse handles');
   const secondRound = payloads[1].messages as Array<{ role: string; tool_call_id?: string; content: string }>;
   assert.deepEqual(secondRound.filter((message) => message.role === 'tool').map((message) => message.tool_call_id),
     ['probe-units', 'probe-preferences']);
   assert.ok(secondRound.some((message) => message.role === 'tool' && message.content.includes('Evidence: units')));
   const thirdRound = payloads[2].messages as Array<{ role: string; tool_call_id?: string; content: string }>;
   assert.ok(thirdRound.some((message) => message.tool_call_id === 'probe-refined' && message.content.includes('specific units preference')));
-  assert.equal(events.filter((event) => event.phase === 'memory_retrieval').length, 3);
+  assert.equal(events.filter((event) => event.phase === 'memory_retrieval').length, 4);
   assert.ok(events.some((event) => event.type === 'chunk' && String(event.text).includes('recalled units')));
   directAnswer = true;
   payloads.length = 0;
@@ -114,11 +136,12 @@ test('chat dynamically embeds parallel probes, receives evidence, refines recall
   const direct = await run();
   assert.equal(direct.at(-1)?.type, 'done');
   assert.equal(payloads.length, 1);
-  assert.deepEqual(queries, [], 'memory is not a mandatory static stage when the model can answer directly');
+  assert.deepEqual(queries, [prompt], 'automatic server recall still runs when archived context exists');
   repeatProbe = true;
   payloads.length = 0;
+  queries.length = 0;
   const repeated = await run();
   assert.ok(repeated.some((event) => event.type === 'error' && String(event.error).includes('repeated tool calls')));
   assert.equal(repeated.some((event) => event.type === 'done'), false, 'a repeated probe must not produce an empty successful answer');
-  assert.deepEqual(queries, ['units'], 'identical recall does not execute repeatedly');
+  assert.deepEqual(queries, [prompt, 'units'], 'automatic recall is separate from the repeated model tool call');
 });

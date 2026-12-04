@@ -157,6 +157,7 @@ export function buildRoundUnifiedSystemPrompt(params: {
     outputSummary: string;
     durationMs: number;
   }>;
+  automaticMemoryContext?: string;
   includeSystemTools: boolean;
   compactedSummary: string;
   generationTokens: number;
@@ -177,6 +178,7 @@ export function buildRoundUnifiedSystemPrompt(params: {
   return composeSystemInstruction({
     preparedSystemPrompt: params.preparedSystemPrompt,
     memories: [],
+    probedMemoryContext: params.automaticMemoryContext,
     toolResults: params.includeSystemTools ? params.toolInvocations : [],
     compactedContextSummary: params.compactedSummary,
     thinkingEnabled: params.gen.thinkingEnabled,

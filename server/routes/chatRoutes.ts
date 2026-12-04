@@ -40,15 +40,8 @@ import type { ContextOffloadManager, ContextOffloadStatus } from '../llamacpp/co
 import { StreamingToolRound } from './streamingToolRound';
 import { persistInterruptedChatReply } from './chatInterruptedReply';
 import { resolveChatTurnBudget } from './chatTurnBudget';
-interface ChatStreamResponse {
-  readonly writableEnded: boolean;
-  statusCode?: number;
-  setHeader(name: string, value: string): unknown;
-  flushHeaders?(): void;
-  write(chunk: string): unknown;
-  end(chunk?: string): unknown;
-  on(event: 'close', listener: () => void): unknown;
-}
+import { prepareAutomaticMemoryRecall } from '../llamacpp/automaticMemoryRecall';
+import type { ChatStreamResponse, ChatToolInvocation } from './chatStreamTypes';
 export function registerChatRoutes(
   app: Express,
   getLocalDb: () => LocalDatabaseSchema,
@@ -192,6 +185,8 @@ export function createChatHandler(
       ACTIVE_CONTEXT_MESSAGES + 1,
       Math.max(HARDWARE_DEFAULTS.contextSize * 12, modelConfig.contextSize * 8)
     );
+    const { messages: normalizedTurns, sourceIdsByTurn, hasIncomingIds } =
+      normalizeConversationWithSourceIds(prunedMessages, Math.max(1, prunedMessages.length));
 
     const lastUserMsg =
       [...prunedMessages].reverse().find((m) => m.role === 'user')?.content || '';
@@ -212,14 +207,16 @@ export function createChatHandler(
       });
     };
 
-    const toolInvocations: Array<{
-      pluginId: string;
-      pluginName: string;
-      inputSummary: string;
-      query?: string;
-      outputSummary: string;
-      durationMs: number;
-    }> = [];
+    const toolInvocations: ChatToolInvocation[] = [];
+    const activeCurrentMessageIds = new Set(
+      estimateSessionContextUsage(localDb, sessionId, modelConfig.contextSize).activeMessageIds
+    );
+    const automaticRecall = await prepareAutomaticMemoryRecall({
+      localDb, currentSessionId: sessionId, prompt: lastUserMsg,
+      activeCurrentMessageIds, runTool, sendEvent
+    });
+    if (!automaticRecall.success) { res.end(); return; }
+    const automaticMemoryContext = automaticRecall.context;
 
     // The model decides when to call web_search; the server only grounds an explicit "Verify with web" request.
     const groundingRequest = allowWebSearch && forceWebGrounding
@@ -258,6 +255,7 @@ export function createChatHandler(
     ) =>
       buildRoundUnifiedSystemPrompt({
         preparedSystemPrompt: typeof preparedSystemPrompt === 'string' ? preparedSystemPrompt : '',
+        automaticMemoryContext,
         toolInvocations,
         includeSystemTools,
         compactedSummary,
@@ -292,11 +290,10 @@ export function createChatHandler(
       const callableTools: CallableToolSchema[] = [MEMORY_PROBE_TOOL_SCHEMA, ...buildRuntimeToolSchemas(allowWebSearch)];
       const openAiTools = toLlamaCppTools(callableTools);
       const allowedTools = new Set(callableTools.map((tool) => tool.name));
-      const { messages: normalizedTurns, sourceIdsByTurn, hasIncomingIds } = normalizeConversationWithSourceIds(prunedMessages, Math.max(1, prunedMessages.length));
       const normalizedConversation: Array<Record<string, unknown>> = normalizedTurns;
       const MAX_TOOL_ROUNDS = APP_ENV.maxToolRounds;
       const executedCallSignatures = new Set<string>();
-      let nextMemoryHandle = 1;
+      let nextMemoryHandle = automaticMemoryContext ? MEMORY_PROBE_DEFAULTS.maxTopK + 1 : 1;
       let hasAppendedRoleToolMessages = false;
       let notifiedContextPressure = false;
       let latestPromptTokens: number | undefined;

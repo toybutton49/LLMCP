@@ -320,6 +320,8 @@ export async function probeOctoMemoryWithModel(
   }, model);
   const minScore = options.minCosineScore ?? MEMORY_PROBE_DEFAULTS.minCosineScore;
   const hits: VectorProbeHit[] = [];
+  const seeksPersonalIdentity = /\b(?:personal|preferred)\s+name\b|\bmy name is\b|\bcall me\b/i
+    .test(cleanQuery);
 
   for (const result of retrievalHits) {
     const record = recordByCuid.get(result.docId);
@@ -328,11 +330,17 @@ export async function probeOctoMemoryWithModel(
     const importanceBoost = typeof record.importance === 'number'
       ? MEMORY_PROBE_DEFAULTS.importanceMultipliers[Math.max(1, Math.min(5, Math.round(record.importance))) - 1]
       : 1;
-    const score = Number((
+    let score = Number((
       result.similarityScore *
       importanceBoost *
       ORIGIN_SCORE_MULTIPLIERS[originRole]
     ).toFixed(4));
+    if (seeksPersonalIdentity && record.role === 'user') {
+      const text = record.text.trim();
+      if (/\bmy\s+name\s+is\b|\bcall me\b/i.test(text)) score *= 1.2;
+      else if (text.includes('?')) score *= 0.6;
+      score = Number(score.toFixed(4));
+    }
     if (score < minScore) continue;
     hits.push({
       cuid: record.cuid,
@@ -381,7 +389,7 @@ export async function probeOctoMemoryWithModel(
   }
 
   const strongestHit = rankedHits[0]?.hybridScore ?? 0;
-  const relativeFloor = strongestHit * 0.65;
+  const relativeFloor = strongestHit * MEMORY_PROBE_DEFAULTS.relativeFloorRatio;
   const meaningfulHits = rankedHits.filter((hit) => hit.hybridScore >= Math.max(minScore, relativeFloor));
 
   const topHits = selectDistinctHits(meaningfulHits, options.topK ?? MEMORY_PROBE_DEFAULTS.topK, knownVectorsBySource);

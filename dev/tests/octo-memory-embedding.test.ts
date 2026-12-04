@@ -235,6 +235,57 @@ test('Archived assistant answers outrank the user questions that asked for them'
         ]
       } as never
     });
+
+    test('A direct identity statement survives stronger generic question matches', async (t) => {
+      fs.mkdirSync(path.join(process.cwd(), '.test-data'), { recursive: true });
+      const dir = fs.mkdtempSync(path.join(process.cwd(), '.test-data', 'octo-identity-rank-test-'));
+      try {
+        const database = new OctoVectorDatabase({ filePath: path.join(dir, 'vectors.json') });
+        database.syncFromStores({
+          sessions: [
+            { id: 'identity', title: 'Introduction of Nate' },
+            { id: 'noise', title: 'Unrelated questions' }
+          ] as never,
+          messagesBySession: {
+            identity: [{ id: 'name', role: 'user', content: 'My name is Nate.', createdAt: '2026-01-01T00:00:00.000Z' }],
+            noise: [
+              { id: 'question', role: 'user', content: 'What is the command name to repair the image?', createdAt: '2026-01-02T00:00:00.000Z' },
+              { id: 'other', role: 'user', content: 'What is 10 times 500?', createdAt: '2026-01-02T00:00:00.000Z' }
+            ]
+          } as never
+        });
+        const byKey = new Map(database.getAllRecords().map((record) => [record.sourceKey, record]));
+        assert.equal(byKey.get('turn:identity:name')?.importance, 3, 'a personal-name statement is high-value recall data');
+        const similarities: Record<string, number> = {
+          [byKey.get('turn:identity:name')!.cuid]: 0.38,
+          [byKey.get('turn:noise:question')!.cuid]: 0.82,
+          [byKey.get('turn:noise:other')!.cuid]: 0.66
+        };
+        t.mock.method(octoVectorDb, 'getAllRecords', () => database.getAllRecords());
+        const retriever = {
+          search: async (options: { documents: Array<{ id: string }> }) => options.documents.map((document) => ({
+            chunkId: `${document.id}_c0`, docId: document.id, docTitle: document.id, category: 'test', chunkIndex: 0,
+            text: '', similarityScore: similarities[document.id] ?? 0
+          })) as MemoryRetrievalHit[]
+        };
+        const model: EmbeddingModel = { fileName: 'nomic-embed-text-v1.5.Q8_0.gguf', fullPath: 'models/nomic.gguf', revision: 'r1' };
+        const result = await probeOctoMemoryWithModel(
+          {
+            query: 'What is the user personal name? Prior statements "my name is" or "call me".',
+            topK: 3,
+            minCosineScore: 0.28
+          },
+          model,
+          768,
+          512,
+          retriever
+        );
+        assert.ok(result.hits.some((hit) => hit.sourceKey === 'turn:identity:name'),
+          'the fixed relative cutoff must not hide the direct identity fact behind generic questions');
+      } finally {
+        fs.rmSync(dir, { recursive: true });
+      }
+    });
     const byKey = new Map(database.getAllRecords().map((record) => [record.sourceKey, record]));
     const question = byKey.get('turn:s1:q1')!;
     const fact = byKey.get('turn:s1:f1')!;

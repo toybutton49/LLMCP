@@ -15,7 +15,7 @@ import { extractDiamondMemoryCandidate } from '../../src/utils/memory/memoryScan
 import { StructuredJsonMessage } from '../../src/components/chat/StructuredJsonMessage';
 import { analyzeMessageFactGrounding } from '../../src/utils/sourceVerification';
 import { ChatOrchestrator } from '../../src/orchestrators/chatOrchestrator';
-import { CHAT_NOTICES } from '../../src/data/runtimeDefaults';
+import { CHAT_NOTICES, MEMORY_PROBE_DEFAULTS } from '../../src/data/runtimeDefaults';
 
 type Handler = (req: { body?: unknown }, res: {
   statusCode: number;
@@ -239,7 +239,7 @@ test('workspace routes preserve embedding selection, do not register removed doc
   assert.ok(String((await unavailable.json()).error).includes('missing-nomic-custom.gguf'));
 });
 
-test('user memory probe route passes the saved retrieval settings and returns ranked CUID hits', async (t) => {
+test('user memory probe route enforces application retrieval settings and returns ranked CUID hits', async (t) => {
   const { registerMemoryProbeRoute } = await import('../../server/routes/memoryProbeRoute');
   const db = {
     memoryEmbeddingConfig: { minScore: 0.37, hybridDenseWeight: 0.6 },
@@ -272,7 +272,11 @@ test('user memory probe route passes the saved retrieval settings and returns ra
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.deepEqual(calls[0], {
-    query: 'where is the trip', scope: 'conversations', topK: 3, minCosineScore: 0.37, hybridDenseWeight: 0.6
+    query: 'where is the trip',
+    scope: 'conversations',
+    topK: 3,
+    minCosineScore: MEMORY_PROBE_DEFAULTS.minCosineScore,
+    hybridDenseWeight: MEMORY_PROBE_DEFAULTS.hybridDenseWeight
   });
   assert.equal(body.searchedRecords, 4);
   assert.equal(body.totalIndexedRecords, 9);

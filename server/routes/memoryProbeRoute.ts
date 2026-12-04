@@ -52,8 +52,8 @@ export function registerMemoryProbeRoute(
         query: request.query,
         scope: request.scope === 'all' ? 'memory_context' : request.scope,
         topK: request.topK,
-        minCosineScore: localDb.memoryEmbeddingConfig.minScore,
-        hybridDenseWeight: localDb.memoryEmbeddingConfig.hybridDenseWeight
+        minCosineScore: MEMORY_PROBE_DEFAULTS.minCosineScore,
+        hybridDenseWeight: MEMORY_PROBE_DEFAULTS.hybridDenseWeight
       });
       serverLogger.info('context', 'memory.probe.user', {
         scope: request.scope,
@@ -67,7 +67,7 @@ export function registerMemoryProbeRoute(
         queryCuid: result.queryCuid,
         scope: request.scope,
         topK: request.topK,
-        minScore: localDb.memoryEmbeddingConfig.minScore,
+        minScore: MEMORY_PROBE_DEFAULTS.minCosineScore,
         model: result.model,
         dimensions: result.dimensions,
         totalIndexedRecords: result.totalIndexedRecords,

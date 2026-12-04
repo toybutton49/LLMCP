@@ -55,6 +55,7 @@ function resolveProgrammaticCategory(tokens: string[]): {
     tokenSet.has('prefer') ||
     tokenSet.has('preference') ||
     (tokenSet.has('call') && tokenSet.has('me')) ||
+    (tokenSet.has('name') && (tokenSet.has('my') || tokenSet.has('mine'))) ||
     tokenSet.has('identity')
   ) {
     return { category: 'preference', promptType: 'user', importance: 3, confidence: 0.90 };
