@@ -2,8 +2,7 @@
   <img src="public/assets/logos/llmcp-octopus.jpg" alt="LLMCP octopus logo" width="160">
 </p>
 
-<h1 align="center">LLMCP
-Large Language Model Control Portal</h1>
+<h1 align="center">LLMCP: Large Language Model Control Portal</h1>
 
 <p align="center">
   Chat with local AI models, keep useful memories, and search the web when you choose.
