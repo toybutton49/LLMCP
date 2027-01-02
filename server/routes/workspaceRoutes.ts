@@ -1,7 +1,8 @@
 import type { Express } from 'express';
 import { deduplicateExactModelIds } from '../../src/utils/modelIdResolver';
 import { sanitizeJsonObject, sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
-import { GENERATION_DEFAULTS, RUNTIME_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { GENERATION_DEFAULTS, GGUF_SCAN_COPY, RUNTIME_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { validateExtraGgufScanRoots } from '../db/ggufScanRoots';
 import { clampTtsSpeed, isKnownKokoroVoice } from '../../src/utils/ttsText';
 import { stripLegacySessionFeatureFlags } from '../../src/data/seedData';
 import { octoVectorDb } from '../../src/utils/memory/octoVectorDatabase';
@@ -339,6 +340,14 @@ export function registerWorkspaceRoutes(
         body.customGgufModels.map((m) => String(m).trim())
       ).slice(0, 50);
     }
+    if (body.extraGgufScanRoots !== undefined) {
+      const extraRoots = validateExtraGgufScanRoots(body.extraGgufScanRoots);
+      if (extraRoots.error) {
+        res.status(400).json({ error: extraRoots.error });
+        return;
+      }
+      nextEngine.extraGgufScanRoots = extraRoots.roots;
+    }
     if (
       typeof body.preferredLocalPort === 'number' &&
       Number.isInteger(body.preferredLocalPort) &&
@@ -385,7 +394,7 @@ export function registerWorkspaceRoutes(
   // 3. Live Installed .gguf Model Discovery & Probe (Strictly Loopback Only)
   app.post('/api/local-models/probe', asyncRoute(async (req, res) => {
     const localDb = getLocalDb();
-    const modelsDir = APP_ENV.modelsDir;
+    const scanLocations = GGUF_SCAN_COPY.locationsLabel;
     const requestedUrl =
       req.body && typeof req.body === 'object' && !Array.isArray(req.body) && typeof req.body.baseUrl === 'string'
         ? req.body.baseUrl
@@ -402,16 +411,17 @@ export function registerWorkspaceRoutes(
     saveLocalDb(localDb);
 
     const statusMessage = reachable
-      ? `Connected to built-in llama.cpp runtime at ${targetUrl} (${providerModels.length} .gguf model(s) in ${modelsDir}).`
+      ? `Connected to built-in llama.cpp runtime at ${targetUrl} (${providerModels.length} .gguf model(s) in ${scanLocations}).`
       : providerModels.length > 0
-      ? `Discovered ${providerModels.length} .gguf model(s) in ${modelsDir}. Retry the built-in server startup for live inference.`
-      : `No .gguf models detected in ${modelsDir} yet. Place a quantized .gguf file in ${modelsDir} and click Scan.`;
+      ? `Discovered ${providerModels.length} .gguf model(s) in ${scanLocations}. Retry the built-in server startup for live inference.`
+      : `No .gguf models detected in ${scanLocations} yet. Place a quantized .gguf file in a scanned folder and click Scan.`;
 
     res.json({
       reachable,
       providerId: 'llamacpp',
       baseUrl: targetUrl,
-      modelsDirectory: modelsDir,
+      modelsDirectory: APP_ENV.modelsDir,
+      scanLocations,
       models: providerModels,
       detectedModels: providerModels,
       settings: buildSettingsPayload(localDb, port, discovered),

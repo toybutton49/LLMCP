@@ -33,6 +33,9 @@ const env = {
 };
 if (!live) {
   env.LLMCP_MODELS_DIR = path.join(sandbox, 'models');
+  const libraryHome = path.join(sandbox, 'gguf-home');
+  fs.mkdirSync(libraryHome, { recursive: true });
+  env.LLMCP_GGUF_LIBRARY_HOME = libraryHome;
   // Offline runs use a canned stdio MCP server instead of live DDGS metasearch.
   env.LLMCP_DDGS_COMMAND = JSON.stringify([process.execPath, path.join(testsDir, 'fixtures', 'fake-ddgs-mcp.mjs')]);
 }

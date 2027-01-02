@@ -21,6 +21,7 @@ interface SettingsPayload {
   activeModelId: string;
   llamaCppBaseUrl: string;
   modelsDirectory?: string;
+  extraGgufScanRoots?: string[];
   defaultTemperature: number;
   topP: number;
   maxTokens: number;
@@ -253,6 +254,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 defaultTemperature={defaultTemperature}
                 llamaCppBaseUrl={settingsData?.llamaCppBaseUrl || DEFAULT_LLAMA_CPP_BASE_URL}
                 modelsDirectory={settingsData?.modelsDirectory}
+                extraGgufScanRoots={settingsData?.extraGgufScanRoots || []}
+                onExtraGgufScanRootsChanged={(roots) => {
+                  setSettingsData((prev) => prev ? { ...prev, extraGgufScanRoots: roots } : prev);
+                }}
                 thinkingEnabled={settingsData?.thinkingEnabled ?? GENERATION_DEFAULTS.thinkingEnabled}
                 reasoningEffort={settingsData?.reasoningEffort ?? GENERATION_DEFAULTS.reasoningEffort}
                 thinkingBudget={settingsData?.thinkingBudget ?? GENERATION_DEFAULTS.thinkingBudget}

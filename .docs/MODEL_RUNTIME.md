@@ -24,9 +24,18 @@ the selected model itself; its model directory may differ from LLMCP's. LLMCP
 does not bundle llama.cpp or download model weights. See the
 [README](../README.md#quick-start) for installation checks.
 
-The scanner searches `./models` by default, including bounded subdirectories;
-`LLMCP_MODELS_DIR` can select another directory. Chat GGUFs and embedding GGUFs
-are listed separately; vision projectors are not chat models.
+The scanner searches the configured models directory first (`./models` by
+default, or `LLMCP_MODELS_DIR`), including bounded subdirectories up to depth
+4. It then searches operator-added local folders saved in the workspace
+database, then well-known local library folders that already exist, including
+LM Studio model directories under the user profile (`.lmstudio/models`,
+`.lmstudio/hub/models`, and `.cache/lm-studio`). Missing extra folders are
+skipped. The scan does not search the whole disk, does not follow a root
+outside itself, and does not upload or download weights. Duplicate filenames
+keep the copy from the primary models directory, then configured extra
+folders, then well-known folders. Chat GGUFs and embedding GGUFs are listed
+separately; vision projectors are not chat models. Loaders use each file's
+real path, including files outside the workspace.
 `/api/native/models` reports local files and models reported by the configured
 loopback server. Discovery does not mean a model is loaded; the operator must
 supply the weights.

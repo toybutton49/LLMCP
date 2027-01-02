@@ -9,7 +9,7 @@ import {
   normalizeBranding,
   scanLocalFilesystemModels
 } from '../../server-db';
-import { GENERATION_DEFAULTS, TTS_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { GENERATION_DEFAULTS, GGUF_SCAN_COPY, TTS_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { APP_ENV } from '../config/env';
 
 /**
@@ -109,7 +109,7 @@ export async function discoverInstalledModels(localDb: LocalDatabaseSchema): Pro
     // llama-server daemon not currently listening on port
   }
 
-  // Runtime cache entries are diagnostic only. A selectable model must still exist in ./models.
+  // Runtime cache entries are diagnostic only. A selectable model must still exist in a scanned local folder.
   const ggufModels = deduplicateExactModelIds(diskModels, () => false);
 
   const embeddingModels = Array.from(
@@ -192,13 +192,13 @@ export function formatProvidersList(
     APP_ENV.llamaCppBaseUrl
   );
 
-  const modelsDir = APP_ENV.modelsDir;
+  const scanLocations = GGUF_SCAN_COPY.locationsLabel;
   const rawList = discovered.ggufModels || [];
   const dedupedIds = deduplicateExactModelIds(rawList);
   const models = dedupedIds.map((id) => ({
     id,
     name: id.endsWith('.gguf') ? id : `${id}.gguf`,
-    contextWindow: modelsDir,
+    contextWindow: scanLocations,
     recommendedFor: `llama.cpp (${llamaUrl})`
   }));
 
@@ -208,12 +208,12 @@ export function formatProvidersList(
     {
       id: 'llamacpp' as LocalProviderId,
       name: 'Built-In llama.cpp (.gguf)',
-      protocol: `llama.cpp Local Runtime (${llamaUrl}) · ${modelsDir}`,
+      protocol: `llama.cpp Local Runtime (${llamaUrl}) · ${scanLocations}`,
       baseUrl: llamaUrl,
       configuredOnServer: isOnline,
       statusLabel: isOnline
-        ? `Online (${models.length} .gguf in ${modelsDir})`
-        : `Standby (${models.length} .gguf in ${modelsDir})`,
+        ? `Online (${models.length} local .gguf)`
+        : `Standby (${models.length} local .gguf)`,
       models
     }
   ];
@@ -249,6 +249,8 @@ export function buildSettingsPayload(
       APP_ENV.llamaCppBaseUrl
     ),
     modelsDirectory: APP_ENV.modelsDir,
+    extraGgufScanRoots: localDb.engineSettings.extraGgufScanRoots || [],
+    ggufScanLocations: GGUF_SCAN_COPY.locationsLabel,
     defaultTemperature: localDb.engineSettings.defaultTemperature,
     topP: localDb.engineSettings.topP ?? GENERATION_DEFAULTS.topP,
     maxTokens: localDb.engineSettings.maxTokens ?? GENERATION_DEFAULTS.maxTokens,

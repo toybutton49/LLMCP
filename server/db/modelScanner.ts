@@ -1,24 +1,37 @@
-// Local Filesystem GGUF Model Scanner (Strictly ./models)
+// Local Filesystem GGUF Model Scanner across designated local library roots.
 import fs from 'fs';
 import path from 'path';
+import { GGUF_SCAN_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { deduplicateExactModelIds, isAuxiliaryOrEmbeddingModel, isEmbeddingModelId, isNomicEmbeddingModel } from '../../src/utils/modelIdResolver';
-import { APP_ENV, ensureModelsDirectory, WORKSPACE_ROOT } from '../config/env';
+import { APP_ENV } from '../config/env';
 import { assertNotLfsPointer, classifyGgufRole, readGgufMetadata } from './ggufMetadata';
+import {
+  describeGgufScanLocations,
+  listGgufScanRoots,
+  resolveRealPathWithin,
+  toDiscoveredModelPath,
+  type GgufScanRoot
+} from './ggufScanRoots';
 import { serverLogger } from '../config/logger';
-
-const MAX_MODEL_SCAN_DEPTH = 4;
 
 export interface DiscoveredGgufFile {
   id: string;
   fileName: string;
   relativePath: string;
+  resolvedPath?: string;
   sizeBytes: number;
   quantization: string;
 }
 
+export interface GgufFilenameCollision {
+  fileName: string;
+  keptPath: string;
+  skippedPath: string;
+}
+
 /**
- * Scans ./models for local .gguf model weight files for the built-in
- * llama.cpp chat model, while separately indexing Octo Heart embedding models (nomic-embed-*).
+ * Scans the configured models directory and additional designated local GGUF
+ * folders for chat weights, while separately indexing Octo Heart embedding models.
  */
 export function scanLocalFilesystemModels(): {
   ggufModels: string[];
@@ -29,6 +42,9 @@ export function scanLocalFilesystemModels(): {
   embeddingFiles: DiscoveredGgufFile[];
   octoHeartModel: string | null;
   modelsDirectory: string;
+  scannedFolders: string[];
+  scanLocations: string;
+  filenameCollisions: GgufFilenameCollision[];
   rejectedFiles: Array<{ fileName: string; relativePath: string; error: string }>;
 } {
   const rawDiskModels: string[] = [];
@@ -37,8 +53,9 @@ export function scanLocalFilesystemModels(): {
   const ggufFiles: DiscoveredGgufFile[] = [];
   const embeddingFiles: DiscoveredGgufFile[] = [];
   const rejectedFiles: Array<{ fileName: string; relativePath: string; error: string }> = [];
-  const seenFileNames = new Set<string>();
-  const primaryDir = ensureModelsDirectory();
+  const filenameCollisions: GgufFilenameCollision[] = [];
+  const seenFileNames = new Map<string, string>();
+  const scanRoots = listGgufScanRoots();
 
   const floatQuantTags = ['f16', 'bf16', 'fp16', 'f32'];
   // Parses quant tags such as Q4_K_M, Q8_0, IQ4_XS and F16 from a filename, without a fixed tag list.
@@ -59,111 +76,106 @@ export function scanLocalFilesystemModels(): {
     return tagParts.join('_').toUpperCase();
   };
 
-  const resolveRealPathWithin = (realRoot: string, targetPath: string): string | null => {
-    try {
-      const resolved = fs.realpathSync(targetPath);
-      if (resolved === realRoot || resolved.startsWith(realRoot + path.sep)) {
-        return resolved;
+  const scanRoot = (root: GgufScanRoot) => {
+    const visitedRealDirs = new Set<string>();
+
+    const scanDirRecursive = (dirPath: string, depth: number) => {
+      if (depth > GGUF_SCAN_DEFAULTS.maxDepth || !fs.existsSync(dirPath)) return;
+      const realDir = resolveRealPathWithin(root.realDirectory, dirPath);
+      if (!realDir || visitedRealDirs.has(realDir)) return;
+      visitedRealDirs.add(realDir);
+
+      let entries: fs.Dirent[] = [];
+      try {
+        entries = fs.readdirSync(realDir, { withFileTypes: true });
+      } catch {
+        return;
       }
-      return null;
-    } catch {
-      return null;
-    }
-  };
 
-  let realPrimaryDir = primaryDir;
-  try {
-    realPrimaryDir = fs.realpathSync(primaryDir);
-  } catch {
-    realPrimaryDir = path.resolve(primaryDir);
-  }
-  const visitedRealDirs = new Set<string>();
-
-  const scanDirRecursive = (dirPath: string, depth: number) => {
-    if (depth > MAX_MODEL_SCAN_DEPTH || !fs.existsSync(dirPath)) return;
-    const realDir = resolveRealPathWithin(realPrimaryDir, dirPath);
-    if (!realDir || visitedRealDirs.has(realDir)) return;
-    visitedRealDirs.add(realDir);
-
-    let entries: fs.Dirent[] = [];
-    try {
-      entries = fs.readdirSync(realDir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-
-    for (const ent of entries) {
-      const fullPath = path.join(realDir, ent.name);
-      const isGgufCandidate = ent.name.toLowerCase().endsWith('.gguf');
-      if (isGgufCandidate && (ent.isFile() || ent.isSymbolicLink())) {
-        const realFile = resolveRealPathWithin(realPrimaryDir, fullPath);
-        if (!realFile) continue;
-        let fileStat: fs.Stats;
-        try {
-          fileStat = fs.statSync(realFile);
-        } catch {
-          continue;
-        }
-        if (!fileStat.isFile()) continue;
-        if (!readGgufMetadata(realFile)) {
-          let error = 'Invalid or unreadable GGUF header. Restore the complete model weights and scan again.';
+      for (const ent of entries) {
+        const fullPath = path.join(realDir, ent.name);
+        const isGgufCandidate = ent.name.toLowerCase().endsWith('.gguf');
+        if (isGgufCandidate && (ent.isFile() || ent.isSymbolicLink())) {
+          const realFile = resolveRealPathWithin(root.realDirectory, fullPath);
+          if (!realFile) continue;
+          let fileStat: fs.Stats;
           try {
-            assertNotLfsPointer(realFile);
-          } catch (cause) {
-            error = cause instanceof Error ? cause.message : String(cause);
+            fileStat = fs.statSync(realFile);
+          } catch {
+            continue;
           }
-          rejectedFiles.push({ fileName: ent.name, relativePath: path.relative(WORKSPACE_ROOT, fullPath), error });
-          serverLogger.warn('storage', `Ignoring model "${ent.name}": ${error}`);
-          continue;
+          if (!fileStat.isFile()) continue;
+          if (!readGgufMetadata(realFile)) {
+            let error = 'Invalid or unreadable GGUF header. Restore the complete model weights and scan again.';
+            try {
+              assertNotLfsPointer(realFile);
+            } catch (cause) {
+              error = cause instanceof Error ? cause.message : String(cause);
+            }
+            rejectedFiles.push({ fileName: ent.name, relativePath: toDiscoveredModelPath(realFile), error });
+            serverLogger.warn('storage', `Ignoring model "${ent.name}": ${error}`);
+            continue;
+          }
+
+          const lowerName = ent.name.toLowerCase();
+          const keptPath = seenFileNames.get(lowerName);
+          if (keptPath) {
+            filenameCollisions.push({
+              fileName: ent.name,
+              keptPath,
+              skippedPath: toDiscoveredModelPath(realFile)
+            });
+            continue;
+          }
+          seenFileNames.set(lowerName, toDiscoveredModelPath(realFile));
+
+          const baseFile = ent.name.slice(0, -5);
+          const sizeBytes = fileStat.size;
+          const entryRecord: DiscoveredGgufFile = {
+            id: baseFile,
+            fileName: ent.name,
+            relativePath: toDiscoveredModelPath(realFile),
+            resolvedPath: realFile,
+            sizeBytes,
+            quantization: extractQuantTag(baseFile)
+          };
+
+          // Filenames supplement valid GGUF metadata when it does not declare a role.
+          const role = classifyGgufRole(realFile);
+          if (role === 'projector') {
+            nonChatIds.push(baseFile);
+          } else if (role === 'embedding') {
+            nonChatIds.push(baseFile);
+            embeddingFiles.push(entryRecord);
+          } else if (!isAuxiliaryOrEmbeddingModel(baseFile) && (role === 'chat' || role === null)) {
+            chatIds.push(baseFile);
+            rawDiskModels.push(baseFile);
+            ggufFiles.push(entryRecord);
+          } else {
+            nonChatIds.push(baseFile);
+            if (isEmbeddingModelId(baseFile)) embeddingFiles.push(entryRecord);
+          }
+        } else if (ent.isDirectory() && !ent.name.startsWith('.')) {
+          scanDirRecursive(fullPath, depth + 1);
         }
-
-        const lowerName = ent.name.toLowerCase();
-        if (seenFileNames.has(lowerName)) continue;
-        seenFileNames.add(lowerName);
-
-        const baseFile = ent.name.slice(0, -5);
-        const sizeBytes = fileStat.size;
-        const relFromWorkspace = path.relative(WORKSPACE_ROOT, fullPath).split(path.sep).join('/');
-        const entryRecord: DiscoveredGgufFile = {
-          id: baseFile,
-          fileName: ent.name,
-          relativePath: relFromWorkspace.startsWith('.') ? relFromWorkspace : `./${relFromWorkspace}`,
-          sizeBytes,
-          quantization: extractQuantTag(baseFile)
-        };
-
-        // Filenames supplement valid GGUF metadata when it does not declare a role.
-        const role = classifyGgufRole(realFile);
-        if (role === 'projector') {
-          nonChatIds.push(baseFile);
-        } else if (role === 'embedding') {
-          nonChatIds.push(baseFile);
-          embeddingFiles.push(entryRecord);
-        } else if (!isAuxiliaryOrEmbeddingModel(baseFile) && (role === 'chat' || role === null)) {
-          chatIds.push(baseFile);
-          rawDiskModels.push(baseFile);
-          ggufFiles.push(entryRecord);
-        } else {
-          nonChatIds.push(baseFile);
-          if (isEmbeddingModelId(baseFile)) embeddingFiles.push(entryRecord);
-        }
-      } else if (ent.isDirectory() && !ent.name.startsWith('.')) {
-        scanDirRecursive(fullPath, depth + 1);
       }
+    };
+
+    try {
+      scanDirRecursive(root.directory, 0);
+    } catch {
+      // Missing or unreadable extra roots are normal and must not fail the scan.
     }
   };
 
-  try {
-    scanDirRecursive(primaryDir, 0);
-  } catch {
-    // Ignore read errors
-  }
+  for (const root of scanRoots) scanRoot(root);
 
   embeddingFiles.sort((a, b) => a.fileName.localeCompare(b.fileName));
 
   const deduped = deduplicateExactModelIds(rawDiskModels, () => false);
   const embeddingModels = embeddingFiles.map((f) => f.fileName);
   const preferredHeart = embeddingFiles.find((file) => isNomicEmbeddingModel(file.fileName)) || null;
+  const scannedFolders = scanRoots.map((root) => root.label);
 
   return {
     ggufModels: deduped,
@@ -174,6 +186,9 @@ export function scanLocalFilesystemModels(): {
     embeddingFiles,
     octoHeartModel: preferredHeart ? preferredHeart.fileName : null,
     modelsDirectory: APP_ENV.modelsDir,
+    scannedFolders,
+    scanLocations: describeGgufScanLocations(scanRoots),
+    filenameCollisions,
     rejectedFiles
   };
 }

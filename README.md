@@ -62,7 +62,9 @@ You need:
    your `PATH`; set `LLMCP_DDGS_COMMAND` to use another executable).
 
 3. **Add your models.** Copy the chat and Nomic GGUF files into the `models`
-   folder. Check the models' licenses and hardware requirements before use.
+   folder, or keep models you already have in a local library folder that LLMCP
+   scans, such as an existing LM Studio models directory. Check the models'
+   licenses and hardware requirements before use.
 
 4. **Start LLMCP.**
 
@@ -109,8 +111,9 @@ See the [testing guide](.docs/TESTING.md) to run the standard and live tests.
 
 ## Your data and privacy
 
-- Your workspace is stored locally in `.local-data` by default; model files
-  stay in `models`. Web Search contacts external services when used.
+- Your workspace is stored locally in `.local-data` by default. Chat and Nomic
+  GGUF files can stay in `models` or in other local folders that Scan finds.
+  Web Search contacts external services when used.
 - Workspace exports do **not** include vector memory, traces, or model
   weights. Deleting a chat does not necessarily remove its vector memories.
   See [backup and restore](.docs/SETUP_AND_MAINTENANCE.md#backup-and-restore).
