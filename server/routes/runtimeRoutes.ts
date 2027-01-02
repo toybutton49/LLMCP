@@ -17,6 +17,7 @@ import {
 } from '../llamacpp/llamaCppTtl';
 import { resolveModelConfig } from '../db/modelConfigs';
 import { resolveEmbeddingModel } from '../llamacpp/embeddingRetrieval';
+import { ggufScanCopyLabel } from '../db/ggufScanRoots';
 import {
   ensureLlamaRouter,
   refreshLlamaRouterStatus,
@@ -90,7 +91,7 @@ export function registerRuntimeRoutes(
 
   app.get('/api/runtime/status', runtimeHandler(async (req, res) => {
     const localDb = getLocalDb();
-    const modelsDir = APP_ENV.modelsDir;
+    const scanLocations = ggufScanCopyLabel();
     const requestedModel = typeof req.query.modelId === 'string'
       ? req.query.modelId.trim().slice(0, 120)
       : '';
@@ -143,14 +144,14 @@ export function registerRuntimeRoutes(
         chat: {
           selected: modelId,
           available: Boolean(chatModel),
-          error: chatModel ? undefined : `Chat model "${modelId || '(none selected)'}" was not found in ${modelsDir}.`,
-          action: chatModel ? undefined : `Scan ${modelsDir} and select an available chat model in Settings > Model.`
+          error: chatModel ? undefined : `Chat model "${modelId || '(none selected)'}" was not found in ${scanLocations}.`,
+          action: chatModel ? undefined : `Scan ${scanLocations} and select an available chat model in Settings > Model.`
         },
         embedding: {
           selected: embeddingModel,
           available: embeddingAvailable,
-          error: embeddingAvailable ? undefined : embeddingError || `Selected Nomic embedding model "${embeddingModel || '(none selected)'}" was not found in ${modelsDir}.`,
-          action: embeddingAvailable ? undefined : `Select or place an available Nomic model in ${modelsDir} via Settings > Memory.`
+          error: embeddingAvailable ? undefined : embeddingError || `Selected Nomic embedding model "${embeddingModel || '(none selected)'}" was not found in ${scanLocations}.`,
+          action: embeddingAvailable ? undefined : `Select or place an available Nomic model in ${scanLocations} via Settings > Memory.`
         },
         tts: {
           available: ttsSnapshot.available,

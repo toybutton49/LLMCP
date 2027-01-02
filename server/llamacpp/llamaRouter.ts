@@ -2,8 +2,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { APP_ENV, WORKSPACE_ROOT } from '../config/env';
-import { ensureLocalDb, scanLocalFilesystemModels } from '../../server-db';
+import { APP_ENV } from '../config/env';
+import { ensureLocalDb, resolveDiscoveredGgufFilePath, scanLocalFilesystemModels } from '../../server-db';
 import { HARDWARE_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { resolveLlamaServerBinary } from './llamaCppTtl';
 import { stopLlamaChildProcess } from './processLifecycle';
@@ -171,7 +171,7 @@ export function buildRouterPreset(options?: {
   const defaultModelId = options?.defaultModelId ?? localDb.engineSettings.activeModelId;
   const lines = ['version = 1'];
   for (const model of models) {
-    const modelPath = path.resolve(WORKSPACE_ROOT, model.relativePath);
+    const modelPath = resolveDiscoveredGgufFilePath(model);
     if (
       !model.id.trim() ||
       [model.id, modelPath].some((value) => value.includes('\n') || value.includes('\r') || value.includes('\0')) ||

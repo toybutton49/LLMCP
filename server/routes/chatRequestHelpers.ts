@@ -1,5 +1,6 @@
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
-import { composeSystemInstruction } from '../../src/utils/promptAndMutations';
+import { alwaysOnOctopusTools, composeOctopusTurnInstruction } from '../../src/utils/octopusTurnPrompt';
+import type { MemoryFactInput } from '../../src/utils/workspaceTypes';
 import { resolveReasoningBudget } from '../../src/utils/reasoningBudget';
 import { estimateTokenCount } from '../../src/utils/tokens';
 import { compactEvictedContext } from '../../src/utils/promptAndMutations';
@@ -148,7 +149,12 @@ export function normalizeChatGenerationParams(
 }
 
 export function buildRoundUnifiedSystemPrompt(params: {
-  preparedSystemPrompt: string;
+  preparedSystemPrompt?: string;
+  sessionId?: string;
+  modelId?: string;
+  userPrompt?: string;
+  memories?: MemoryFactInput[];
+  offeredTools?: string[];
   toolInvocations: Array<{
     pluginId: string;
     pluginName: string;
@@ -175,21 +181,25 @@ export function buildRoundUnifiedSystemPrompt(params: {
   gen: NormalizedChatGenerationParams;
   startMs: number;
 }): string {
-  return composeSystemInstruction({
-    preparedSystemPrompt: params.preparedSystemPrompt,
-    memories: [],
+  const webSearchEnabled = params.gen.allowWebSearch === true;
+  return composeOctopusTurnInstruction({
+    sessionId: params.sessionId?.trim() || 'session',
+    modelId: params.modelId?.trim() || 'model',
+    userPrompt: params.userPrompt?.trim() || 'prompt',
+    memories: params.memories ?? [],
+    selectDirectives: true,
     probedMemoryContext: params.automaticMemoryContext,
-    toolResults: params.includeSystemTools ? params.toolInvocations : [],
+    toolResults: params.includeSystemTools ? params.toolInvocations : null,
     compactedContextSummary: params.compactedSummary,
     thinkingEnabled: params.gen.thinkingEnabled,
     reasoningEffort: params.gen.reasoningEffort,
     currentTime: new Date(params.startMs),
-    webSearchEnabled: params.gen.allowWebSearch,
+    webSearchEnabled,
+    tools: params.offeredTools ?? alwaysOnOctopusTools(webSearchEnabled),
     responseBudget: {
       contextWindowTokens: params.contextWindowTokens,
       activeContextBudgetTokens: params.activeContextBudgetTokens,
       contextUsedTokens: params.contextPressure?.usedTokens,
-      rawContextTokens: params.contextPressure?.rawUsedTokens,
       contextUsedPercent: params.contextPressure?.usedPercent,
       contextThresholdPercent: params.contextPressure?.thresholdPercent,
       contextPressure: params.contextPressure?.pressure,
@@ -204,6 +214,45 @@ export function buildRoundUnifiedSystemPrompt(params: {
       })
     }
   });
+}
+
+export function createChatRoundPromptBuilder(params: {
+  sessionId: string;
+  modelId: string;
+  userPrompt: string;
+  memories: MemoryFactInput[];
+  offeredTools: string[];
+  automaticMemoryContext?: string;
+  toolInvocations: Parameters<typeof buildRoundUnifiedSystemPrompt>[0]['toolInvocations'];
+  gen: NormalizedChatGenerationParams;
+  startMs: number;
+  contextWindowTokens: number;
+  maxTokens: number;
+}) {
+  return (
+    includeSystemTools: boolean,
+    compactedSummary = '',
+    generationTokens = params.maxTokens,
+    activeContextBudgetTokens = params.contextWindowTokens,
+    contextPressure?: Parameters<typeof buildRoundUnifiedSystemPrompt>[0]['contextPressure']
+  ) =>
+    buildRoundUnifiedSystemPrompt({
+      sessionId: params.sessionId,
+      modelId: params.modelId,
+      userPrompt: params.userPrompt,
+      memories: params.memories,
+      offeredTools: params.offeredTools,
+      automaticMemoryContext: params.automaticMemoryContext,
+      toolInvocations: params.toolInvocations,
+      includeSystemTools,
+      compactedSummary,
+      generationTokens,
+      contextWindowTokens: params.contextWindowTokens,
+      activeContextBudgetTokens,
+      contextPressure,
+      gen: params.gen,
+      startMs: params.startMs
+    });
 }
 
 export async function prepareFittedChatRound(params: {

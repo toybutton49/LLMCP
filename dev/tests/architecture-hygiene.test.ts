@@ -157,10 +157,23 @@ test('Architecture Hygiene: Zero Emojis, Zero Em-Dashes, Zero Yellow/Amber, Zero
       `Forbidden yellow/amber Tailwind utility found in ${rel}`
     );
 
-    const hasExternalEngine =
-      hasWholeWordToken(lower, 'lmstudio') ||
-      hasWholeWordToken(lower, 'ollama') ||
-      lower.includes('lm studio');
+    const hasLmStudioEngineReference = (() => {
+      if (lower.includes('lm studio')) return true;
+      let idx = 0;
+      while (idx < lower.length) {
+        const pos = lower.indexOf('lmstudio', idx);
+        if (pos === -1) return false;
+        const prevChar = pos > 0 ? lower[pos - 1] : ' ';
+        const nextChar = pos + 'lmstudio'.length < lower.length ? lower[pos + 'lmstudio'.length] : ' ';
+        const prevIsWord = isAsciiAlphanumeric(prevChar) || prevChar === '_';
+        const nextIsWord = isAsciiAlphanumeric(nextChar) || nextChar === '_';
+        // Local GGUF discovery may name the .lmstudio library folder; LM Studio is still not an inference engine.
+        if (!prevIsWord && !nextIsWord && prevChar !== '.') return true;
+        idx = pos + 'lmstudio'.length;
+      }
+      return false;
+    })();
+    const hasExternalEngine = hasLmStudioEngineReference || hasWholeWordToken(lower, 'ollama');
     assert.equal(
       hasExternalEngine,
       false,

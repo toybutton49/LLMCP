@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import {
   buildMemoryChunks, normalizeVector, rankMemoryChunks,
   type MemoryEmbeddingDocument, type MemoryIndexChunk, type MemoryRetrievalHit
@@ -9,6 +8,7 @@ import { isNomicEmbeddingModel } from '../../src/utils/modelIdResolver';
 import { AUXILIARY_SERVER_DEFAULTS, MEMORY_EMBEDDING_DEFAULTS, MEMORY_PROBE_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { APP_ENV } from '../config/env';
 import { scanLocalFilesystemModels } from '../db/modelScanner';
+import { ggufScanCopyLabel, resolveDiscoveredGgufFilePath } from '../db/ggufScanRoots';
 import { assertNotLfsPointer, readGgufMetadata } from '../db/ggufMetadata';
 import { sendAuxiliaryRequest, startAuxiliaryLlamaServer, type AuxiliaryLlamaServer } from './auxiliaryServer';
 import { AppError } from '../../src/utils/appErrors';
@@ -48,7 +48,7 @@ export function resolveEmbeddingModel(model: string): EmbeddingModel | null {
   if (rejected) throw new Error(rejected.error);
   const file = discovered.embeddingFiles.find((item) => item.fileName === model);
   if (!file) return null;
-  const fullPath = path.resolve(process.cwd(), file.relativePath);
+  const fullPath = resolveDiscoveredGgufFilePath(file);
   assertNotLfsPointer(fullPath);
   const stat = fs.statSync(fullPath);
   return {
@@ -64,13 +64,13 @@ export function requireEmbeddingModel(modelName: string, feature: string): Embed
   const model = resolveEmbeddingModel(selectedModel);
   if (model) return model;
   const selected = selectedModel || '';
-  const modelsDir = APP_ENV.modelsDir;
+  const scanLocations = ggufScanCopyLabel();
   throw new AppError(
     selected ? 'EMBEDDING_MODEL_UNAVAILABLE' : 'EMBEDDING_MODEL_REQUIRED',
     feature,
     selected
-      ? `Required Nomic embedding model is missing or not selected in ${modelsDir}: "${selected}".`
-      : `Required Nomic embedding model is missing or not selected in ${modelsDir}: "".`,
+      ? `Required Nomic embedding model is missing or not selected in ${scanLocations}: "${selected}".`
+      : `Required Nomic embedding model is missing or not selected in ${scanLocations}: "".`,
     'Select or restore an available Nomic embedding model in Settings > Memory, then retry.'
   );
 }
