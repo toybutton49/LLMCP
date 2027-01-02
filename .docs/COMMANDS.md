@@ -17,7 +17,7 @@
 - `npm run build` - Build the production UI.
 - `npm run preview` - Serve the production UI after building.
 - `$env:LLMCP_MODELS_DIR = 'D:\models'; npm run dev` - Start with a different models folder in PowerShell.
-- `llama serve` - Start an independently managed llama.cpp router; normally LLMCP starts or reuses the router automatically.
+- `llama serve` - Start an independently managed llama.cpp router. LLMCP starts its own managed router and does not reuse a foreign process.
 - `Ctrl+C` - Stop LLMCP in its terminal.
 
 ## Checks and maintenance
@@ -38,6 +38,8 @@
 ### Chat and runtime
 
 - `POST /api/chat/stream` - Generate a response with reasoning and model-directed tools; returns server-sent events (SSE).
+- `POST /api/chat/images` - Store one resized chat image for a vision turn.
+- `GET /api/chat/images/:id` - Read a stored chat image.
 - `GET /api/runtime/status` - Read runtime and hardware telemetry.
 - `GET /api/runtime/router` - Check llama.cpp router readiness.
 - `POST /api/runtime/router/retry` - Retry router startup.
@@ -57,14 +59,22 @@
 - `POST /api/engine/ttl` - Set the application-managed model idle timeout.
 - `POST /api/llamacpp/ttl` - Compatibility alias for `/api/engine/ttl`.
 - `POST /api/llamacpp/unload` - Compatibility alias for `/api/native/unload`.
-- `POST /api/native/import-gguf` - Retired endpoint; returns HTTP 410. Copy model weights into the models folder and scan instead.
+- `POST /api/native/import-gguf` - Retired endpoint; returns HTTP 410. Download GGUF files from Hugging Face in Settings, or copy them into the models folder and scan.
+- `GET /api/models/library` - List installed GGUF files and Hugging Face download status.
+- `POST /api/models/huggingface/search` - Search Hugging Face for GGUF repositories.
+- `POST /api/models/huggingface/files` - List GGUF files in one Hugging Face repository.
+- `POST /api/models/huggingface/download` - Start one GGUF download into the models folder.
+- `GET /api/models/downloads` - Read the active or last Hugging Face download.
+- `POST /api/models/downloads/cancel` - Cancel the active Hugging Face download.
+- `POST /api/models/library/refresh` - Rescan local GGUF files after a download or delete.
+- `POST /api/models/library/delete` - Delete a GGUF that LLMCP manages in the models folder.
 
 ### Workspace and settings
 
 - `GET /api/local-db` - Read workspace data and its revision.
 - `POST /api/local-db/sync` - Save workspace changes with revision checks.
 - `POST /api/local-db/query` - Query workspace records by exact fields or text.
-- `POST /api/local-db/reset` - Reset workspace data and settings; retained vector memories are not wiped. Use the complete wipe script to remove user data across stores.
+- `POST /api/local-db/reset` - Reset workspace data and settings, and forget conversation records from the cleared chats. Inactive directive records may remain stored. Use the complete wipe script to remove user data across stores.
 - `GET /api/settings` - Read settings and discovered models.
 - `POST /api/settings/keys` - Update application settings.
 

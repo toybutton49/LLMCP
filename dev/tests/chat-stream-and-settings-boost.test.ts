@@ -213,17 +213,19 @@ test('Token analytics renders a live, itemized context allocation', () => {
 });
 
 test('Chat debug download gathers verbose application and runtime evidence', () => {
-  const source = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'ChatView.tsx'), 'utf-8');
-  assert.ok(source.includes("fetchDebugJson('/api/traces'"));
-  assert.ok(source.includes("fetchDebugJson('/api/logs?limit=300'"));
-  assert.ok(source.includes('fetchRuntimeStatus(effectiveModelId, session.id, undefined, true)'));
-  assert.ok(source.includes('whenTracesPersisted()'));
-  assert.ok(source.includes('pipelineTraces: sessionTraces'));
-  assert.ok(source.includes('currentGeneration:'));
-  assert.ok(source.includes('runtimeSnapshot'));
-  assert.ok(source.includes('memoryProbeCalls:'));
-  assert.ok(source.includes('### Memory Probe:'));
-  assert.ok(source.includes('Built-in Tools: memory_probe'));
+  const viewSource = fs.readFileSync(path.join(ROOT_DIR, 'src', 'components', 'ChatView.tsx'), 'utf-8');
+  const exportSource = fs.readFileSync(path.join(ROOT_DIR, 'src', 'utils', 'chatDebugExport.ts'), 'utf-8');
+  assert.ok(viewSource.includes('downloadChatDebugBundle('));
+  assert.ok(exportSource.includes("fetchDebugJson('/api/traces'"));
+  assert.ok(exportSource.includes("fetchDebugJson('/api/logs?limit=300'"));
+  assert.ok(exportSource.includes('fetchRuntimeStatus(session.modelId || activeModelId, session.id, undefined, true)'));
+  assert.ok(exportSource.includes('whenTracesPersisted()'));
+  assert.ok(exportSource.includes('pipelineTraces: sessionTraces'));
+  assert.ok(exportSource.includes('currentGeneration:'));
+  assert.ok(exportSource.includes('runtimeSnapshot'));
+  assert.ok(exportSource.includes('memoryProbeCalls:'));
+  assert.ok(exportSource.includes('### Memory Probe:'));
+  assert.ok(exportSource.includes('Built-in Tools: memory_probe'));
 });
 
 test('Memory probes are counted and recorded as pipeline tool stages', () => {

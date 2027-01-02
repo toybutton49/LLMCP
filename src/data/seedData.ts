@@ -11,6 +11,7 @@ export interface WorkspaceSession {
   webSearchEnabled?: boolean;
   thinkingEnabled?: boolean;
   reasoningEffort?: 'low' | 'medium' | 'high';
+  pinned?: boolean;
   enabledPluginIds: string[];
   createdAt?: string;
   updatedAt: string;
@@ -80,6 +81,7 @@ export interface WorkspaceMessage {
   /** What each of those probes searched for and found, kept on the answer for transparency. */
   memoryProbes?: MemoryProbeRecord[];
   toolInvocations?: ToolInvocationResult[];
+  images?: import('../utils/chatImages').ChatImageAttachment[];
 }
 
 export const DEFAULT_BRANDING: WorkspaceBranding = {

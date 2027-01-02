@@ -14,6 +14,7 @@ import {
   calibratePromptTokensWithServer,
   getPromptTokenCalibration
 } from '../llamacpp/tokenEstimator';
+import { imageTokenCount } from './chatVisionPayload';
 import { clampInt, clampNumber } from './routeHelpers';
 
 export interface NormalizedChatGenerationParams {
@@ -303,7 +304,7 @@ export async function prepareFittedChatRound(params: {
     estimateTokenCount(unifiedSystemPrompt) +
     estimateTokenCount(JSON.stringify(params.activeToolSchemas)) +
     params.normalizedConversation.reduce(
-      (sum, message) => sum + estimateTokenCount(JSON.stringify(message)),
+      (sum, message) => sum + estimateTokenCount(JSON.stringify(message)) + imageTokenCount(message),
       0
     );
   const rawContextTokens = applyTokenCalibration(rawEstimatedTokens, params.runtimeModelId);

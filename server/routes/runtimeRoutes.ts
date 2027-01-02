@@ -11,7 +11,6 @@ import {
 } from '../llamacpp/runtimeTelemetry';
 import {
   getActiveLoadedLlamaModel,
-  getLlamaServerPort,
   hasManagedLlamaServer,
   resolveModelFileOnDisk
 } from '../llamacpp/llamaCppTtl';
@@ -80,11 +79,10 @@ export function registerRuntimeRoutes(
       res.setHeader('Cache-Control', 'no-store');
       res.json(await ops.getStatus());
     } catch (error) {
-      const port = getLlamaServerPort(resolveConfiguredBaseUrl());
       res.status(503).json(toAppErrorPayload(error, {
         code: 'LLAMA_ROUTER_UNAVAILABLE',
         feature: 'Built-in inference server',
-        action: `Check that port ${port} is available, then retry the built-in server startup.`
+        action: 'Retry built-in server startup. LLMCP starts its own local server and uses the next free loopback port when needed.'
       }));
     }
   });

@@ -10,7 +10,7 @@ import type { GlobalModelSettings } from '../../utils/workspaceTypes';
 import { GlobalGenerationDefaultsSection } from './GlobalGenerationDefaultsSection';
 import { useModelHardwareSettings } from './useModelHardwareSettings';
 import { persistGlobalModelSettings } from './persistGlobalModelSettings';
-import { ExtraGgufFoldersSettings } from './ExtraGgufFoldersSettings';
+import { HuggingFaceModelLibrary } from './HuggingFaceModelLibrary';
 
 const MAX_MODEL_UNLOAD_SECONDS = GENERATION_DEFAULTS.maxModelTtlSeconds;
 
@@ -34,8 +34,6 @@ export interface LlamaCppEngineSettingsProps {
   defaultTemperature?: number;
   llamaCppBaseUrl?: string;
   modelsDirectory?: string;
-  extraGgufScanRoots?: string[];
-  onExtraGgufScanRootsChanged?: (roots: string[]) => void;
   thinkingEnabled?: boolean;
   reasoningEffort?: 'low' | 'medium' | 'high';
   thinkingBudget?: number;
@@ -282,7 +280,7 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to scan local GGUF folders');
       const count = Array.isArray(data.models) ? data.models.length : 0;
-      setScanMessage(data.message || `Discovered ${count} .gguf model(s) in the configured models folder and additional local folders that exist.`);
+      setScanMessage(data.message || `Discovered ${count} .gguf model(s) in the LLMCP models folder.`);
       await fetchStatus();
       props.onProbeModels?.();
     } catch (error: unknown) {
@@ -407,10 +405,8 @@ export function LlamaCppEngineSettings(props: LlamaCppEngineSettingsProps) {
         ttsSection={props.ttsSection}
       />
 
-      <ExtraGgufFoldersSettings
-        extraGgufScanRoots={props.extraGgufScanRoots || []}
-        onFoldersChanged={(roots) => {
-          props.onExtraGgufScanRootsChanged?.(roots);
+      <HuggingFaceModelLibrary
+        onLibraryChanged={() => {
           void handleScanGgufDirectory();
         }}
       />

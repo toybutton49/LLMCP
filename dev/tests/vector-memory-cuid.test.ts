@@ -71,8 +71,6 @@ test('archived turns stored before importance rating are rated on load without l
   ];
   const writer = new OctoVectorDatabase({ filePath });
   writer.syncFromStores({ sessions: [session], messagesBySession: { [session.id]: messages } });
-  // The chat is deleted: its records are detached, never removed.
-  writer.syncFromStores({ sessions: [], messagesBySession: {} });
 
   // Simulate records written by an older build: no importance rating, but a cached Nomic vector.
   const file = JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -93,7 +91,7 @@ test('archived turns stored before importance rating are rated on load without l
   const rule = reloaded.find((record) => record.sourceKey.endsWith(':rule'));
   const chat = reloaded.find((record) => record.sourceKey.endsWith(':chat'));
   assert.ok(rule && chat);
-  assert.equal(rule.sourceActive, false, 'deleted-chat records stay detached');
+  assert.equal(rule.sourceActive, true, 'remaining chat turns stay active while the chat still exists');
   assert.equal(typeof rule.importance, 'number', 'unrated archived turns must be rated');
   assert.equal(typeof chat.importance, 'number', 'unrated archived turns must be rated');
   assert.ok(rule.importance! > chat.importance!);
@@ -315,9 +313,9 @@ test('legacy v1 vector files migrate to Nomic-only current-schema records and te
   assert.equal(Object.hasOwn(changed, 'vector'), false);
 });
 
-test('vector memory is append-only: deleted chats and deactivated memories keep their records', (t) => {
+test('deleting a chat forgets its turn records while a deactivated directive that still exists stays stored', (t) => {
   fs.mkdirSync(path.join(process.cwd(), '.test-data'), { recursive: true });
-  const dir = fs.mkdtempSync(path.join(process.cwd(), '.test-data', 'octo-append-only-test-'));
+  const dir = fs.mkdtempSync(path.join(process.cwd(), '.test-data', 'octo-forget-chat-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const filePath = path.join(dir, 'vectors.json');
   const database = new OctoVectorDatabase({ filePath });
@@ -331,18 +329,17 @@ test('vector memory is append-only: deleted chats and deactivated memories keep 
   database.syncFromStores({ memories: [memory], messagesBySession: messages as never, sessions: [] });
   assert.equal(database.getAllRecords().length, 2);
 
-  // Chat deleted and memory deactivated: nothing may be removed.
+  // Chat deleted and memory deactivated: the turn is forgotten; the still-existing directive stays inactive.
   database.syncFromStores({ memories: [{ ...memory, isActive: false }], messagesBySession: {}, sessions: [] });
   const afterDelete = new OctoVectorDatabase({ filePath }).getAllRecords();
-  assert.equal(afterDelete.length, 2, 'records survive source deletion on disk');
-  const turn = afterDelete.find((record) => record.sourceKey === 'turn:s1:u1');
+  assert.equal(afterDelete.some((record) => record.sourceKey === 'turn:s1:u1'), false, 'deleted chat turns must leave the vector store');
+  assert.equal(afterDelete.some((record) => record.text.includes('VIOLET-7342')), false, 'deleted chat text must not remain on disk');
   const directive = afterDelete.find((record) => record.sourceKey === 'memory:m-keep');
-  assert.ok(turn && directive);
-  assert.equal(turn.sourceActive, false);
+  assert.ok(directive, 'a deactivated directive that still exists is kept');
   assert.equal(directive.sourceActive, false);
-  assert.ok(turn.text.includes('VIOLET-7342'));
+  assert.equal(afterDelete.length, 1);
 
-  // Re-activating the source reattaches the same record and cUID.
+  // Re-activating the directive restores the same record and cUID.
   database.syncFromStores({ memories: [memory], sessions: [] });
   const reattached = database.getAllRecords().find((record) => record.sourceKey === 'memory:m-keep');
   assert.equal(reattached?.sourceActive, true);

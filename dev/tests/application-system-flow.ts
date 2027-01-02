@@ -347,6 +347,6 @@ test('isolated HTTP system flow persists, retrieves, uses tools, streams and rec
   await jsonPost('/api/local-db/sync', { memories: [] });
   assert.deepEqual((await (await get('/api/local-db')).json()).memories, []);
   const archivedRule = octoVectorDb.getAllRecords().find((record) => record.sourceKey === 'memory:rule-sapphire');
-  assert.ok(archivedRule, 'deleted directive stays in the append-only vector store');
+  assert.ok(archivedRule, 'a deleted directive stays stored and inactive rather than being treated as a chat turn');
   assert.equal(archivedRule.sourceActive, false);
 });

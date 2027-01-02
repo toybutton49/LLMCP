@@ -73,7 +73,7 @@ test('web-fetch preserves successful results and reports upstream failures', asy
   assert.ok(successBody.result.content.includes('real page'));
 });
 
-test('existing router is discovered without ownership and loads only the requested model', async (t) => {
+test('an unmanaged router is not reused and load talks only to the requested server', async (t) => {
   let state = 'unloaded';
   let loads = 0;
   const runtime = http.createServer((req, res) => {
@@ -98,7 +98,8 @@ test('existing router is discovered without ownership and loads only the request
   const base = `http://127.0.0.1:${address.port}`;
   const installed = async () => ({ bin: 'llama-server', subcommand: [] });
   await assert.rejects(ensureLlamaRouter(base, async () => null), (error: Error) => error.message.includes("built-in llama.cpp server could not start"));
-  await ensureLlamaRouter(base, installed);
+  await assert.rejects(ensureLlamaRouter(base, installed), (error: Error) => error instanceof Error);
+  assert.equal((await refreshLlamaRouterStatus(base)).state, 'unavailable');
   const db = ensureLocalDb();
   db.engineSettings.llamaCppBaseUrl = base;
   const before = await discoverInstalledModels(db);
@@ -138,7 +139,8 @@ test('incompatible occupied port is reported without replacing its service', asy
   const address = runtime.address();
   assert.ok(address && typeof address !== 'string');
   const base = `http://127.0.0.1:${address.port}`;
-  await assert.rejects(ensureLlamaRouter(base), (error: Error) => error.message.includes('occupied'));
+  await assert.rejects(ensureLlamaRouter(base, async () => null), (error: Error) =>
+    error.message.includes("built-in llama.cpp server could not start") || error.message.includes('occupied') || error.message.includes("LLMCP's built-in server is not ready"));
   assert.equal((await fetch(base)).status, 404);
 });
 
@@ -154,13 +156,13 @@ test('an empty external router is unavailable until it registers models', async 
   assert.ok(address && typeof address !== 'string');
   const base = `http://127.0.0.1:${address.port}`;
 
-  await assert.rejects(ensureLlamaRouter(base), (error: Error) =>
-    error.message.includes("LLMCP's built-in server is not ready"));
+  await assert.rejects(ensureLlamaRouter(base, async () => null), (error: Error) =>
+    error.message.includes("built-in llama.cpp server could not start") || error.message.includes("LLMCP's built-in server is not ready"));
   const unavailable = await refreshLlamaRouterStatus(base);
   assert.equal(unavailable.state, 'unavailable');
-  assert.ok(unavailable.error?.includes('Stop the other process'));
+  assert.ok(unavailable.error?.includes("LLMCP's built-in server is not ready"));
   models = [{ id: 'Qwen3.5-4B-Q4_K_M' }];
-  assert.equal((await refreshLlamaRouterStatus(base)).state, 'ready');
+  assert.equal((await refreshLlamaRouterStatus(base)).state, 'unavailable');
   assert.equal((await (await fetch(`${base}/v1/models`)).json()).data.length, 1);
 });
 

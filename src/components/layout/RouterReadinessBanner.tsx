@@ -67,7 +67,7 @@ export function RouterReadinessBanner() {
           : 'Built-in server readiness could not be confirmed.')}
         {!starting && (
           <span>
-            {' '}Check that {status?.baseUrl ? `endpoint ${status.baseUrl}` : 'the configured router port'} is available.
+            {' '}Retry built-in server startup. LLMCP starts its own local server and uses another loopback port when the default port is already taken.
           </span>
         )}
       </span>

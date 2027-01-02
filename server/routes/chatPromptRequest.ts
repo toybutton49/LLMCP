@@ -4,11 +4,14 @@ import {
   parseProgrammaticPromptEnvelope,
   type ProgrammaticPromptEnvelope
 } from '../../src/utils/structuredChatEnvelope';
+import { isChatImageId } from '../../src/utils/chatImages';
+import { VISION_DEFAULTS } from '../../src/data/runtimeDefaults';
 
 type ChatHistoryMessage = {
   id?: string;
   role: 'system' | 'user' | 'assistant';
   content: string;
+  imageIds?: string[];
 };
 
 export interface ParsedChatPromptRequest {
@@ -95,10 +98,20 @@ export function parseChatPromptRequest(value: unknown): ParsedChatPromptRequest 
         'Recreate the prompt from the current session history and retry.'
       );
     }
+    const imageIds = Array.isArray(item.imageIds)
+      ? item.imageIds.filter(isChatImageId).slice(0, VISION_DEFAULTS.maxImagesPerTurn)
+      : [];
+    if (item.imageIds !== undefined && (!Array.isArray(item.imageIds) || imageIds.length !== item.imageIds.length)) {
+      invalidRequest(
+        'Chat history image attachments must use stored image ids.',
+        'Attach the image again from the chat composer and retry.'
+      );
+    }
     messages.push({
       ...(typeof item.id === 'string' && item.id.trim() ? { id: item.id.trim() } : {}),
       role: item.role,
-      content: item.content
+      content: item.content,
+      ...(imageIds.length > 0 ? { imageIds } : {})
     });
   }
 

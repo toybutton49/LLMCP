@@ -15,16 +15,15 @@ import { selectPromptDirectives } from '../utils/memory/directiveSelection';
 import { MEMORY_PROBE_TOOL_SCHEMA } from '../tools/memoryProbeSystemTool';
 import { ChatHeader } from './chat/ChatHeader';
 import { ChatMessageList } from './chat/ChatMessageList';
-import { ChatComposer } from './chat/ChatComposer';
+import { ChatTurnComposer } from './chat/ChatTurnComposer';
 import { TokenAnalyticsModal } from './analytics/TokenAnalyticsModal';
-import { orchestrator } from '../orchestrators';
-import { submitChatDraft, type DraftSender } from './chat/submitChatDraft';
+import { type DraftSender } from './chat/submitChatDraft';
 import { LLMCP_MARK_ASSET_PATH } from './layout/LlmcpLogo';
 import { useTtsPlayer } from '../hooks/useTtsPlayer';
-import { fetchRuntimeStatus } from '../utils/runtimeTelemetry';
-import type { PipelineTrace } from '../orchestrators';
+import { downloadChatDebugBundle } from '../utils/chatDebugExport';
 import { shouldFlowComposerBelowMessages, useChatResponseScroll } from '../hooks/useChatResponseScroll';
 import { OctopusIcon } from './layout/OctopusIcon';
+import type { VectorProbeHit, VectorProbeSummary } from '../utils/memory/octoVectorTypes';
 
 export interface ProviderOption {
   id: LocalProviderId;
@@ -38,6 +37,7 @@ export interface ProviderOption {
     name: string;
     contextWindow: string;
     recommendedFor: string;
+    visionReady?: boolean;
   }>;
 }
 
@@ -60,6 +60,8 @@ interface ChatViewProps {
   streamingStatus?: string;
   liveToolResults: ToolInvocationResult[];
   liveMemoryProbes?: MemoryProbeRecord[];
+  liveMemoryHits?: VectorProbeHit[];
+  liveMemoryProbeSummary?: VectorProbeSummary | null;
   liveMemoryCandidate?: Omit<MemoryFactInput, 'id'> | null;
   onDismissMemoryCandidate?: () => void;
   onSendMessage: DraftSender;
@@ -68,6 +70,7 @@ interface ChatViewProps {
   onEditMessage: (msgId: string, content: string) => void;
   onForkSession: (upToMsgId?: string) => void;
   onRegenerateLastResponse: () => void;
+  onContinueGeneration?: () => void;
   onSaveMemoryCandidate: (candidate: Omit<MemoryFactInput, 'id'>) => void;
   onUpdateSession: (updates: Partial<WorkspaceSession>) => void;
   onClearSessionMessages: () => void;
@@ -87,24 +90,6 @@ const STARTER_ICONS: Record<(typeof CHAT_EMPTY_STATE_TEXT.starters)[number]['id'
   directive: Pin
 };
 
-async function fetchDebugJson(url: string, label: string): Promise<Record<string, unknown>> {
-  const response = await fetch(url, { cache: 'no-store' });
-  let payload: unknown;
-  try {
-    payload = await response.json();
-  } catch {
-    throw new Error(`${label} returned an invalid JSON response (${response.status}).`);
-  }
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    throw new Error(`${label} returned an invalid JSON payload (${response.status}).`);
-  }
-  const record = payload as Record<string, unknown>;
-  if (!response.ok) {
-    throw new Error(`${label} failed (${response.status}): ${typeof record.error === 'string' ? record.error : 'Unknown server error'}`);
-  }
-  return record;
-}
-
 export const ChatView: React.FC<ChatViewProps> = ({
   inputPrompt,
   onDraftChange,
@@ -123,6 +108,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   streamingStatus,
   liveToolResults,
   liveMemoryProbes = [],
+  liveMemoryHits = [],
+  liveMemoryProbeSummary = null,
   liveMemoryCandidate,
   onDismissMemoryCandidate,
   onSendMessage,
@@ -131,6 +118,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onEditMessage,
   onForkSession,
   onRegenerateLastResponse,
+  onContinueGeneration,
   onSaveMemoryCandidate,
   onUpdateSession,
   onClearSessionMessages,
@@ -209,7 +197,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const handleStartEditingMsg = (msg: WorkspaceMessage, editedContent?: string) => {
     const nextText = (editedContent ?? msg.content).trim();
     if (!nextText) return;
-    onSendMessage(nextText, msg.id);
+    onSendMessage(nextText, msg.id, { images: msg.images });
   };
 
   const handleDownloadChatDebug = async () => {
@@ -217,157 +205,39 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setDebugExportBusy(true);
     setDebugExportError('');
     try {
-      await orchestrator.whenTracesPersisted();
-      const [runtimeSnapshot, traceSnapshot, logSnapshot] = await Promise.all([
-        fetchRuntimeStatus(effectiveModelId, session.id, undefined, true),
-        fetchDebugJson('/api/traces', 'Trace history'),
-        fetchDebugJson('/api/logs?limit=300', 'Server runtime logs')
-      ]);
-      const rawTitle = (session.title || 'chat').toLowerCase();
-      let slug = '';
-      for (let i = 0; i < rawTitle.length && slug.length < 36; i++) {
-        const code = rawTitle.charCodeAt(i);
-        const isAlphaNum =
-          (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
-        if (isAlphaNum) {
-          slug += rawTitle[i];
-        } else if (slug.length > 0 && slug[slug.length - 1] !== '-') {
-          slug += '-';
-        }
-      }
-      while (slug.endsWith('-')) slug = slug.slice(0, -1);
-      if (!slug) slug = 'session';
-
-      const transcriptLines: string[] = [
-        `# LLMCP Chat Debug Transcript: ${session.title}`,
-        `- Session ID: ${session.id}`,
-        `- Active Model: ${session.modelId || activeModelId || 'auto'}`,
-        `- Temperature: ${session.temperature}`,
-        `- Thinking Enabled: ${session.thinkingEnabled ?? thinkingEnabled} (${session.reasoningEffort ?? reasoningEffort})`,
-        `- Built-in Tools: memory_probe, system_context, precision_calculator${session.webSearchEnabled === true ? ', web_search' : ''}`,
-        `- Optional Tool Overrides: ${(session.enabledPluginIds || []).join(', ') || 'none'}`,
-        ''
-      ];
-
-      for (const msg of messages) {
-        transcriptLines.push(`## [${msg.role.toUpperCase()}] (${msg.createdAt})`);
-        if (msg.reasoningContent) {
-          transcriptLines.push(`### Thinking Trace\n\`\`\`text\n${msg.reasoningContent}\n\`\`\``);
-        }
-        if (msg.toolInvocations && msg.toolInvocations.length > 0) {
-          for (const tool of msg.toolInvocations) {
-            transcriptLines.push(
-              `### Tool Call: ${tool.pluginName} (${tool.pluginId}) - ${tool.durationMs}ms\n- Input: ${tool.inputSummary}\n- Output:\n\`\`\`text\n${tool.outputSummary}\n\`\`\``
-            );
-          }
-        }
-        if (msg.memoryProbes && msg.memoryProbes.length > 0) {
-          for (const probe of msg.memoryProbes) {
-            transcriptLines.push(
-              `### Memory Probe: "${probe.query}"\n- Scope: ${probe.scope}${probe.requestedScope ? ` (requested ${probe.requestedScope})` : ''}\n- Search: ${probe.hits} hit(s) across ${probe.searchedRecords} of ${probe.totalIndexedRecords} records${probe.references?.length ? `\n- References: ${probe.references.map((reference) => `${reference.handle} -> ${reference.cuid} (${reference.title})`).join('; ')}` : ''}`
-            );
-          }
-        }
-        transcriptLines.push(msg.content || '');
-        transcriptLines.push('');
-      }
-
-      const serverTraces = (
-        Array.isArray(traceSnapshot.traces) ? traceSnapshot.traces : []
-      ) as PipelineTrace[];
-      const clientTraces = orchestrator.getTraceHistory();
-      const traceById = new Map(clientTraces.map((trace) => [trace.id, trace]));
-      for (const trace of serverTraces) {
-        if (trace && typeof trace.id === 'string') traceById.set(trace.id, trace);
-      }
-      const sessionTraces = [...traceById.values()].filter((trace) => trace.sessionId === session.id);
-      const clientLogs = orchestrator.loggingOrchestrator.getEntries();
-
-      const debugBundle = {
-        schemaVersion: 2,
-        exportedAt: new Date().toISOString(),
-        purpose: 'LLMCP verbose chat, application, AI, and runtime debug export',
-        application: {
-          location: window.location.href,
-          userAgent: navigator.userAgent,
-          language: navigator.language,
-          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          viewport: { width: window.innerWidth, height: window.innerHeight },
-          visibilityState: document.visibilityState
-        },
-        session: {
-          id: session.id,
-          title: session.title,
-          modelId: session.modelId || activeModelId,
-          providerId: 'llamacpp',
-          temperature: session.temperature,
-          thinkingEnabled: session.thinkingEnabled ?? thinkingEnabled,
-          reasoningEffort: session.reasoningEffort ?? reasoningEffort,
-          enabledPluginIds: session.enabledPluginIds,
-          webSearchEnabled: session.webSearchEnabled === true,
-          createdAt: session.createdAt,
-          updatedAt: session.updatedAt
-        },
-        summary: {
-          messageCount: messages.length,
-          userMessages: messages.filter((m) => m.role === 'user').length,
-          assistantMessages: messages.filter((m) => m.role === 'assistant').length,
-          totalTokens: messages.reduce((sum, m) => sum + (m.tokenCount || 0), 0),
-          totalToolCalls: messages.reduce(
-            (sum, m) => sum + (m.toolInvocations?.length || 0) + (m.memoryProbeCount || 0),
-            0
-          ),
-          memoryProbeCalls: messages.reduce(
-            (sum, message) => sum + (message.memoryProbeCount || 0),
-            0
-          ),
-          pipelineTraceCount: sessionTraces.length,
-          activeMemoryFacts: memories.filter((memory) => memory.isActive).length
-        },
-        transcriptMarkdown: transcriptLines.join('\n'),
+      await downloadChatDebugBundle({
+        session,
         messages,
-        memoryContext: {
-          activeFacts: memories.filter((memory) => memory.isActive),
-          runtimeTools: buildRuntimeToolSchemas(session.webSearchEnabled === true),
-          memoryProbeSchema: MEMORY_PROBE_TOOL_SCHEMA
-        },
-        currentContext: {
-          ...contextWindowUsage,
-          maxContextTokens,
-          runtimeStatus: runtimeSnapshot
-        },
-        currentGeneration: {
-          isStreaming,
-          streamingStatus,
-          streamingText,
-          liveToolResults,
-          liveMemoryProbes
-        },
-        pipelineTraces: sessionTraces,
-        runtime: runtimeSnapshot,
-        logs: {
-          client: clientLogs,
-          server: Array.isArray(logSnapshot?.logs) ? logSnapshot.logs : []
-        }
-      };
-
-      const jsonString = JSON.stringify(debugBundle, null, 2);
-      const blob = new Blob([jsonString], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `llmcp-chat-debug-${slug}-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(link);
-      link.click();
-      window.setTimeout(() => {
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-      }, 1000);
+        memories,
+        activeModelId,
+        thinkingEnabled,
+        reasoningEffort,
+        contextWindowUsage,
+        maxContextTokens,
+        isStreaming,
+        streamingStatus,
+        streamingText,
+        liveToolResults,
+        liveMemoryProbes
+      });
     } catch (error) {
       setDebugExportError(error instanceof Error ? error.message : 'Failed to create the debug export.');
     } finally {
       setDebugExportBusy(false);
     }
+  };
+
+  const handleExportMarkdown = () => {
+    void import('../utils/chatMarkdownExport').then((mod) => {
+      const markdown = mod.buildChatMarkdown({
+        title: session.title,
+        modelId: session.modelId || activeModelId,
+        messages
+      });
+      mod.downloadChatMarkdown(`${session.title || 'chat'}.md`, markdown);
+    }).catch((error: unknown) => {
+      setDebugExportError(error instanceof Error ? error.message : 'Failed to export this chat.');
+    });
   };
 
   return (
@@ -380,15 +250,34 @@ export const ChatView: React.FC<ChatViewProps> = ({
         providersLoaded={providersLoaded}
         activeProviderId="llamacpp"
         activeModelId={activeModelId}
+        chatModels={providers[0]?.models ?? []}
+        selectedModelId={session.modelId || activeModelId}
+        onSelectChatModel={(modelId) => onUpdateSession({ modelId })}
+        temperature={session.temperature}
+        onChangeTemperature={(temperature) => onUpdateSession({ temperature })}
         messageCount={nonSystemMessageCount || (isStreaming ? 1 : 0)}
         onUpdateSession={onUpdateSession}
         onClearSessionMessages={onClearSessionMessages}
         onOpenTokenAnalytics={() => setTokenAnalyticsOpen(true)}
+        onExportMarkdown={handleExportMarkdown}
         onDownloadChatDebug={handleDownloadChatDebug}
         isDownloadingChatDebug={debugExportBusy}
         onOpenAnalyticsTab={onOpenAnalyticsTab}
         branding={branding}
       />
+
+      {(liveMemoryHits.length > 0 || liveMemoryProbeSummary) && (
+        <div
+          role="status"
+          data-testid="live-memory-recall"
+          className="mobile-chat-banner px-4 sm:px-6 py-2 bg-zinc-900/90 border-b border-zinc-800 text-xs text-zinc-300"
+        >
+          {liveMemoryProbeSummary
+            ? `Memory search: ${liveMemoryHits.length} hit(s) from ${liveMemoryProbeSummary.totalRecordsScanned} records`
+            : `Memory search: ${liveMemoryHits.length} hit(s)`}
+          {liveMemoryHits[0]?.title ? ` · ${liveMemoryHits[0].title}` : ''}
+        </div>
+      )}
 
       {liveMemoryCandidate && (
         <div className="mobile-chat-banner px-4 sm:px-6 py-2 bg-zinc-900/90 border-b border-zinc-800 flex items-center justify-between gap-3 text-xs">
@@ -430,11 +319,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
         }`}
       >
         {messages.length === 0 && !isStreaming ? (
-          <div className="h-full flex flex-col items-center justify-center text-center p-6 max-w-xl mx-auto space-y-4">
+          <div className="min-h-full flex flex-col items-center justify-center text-center p-6 max-w-xl mx-auto space-y-4">
             <img
               src={LLMCP_MARK_ASSET_PATH}
               alt={CHAT_EMPTY_STATE_TEXT.logoAlt}
-              className="h-24 w-24 rounded-xl border border-zinc-800/90 object-contain"
+              className="h-20 w-20 sm:h-28 sm:w-28 rounded-2xl border border-zinc-800/90 object-cover shadow-[0_0_24px_rgba(242,114,97,0.25)]"
             />
             <div className="space-y-2">
               <h2 className="text-lg font-heading font-semibold tracking-tight text-zinc-100">{session.title}</h2>
@@ -497,6 +386,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
             onEditMessage={onEditMessage}
             onForkSession={onForkSession}
             onRegenerateLastResponse={onRegenerateLastResponse}
+            onContinueGeneration={onContinueGeneration}
             onSaveMemoryCandidate={onSaveMemoryCandidate}
             onStartEditingMsg={handleStartEditingMsg}
             onVerifyWithWeb={session.webSearchEnabled === true ? onVerifyWithWeb : undefined}
@@ -530,35 +420,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
         )}
       </div>
 
-      <ChatComposer
+      <ChatTurnComposer
+        key={session.id}
+        sessionId={session.id}
+        messages={messages}
         inputPrompt={inputPrompt}
         onChangePrompt={(value) => { draftRevision.current++; setInputPrompt(value); }}
-        onSubmitPrompt={(event) => {
-          event.preventDefault();
-          if (!inputPrompt.trim() || isStreaming || busyInOtherChat || preparingSessionRef.current === session.id) return;
-          const revision = draftRevision.current;
-          const sessionId = session.id;
-          const submission = {};
-          submittingRef.current = submission;
-          preparingSessionRef.current = sessionId;
-          setPreparingSessionId(sessionId);
-          setSubmitError('');
-          const release = () => {
-            if (submittingRef.current === submission) {
-              submittingRef.current = null;
-              preparingSessionRef.current = null;
-              setPreparingSessionId(null);
-            }
-          };
-          void submitChatDraft(inputPrompt, onSendMessage, () => {
-            if (draftRevision.current === revision && activeSessionRef.current === sessionId) {
-              onDraftChange(sessionId, '', inputPrompt);
-            }
-            release();
-          }, { sessionId, messages, save: onSaveMemoryCandidate }).catch((error: unknown) => {
-            setSubmitError(error instanceof Error ? error.message : 'Failed to send message.');
-          }).finally(release);
-        }}
+        onDraftChange={onDraftChange}
+        onSendMessage={onSendMessage}
+        onSaveMemoryCandidate={onSaveMemoryCandidate}
         onStopStreaming={onStopStreaming}
         isStreaming={isStreaming}
         busyInOtherChat={busyInOtherChat}
@@ -566,6 +436,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
         sessionUsedTokens={contextWindowUsage.usedTokens}
         contextTrimmed={contextWindowUsage.trimmed}
         maxContextTokens={maxContextTokens}
+        draftRevision={draftRevision}
+        activeSessionRef={activeSessionRef}
+        submittingRef={submittingRef}
+        preparingSessionRef={preparingSessionRef}
+        setPreparingSessionId={setPreparingSessionId}
+        setSubmitError={setSubmitError}
+        visionReady={(providers[0]?.models || []).some((model) =>
+          model.id === (session.modelId || activeModelId) && model.visionReady === true
+        )}
       />
       {submitError && <p role="alert" className="px-4 text-xs text-rose-600">{submitError}</p>}
       {debugExportError && <p role="alert" className="px-4 pb-2 text-xs text-rose-600">{debugExportError}</p>}

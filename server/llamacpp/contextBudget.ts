@@ -1,5 +1,6 @@
-import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { GENERATION_DEFAULTS, VISION_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { estimateTokenCount } from '../../src/utils/tokens';
+import { isChatImageId } from '../../src/utils/chatImages';
 import { removeOldestConversationTurn } from '../../src/utils/promptAndMutations';
 
 export interface BudgetedChatMessage {
@@ -35,8 +36,13 @@ export function fitConversationToContext(
   );
   const safetyReserve = GENERATION_DEFAULTS.safetyReserveTokens;
   const minimumGenerationTokens = Math.min(GENERATION_DEFAULTS.minGenerationTokens, generationTokens);
-  const historyTokenCount = () => activeMessages.reduce((sum, message) =>
-    sum + scaledTokens(estimateTokenCount(JSON.stringify(message))), 0);
+  const historyTokenCount = () => activeMessages.reduce((sum, message) => {
+    const imageCount = Array.isArray(message.imageIds) ? message.imageIds.filter(isChatImageId).length : 0;
+    return sum + scaledTokens(
+      estimateTokenCount(JSON.stringify(message)) +
+      imageCount * VISION_DEFAULTS.imageTokenEstimate
+    );
+  }, 0);
   let prunedCount = 0;
   const pruneOldestTurn = () => {
     const retainedMessages = removeOldestConversationTurn(activeMessages, true);

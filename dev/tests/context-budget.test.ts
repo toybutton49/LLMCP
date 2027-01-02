@@ -114,6 +114,24 @@ test('context pressure pruning removes oldest history and keeps the latest user 
   assert.ok(fitted.usedTokens < 1024);
 });
 
+test('fitted context counts attached images as a fixed token cost', () => {
+  const textOnly = fitConversationToContext(
+    [{ role: 'user', content: 'what is in this picture?' }],
+    'system',
+    [],
+    64,
+    4096
+  );
+  const withImage = fitConversationToContext(
+    [{ role: 'user', content: 'what is in this picture?', imageIds: ['a'.repeat(32)] }],
+    'system',
+    [],
+    64,
+    4096
+  );
+  assert.ok(withImage.usedTokens >= textOnly.usedTokens + 768);
+});
+
 test('context budget failure is explicit when fixed prompt and response headroom cannot fit', () => {
   assert.throws(
     () => fitConversationToContext([{ role: 'user', content: 'question' }], 'system', [], 4096, 512),

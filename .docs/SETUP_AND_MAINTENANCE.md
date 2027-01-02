@@ -18,15 +18,20 @@ the [engineering rules](./STRICT_IP_RULES.md).
   `.msixbundle` and select **Install**. For other official builds, see
   <https://github.com/ggml-org/llama.cpp/blob/master/docs/install.md> or
   <https://github.com/ggml-org/llama.cpp/releases>. LLMCP attempts to start
-  or reuse `llama serve`; legacy `llama-server` and `llamacpp` executable
-  names remain supported.
+  `llama serve`; legacy `llama-server` and `llamacpp` executable
+  names remain supported. LLMCP starts its own router; if port 8080 is taken it
+  uses the next free loopback port. You do not need to stop another llama.cpp
+  process first.
 - **Models in `.\models\` by default**:
   - one chat GGUF (for example a Qwen or Gemma folder),
   - `nomic-embed-text-v1.5.Q8_0.gguf` for memory embeddings (runs on CPU),
+  - for vision, the matching `mmproj` GGUF in the same folder as the chat model,
   - optional: a complete `Kokoro-82M-v1.0-ONNX` folder for text-to-speech.
 
-The application does not download the model weights. A different model
-directory can be supplied with `LLMCP_MODELS_DIR`.
+Download GGUF weights from Hugging Face in **Settings > Model**, or copy the
+files into the models folder yourself. A different model directory can be
+supplied with `LLMCP_MODELS_DIR`. Optional gated repositories need
+`LLMCP_HF_TOKEN` or `HF_TOKEN`.
 
 ### Install
 
@@ -42,9 +47,10 @@ Verify the runtime from a new terminal with `llama version`.
 npm run dev
 ```
 
-Open the displayed URL (port `3000` by default) and select the chat model in
-**Settings > Model** and the Nomic model in **Settings > Memory**. The first
-reply can be slower while the chat model loads.
+Open [localhost:3000](http://localhost:3000). LLMCP selects an installed chat
+model and Nomic model when they are found. You can change them in
+**Settings > Model** and **Settings > Memory**. The first reply can be slower
+while the chat model loads.
 
 Useful flags and variables:
 
@@ -101,7 +107,7 @@ paths and clean up any additional fixtures they create.
 
 `npm run test:live` opts into `live-system.test.ts`, `memory-pipeline.test.ts`,
 and `tts-live.test.ts`. These require a running LLMCP server on port 3000, a
-ready llama.cpp router on port 8080, and local Nomic and Kokoro model weights.
+ready managed llama.cpp router, and local Nomic and Kokoro model weights.
 These tests contact existing services; the runner's paths do not isolate an
 already-running server. Use a deliberately isolated instance and workspace,
 not a production server. The separate `verify-nomic-windows.ts` script also
@@ -122,9 +128,9 @@ shared code in `src\utils` or `src\data`, stop and restart `npm run dev`.
    the base `LOCAL_DB_PATH`; it may differ from the database path in Settings.
    Treat the vector backup as sensitive plaintext.
 3. Keep backups outside the checkout: the user-data wipe scans it for
-   recognizable app data and exports. Retained records from deleted chats
-   exist only in the vector store, so a workspace snapshot alone cannot
-   recover them.
+   recognizable app data and exports. Deleted chats are forgotten from the
+   vector store, so a workspace snapshot or leftover vector backup is the
+   only way those conversation records could still exist.
 4. Importing can replace current chats and settings, so back up the current
    workspace first. Use the plain JSON import in
    **Settings > Data & Backups**. Imports synchronize existing vector sources

@@ -16,6 +16,7 @@ import { TraceStore } from './server/routes/traceStore';
 import { registerWebAndAgentToolRoutes } from './server-tools';
 import { registerWorkspaceRoutes } from './server/routes/workspaceRoutes';
 import { registerChatRoutes } from './server/routes/chatRoutes';
+import { registerChatImageRoutes } from './server/routes/chatImageRoutes';
 import { octoVectorDb } from './src/utils/memory/octoVectorDatabase';
 import { ensureLlamaRouter, stopManagedRouterAsync } from './server/llamacpp/llamaRouter';
 import { registerApiNotFound } from './server/config/apiNotFound';
@@ -226,6 +227,7 @@ async function initializeServer(
 
   // 3. Local Inference Streaming Chat Route & Local Kokoro-82M TTS Routes
   registerChatRoutes(app, getLocalDb, contextOffloadManager);
+  registerChatImageRoutes(app);
   registerTtsRoutes(app, getLocalDb);
   registerApiNotFound(app);
 

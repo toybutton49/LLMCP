@@ -40,12 +40,16 @@ test('a second UI server exits with a port 3000 conflict', { timeout: 30000 }, a
 
 test('running UI and llama serve a real application chat', { timeout: 180000 }, async () => {
   const ui = 'http://127.0.0.1:3000';
-  const llama = 'http://127.0.0.1:8080';
   const page = await fetch(ui, { signal: AbortSignal.timeout(10000) });
   assert.equal(page.status, 200);
   assert.ok(page.headers.get('content-type')?.includes('text/html'));
+  const routerResponse = await fetch(`${ui}/api/runtime/router`, { signal: AbortSignal.timeout(10000) });
+  assert.equal(routerResponse.status, 200);
+  const router = await routerResponse.json() as { baseUrl?: string; managed?: boolean };
+  const llama = typeof router.baseUrl === 'string' && router.baseUrl.trim() ? router.baseUrl.trim() : 'http://127.0.0.1:8080';
   const health = await fetch(`${llama}/health`, { signal: AbortSignal.timeout(10000) });
   assert.equal(health.status, 200);
+  assert.equal(router.managed, true, 'LLMCP must own the llama.cpp router used for live chat.');
 
   const statusResponse = await fetch(`${ui}/api/native/status`, { signal: AbortSignal.timeout(10000) });
   assert.equal(statusResponse.status, 200);

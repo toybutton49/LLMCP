@@ -12,19 +12,13 @@ import {
   startHuggingFaceDownload
 } from '../models/huggingFaceDownload';
 import { deleteManagedModelFile, listManagedLibraryFiles } from '../models/managedModelFiles';
+import { applyDefaultInstalledModels } from '../models/defaultInstalledModels';
 import { asyncRoute, isPlainObjectBody } from './routeHelpers';
 
 function applyDiscoveryAfterLibraryChange(localDb: LocalDatabaseSchema): void {
   const scan = scanLocalFilesystemModels();
   localDb.engineSettings.customGgufModels = scan.ggufModels;
-  const nomicModels = scan.embeddingModels.filter((id) => isNomicEmbeddingModel(id));
-  const currentEmbed = (localDb.memoryEmbeddingConfig.embeddingModel || '').trim();
-  if (!currentEmbed && nomicModels.length === 1) {
-    localDb.memoryEmbeddingConfig.embeddingModel = nomicModels[0];
-  }
-  if (!localDb.engineSettings.activeModelId && scan.ggufModels.length === 1) {
-    localDb.engineSettings.activeModelId = scan.ggufModels[0];
-  }
+  applyDefaultInstalledModels(localDb, scan.ggufModels, scan.embeddingModels);
   saveLocalDb(localDb);
 }
 

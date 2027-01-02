@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react';
-import { CHAT_NOTICES, GENERATION_DEFAULTS } from '../data/runtimeDefaults';
+import { CHAT_NOTICES, GENERATION_DEFAULTS, VISION_DEFAULTS } from '../data/runtimeDefaults';
 import { ToolInvocationResult } from '../utils/workspaceTypes';
 import { estimateTokenCount } from '../utils/tokens';
 import { orchestrator, type OrchestrateTurnResult } from '../orchestrators';
@@ -18,7 +18,15 @@ import { parseChatStreamEvent, readMemoryProbeRecord, recordMemoryProbeStage, re
 import type { MemoryProbeRecord } from '../data/seedData';
 import { formatAppError } from '../utils/appErrors';
 import { cleanToolEchoedAnswer } from './chatAnswerCleanup';
+import { resolveChatSessionModelId, resolveChatSessionTemperature } from './chatSessionParams';
+import { selectSendHistory, type ChatSendTurnOptions } from './chatTurnSend';
+import { createStreamingDisplayScheduler } from './chatStreamingDisplay';
+import { GENERATION_ENDED_EARLY_NOTE, GENERATION_STOPPED_NOTE } from '../utils/chatInterrupted';
+import { historyWithoutMessage, mergeContinueReply } from './chatContinueGeneration';
+import { readChatStreamFailure } from './chatStreamHttp';
 export { buildModelLifecyclePreview, normalizeModelTtlSeconds } from './modelLoadCommand';
+export { continueInterruptedTurn, CONTINUE_GENERATION_PROMPT } from './chatContinueGeneration';
+export { resolveChatSessionModelId, resolveChatSessionTemperature } from './chatSessionParams';
 
 export function useChatController({
   activeSession, activeMessages, setMessagesBySession, setSessions,
@@ -42,23 +50,20 @@ export function useChatController({
       abortController: AbortController,
       promptText: string,
       truncateBeforeMsgId?: string,
-      options?: { forceEnabledPluginIds?: string[]; forceWebGrounding?: boolean; onPrepared?: () => void }
+      options?: ChatSendTurnOptions
     ) => {
-      const trimmedPrompt = promptText.trim();
+      const turnImages = options?.images || [];
+      const trimmedPrompt = promptText.trim() || (turnImages.length > 0 ? VISION_DEFAULTS.defaultImagePrompt : '');
       const targetSessionId = activeSession.id;
       setStatusNotice(null);
       setLiveMemoryHits([]);
       setLiveMemoryProbeSummary(null);
       setLiveMemorySessionId(targetSessionId);
       const effectivePluginIds: string[] = activeSession.webSearchEnabled === true ? ['web_search'] : [];
-      let baseHistory = activeMessages;
-      if (truncateBeforeMsgId) {
-        const idx = activeMessages.findIndex((m) => m.id === truncateBeforeMsgId);
-        if (idx !== -1) baseHistory = activeMessages.slice(0, idx);
-      }
+      const baseHistory = selectSendHistory(activeMessages, truncateBeforeMsgId, options?.historyOverride);
 
-      const sessionModelId = activeModelId || activeSession.modelId;
-      const effectiveTemp = defaultTemperature ?? activeSession.temperature;
+      const sessionModelId = resolveChatSessionModelId(activeSession.modelId, activeModelId);
+      const effectiveTemp = resolveChatSessionTemperature(activeSession.temperature, defaultTemperature);
       const effectiveTtl = normalizeModelTtlSeconds(modelTtlSeconds);
       const lifecyclePreview = buildModelLifecyclePreview(sessionModelId, effectiveTtl);
       let turnPrep: OrchestrateTurnResult;
@@ -98,8 +103,12 @@ export function useChatController({
         return;
       }
       const effectivePrompt = turnPrep.resolvedPrompt || trimmedPrompt;
+      const continueAssistantId = options?.continueAssistantId;
+      const continuePrefix = options?.continuePrefix || '';
+      const continuing = Boolean(continueAssistantId);
       const userMessage = orchestrator.chatOrchestrator.createMessage({
-        sessionId: targetSessionId, role: 'user', content: trimmedPrompt, modelId: sessionModelId
+        sessionId: targetSessionId, role: 'user', content: trimmedPrompt, modelId: sessionModelId,
+        images: turnImages
       });
       const recordTraceTimeline = (
         type: string,
@@ -119,12 +128,17 @@ export function useChatController({
           resolvedPromptTokens: turnPrep.trace.tokenBreakdown.promptTokens
         }
       });
-      const updatedHistory = [...baseHistory, userMessage];
+      const updatedHistory = continuing && continueAssistantId
+        ? historyWithoutMessage(baseHistory, continueAssistantId)
+        : [...baseHistory, userMessage];
       setMessagesBySession((prev) => ({ ...prev, [targetSessionId]: updatedHistory }));
       options?.onPrepared?.();
 
-      const nextTitle = orchestrator.chatOrchestrator.deriveSessionTitle(activeSession.title, baseHistory.length, trimmedPrompt);
+      const nextTitle = continuing
+        ? activeSession.title
+        : orchestrator.chatOrchestrator.deriveSessionTitle(activeSession.title, baseHistory.length, trimmedPrompt);
       const shouldGenerateTitle =
+        !continuing &&
         baseHistory.length === 0 &&
         orchestrator.chatOrchestrator.isAutomaticSessionTitle(activeSession.title);
       let resolvedTitle = nextTitle;
@@ -136,16 +150,18 @@ export function useChatController({
 
       setIsStreaming(true);
       setStreamingSessionId(targetSessionId);
-      setStreamingText('');
+      setStreamingText(continuing ? continuePrefix : '');
       setStreamingStatus('Preparing chat request...');
       setLiveToolResults([]);
       setLiveMemoryProbes([]);
       setLiveMemoryHits(turnPrep.assembledContext.probedMemoryHits || []);
       setLiveMemoryProbeSummary(turnPrep.assembledContext.memoryProbeSummary || null);
-      const candidate = orchestrator.memoryOrchestrator.extractCandidate(trimmedPrompt, memories)?.candidate;
+      const candidate = continuing
+        ? null
+        : orchestrator.memoryOrchestrator.extractCandidate(trimmedPrompt, memories)?.candidate;
       setLiveMemoryCandidate(candidate ? { sessionId: targetSessionId, candidate } : null);
 
-      let partialStreamedText = '';
+      let partialStreamedText = continuing ? continuePrefix : '';
       let partialCitations = '';
       const streamStartedAt = Date.now();
       orchestrator.loggingOrchestrator.info(
@@ -155,7 +171,7 @@ export function useChatController({
       );
 
       try {
-        const contextPayload = buildChatContextPayload(turnPrep, baseHistory, userMessage.id);
+        const contextPayload = buildChatContextPayload(turnPrep, baseHistory, userMessage.id, turnImages);
         const structuredEnvelope = orchestrator.chatOrchestrator.buildProgrammaticPromptEnvelope({
           sessionId: targetSessionId,
           prompt: effectivePrompt,
@@ -184,7 +200,7 @@ export function useChatController({
         });
 
         if (!response.ok || !response.body) {
-          throw new Error(`Built-in server responded with status ${response.status}`);
+          throw new Error(await readChatStreamFailure(response));
         }
 
         const reader = response.body.getReader();
@@ -210,32 +226,12 @@ export function useChatController({
           recordTraceTimeline('phase', { phase, message });
           setStreamingStatus(message);
         };
-        const composeLiveDisplay = (thinking: string, content: string) =>
-          thinking.trim() ? `<think>\n${thinking.trim()}\n</think>\n\n${content}` : content;
-        let rafHandle: number | null = null;
-        let pendingDisplayUpdate = false;
-        const flushStreamingDisplay = () => {
-          rafHandle = null;
-          if (!pendingDisplayUpdate) return;
-          pendingDisplayUpdate = false;
-          setStreamingText(partialStreamedText);
+        const composeLiveDisplay = (thinking: string, content: string) => {
+          const visible = continuing ? mergeContinueReply(continuePrefix, content) : content;
+          return thinking.trim() ? `<think>\n${thinking.trim()}\n</think>\n\n${visible}` : visible;
         };
-        const scheduleStreamingDisplay = () => {
-          pendingDisplayUpdate = true;
-          if (rafHandle !== null) return;
-          if (typeof requestAnimationFrame === 'function') {
-            rafHandle = requestAnimationFrame(flushStreamingDisplay);
-          } else {
-            flushStreamingDisplay();
-          }
-        };
-        const cancelStreamingDisplaySchedule = () => {
-          if (rafHandle !== null && typeof cancelAnimationFrame === 'function') {
-            cancelAnimationFrame(rafHandle);
-          }
-          rafHandle = null;
-          pendingDisplayUpdate = false;
-        };
+        const { scheduleStreamingDisplay, cancelStreamingDisplaySchedule } =
+          createStreamingDisplayScheduler(setStreamingText, () => partialStreamedText);
 
         const processSseEvent = (evt: string) => {
           const parsed = parseChatStreamEvent(evt);
@@ -421,16 +417,18 @@ export function useChatController({
         recordTokenStreamingStage(turnPrep.trace, sessionModelId, finalTokens, finalLatency);
         orchestrator.recordTrace(turnPrep.trace);
 
+        const visibleReply = continuing ? mergeContinueReply(continuePrefix, cleanContent) : cleanContent;
         const assistantMsg = orchestrator.chatOrchestrator.createMessage({
-          sessionId: targetSessionId, role: 'assistant', content: cleanContent,
+          sessionId: targetSessionId, role: 'assistant', content: visibleReply,
           reasoningContent, modelId: sessionModelId, citationsSummary: finalCitations || 'Built-in server',
           latencyMs: finalLatency, generationMs, tokenCount: finalTokens,
-          visibleTokenCount: estimateTokenCount(cleanContent),
+          visibleTokenCount: estimateTokenCount(visibleReply),
           reasoningTokenCount: estimateTokenCount(reasoningContent || ''),
           toolInvocations: collectedTools.length > 0 ? collectedTools : undefined,
           truncated: responseTruncated, reasoningTruncated: responseReasoningTruncated,
           memoryProbeCount, memoryProbes
         });
+        if (continuing && continueAssistantId) assistantMsg.id = continueAssistantId;
 
         orchestrator.loggingOrchestrator.info(
           'inference',
@@ -477,16 +475,20 @@ export function useChatController({
         const interruptedText = extractedPartial.cleanContent || extractedPartial.reasoningContent || '';
         if (isAbort || interruptedText) {
           const interruptionNote = isAbort
-            ? '*[Generation stopped by operator]*'
-            : '*[Generation ended early. The partial reply was preserved. Retry or continue to finish it.]*';
+            ? GENERATION_STOPPED_NOTE
+            : GENERATION_ENDED_EARLY_NOTE;
+          const stoppedBody = continuing
+            ? (cleanAbortedBody || continuePrefix)
+            : cleanAbortedBody;
           const stoppedMessage = orchestrator.chatOrchestrator.createMessage({
             sessionId: targetSessionId, role: 'assistant',
-            content: `${cleanAbortedBody ? `${cleanAbortedBody}\n\n` : ''}${interruptionNote}`,
+            content: `${stoppedBody ? `${stoppedBody}\n\n` : ''}${interruptionNote}`,
             reasoningContent: extractedPartial.reasoningContent, modelId: sessionModelId,
             citationsSummary: partialCitations || 'Stopped by Operator',
             tokenCount: estimateTokenCount(partialStreamedText || 'stopped'),
             latencyMs: Math.max(10, Date.now() - streamStartedAt)
           });
+          if (continuing && continueAssistantId) stoppedMessage.id = continueAssistantId;
           setMessagesBySession((prev) =>
             targetSessionId in prev ? { ...prev, [targetSessionId]: [...updatedHistory, stoppedMessage] } : prev
           );
@@ -514,9 +516,9 @@ export function useChatController({
     async (
       promptText: string,
       truncateBeforeMsgId?: string,
-      options?: { forceEnabledPluginIds?: string[]; forceWebGrounding?: boolean; onPrepared?: () => void }
+      options?: ChatSendTurnOptions
     ) => {
-      if (!promptText.trim()) return;
+      if (!promptText.trim() && !(options?.images && options.images.length > 0)) return;
       const targetSessionId = activeSession.id;
       if (streamAbortRef.current && turnOwnerSessionIdRef.current && turnOwnerSessionIdRef.current !== targetSessionId) {
         setStatusNotice('Octopus is still answering in another chat. Wait for it to finish, or press Stop there, before sending here.', 'warning');
@@ -543,6 +545,7 @@ export function useChatController({
 
   const {
     handleRegenerateLastResponse,
+    handleContinueGeneration,
     handleForkSession,
     handleDeleteMessage,
     handleEditMessage,
@@ -585,6 +588,7 @@ export function useChatController({
     handleVerifyWithWeb,
     handleStopStreaming,
     handleRegenerateLastResponse,
+    handleContinueGeneration,
     handleForkSession,
     handleDeleteMessage,
     handleEditMessage,

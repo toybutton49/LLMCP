@@ -1,12 +1,10 @@
 // Runtime environment configuration backed by process environment and centralized defaults.
 import fs from 'fs';
 import net from 'node:net';
-import os from 'node:os';
 import path from 'path';
 import {
   AUXILIARY_SERVER_DEFAULTS,
   GENERATION_DEFAULTS,
-  GGUF_SCAN_DEFAULTS,
   MEMORY_PROBE_DEFAULTS,
   RUNTIME_DEFAULTS,
   TELEMETRY_DEFAULTS,
@@ -96,12 +94,6 @@ export function ensureModelsDirectory(): string {
     fs.mkdirSync(targetDir, { recursive: true });
   }
   return targetDir;
-}
-
-/** Home directory used only to resolve well-known local GGUF library folders. */
-export function resolveGgufLibraryHome(): string {
-  const override = process.env[GGUF_SCAN_DEFAULTS.libraryHomeEnv]?.trim();
-  return override ? path.resolve(override) : os.homedir();
 }
 
 function formatModelsDirLabel(): string {
@@ -279,5 +271,8 @@ export const APP_ENV = {
       0,
       TTS_DEFAULTS.maxIdleTtlSeconds
     );
+  },
+  get huggingFaceToken(): string {
+    return (process.env.LLMCP_HF_TOKEN || process.env.HF_TOKEN || '').trim();
   }
 };

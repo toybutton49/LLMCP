@@ -17,24 +17,28 @@ export const RUNTIME_DEFAULTS = {
   maxWorkspacePayloadBytes: 64 * 1024 * 1024
 } as const;
 
-// Local GGUF discovery stays inside explicit roots. Nested publisher/repo layouts need depth 4.
+// Local GGUF discovery stays inside the LLMCP models folder. Nested publisher/repo layouts need depth 4.
 export const GGUF_SCAN_DEFAULTS = {
-  maxDepth: 4,
-  maxExtraRoots: 16,
-  maxRootPathChars: 500,
-  libraryHomeEnv: 'LLMCP_GGUF_LIBRARY_HOME',
-  wellKnownRelativeRoots: [
-    ['.lmstudio', 'models'],
-    ['.lmstudio', 'hub', 'models'],
-    ['.cache', 'lm-studio', 'models'],
-    ['.cache', 'lm-studio']
-  ]
+  maxDepth: 4
 } as const;
 
 export const GGUF_SCAN_COPY = {
-  locationsLabel: 'the configured models folder and additional local folders that exist',
+  locationsLabel: 'the LLMCP models folder',
   scanAction: 'Scan local GGUF folders',
   refreshAction: 'Refresh local models'
+} as const;
+
+// Vision stays bounded for 8 GB VRAM: projector on CPU, one resized image, capped image tokens.
+export const VISION_DEFAULTS = {
+  maxImagesPerTurn: 1,
+  maxUploadBytes: 6 * 1024 * 1024,
+  maxEdgePx: 1280,
+  jpegQuality: 85,
+  imageTokenEstimate: 768,
+  imageMaxTokens: 768,
+  mmprojOffload: false,
+  defaultImagePrompt: 'Describe this image.',
+  imageIdChars: 32
 } as const;
 
 export const GENERATION_DEFAULTS = {
@@ -91,7 +95,13 @@ export const HARDWARE_DEFAULTS = {
   threads: 8,
   minThreads: 1,
   maxThreads: 64,
-  routerMaxLoadedModels: 1
+  routerMaxLoadedModels: 1,
+  routerProbeTimeoutMs: 3000,
+  routerStartupTimeoutMs: 30000,
+  routerDiscoveryTimeoutMs: 15000,
+  routerLoadTimeoutMs: 180000,
+  routerUnloadTimeoutMs: 60000,
+  routerFallbackPortAttempts: 20
 } as const;
 
 export const MEMORY_EMBEDDING_DEFAULTS = {
@@ -178,11 +188,25 @@ export const TELEMETRY_DEFAULTS = {
   routerPollIntervalMs: 5000
 } as const;
 
+// Evicted chat turns are compacted into a bounded extractive summary. The chat model is not called.
+export const CONTEXT_SUMMARY_DEFAULTS = {
+  maxSummaryChars: 1800,
+  minSummaryChars: 160,
+  userTurnWeight: 3,
+  assistantTurnWeight: 1,
+  minUserTurnChars: 96,
+  maxUserTurnChars: 420,
+  minAssistantTurnChars: 40,
+  maxAssistantTurnChars: 140,
+  ellipsis: ' ... '
+} as const;
+
 export const AUXILIARY_SERVER_DEFAULTS = {
   maxCpuThreads: 8,
   httpThreads: 2,
   embeddingContextSize: 8192,
-  embeddingIdleMs: 0,
+  // Keep the CPU Nomic server warm between chat turns so each reply does not pay a reload.
+  embeddingIdleMs: 120000,
   startupTimeoutMs: 90000,
   requestTimeoutMs: 300000,
   maxResponseBytes: 4 * 1024 * 1024,
@@ -258,4 +282,19 @@ export const CHAT_TITLE_DEFAULTS = {
 export const CHAT_NOTICES = {
   responseTokenLimitReached:
     'The response reached the Maximum Response Tokens limit and was cut off. Raise the limit in Settings for longer answers.'
+} as const;
+
+// Hugging Face is used only to search and download local GGUF weights. Inference stays on llama.cpp.
+export const HUGGINGFACE_DEFAULTS = {
+  apiOrigin: 'https://huggingface.co',
+  searchLimit: 20,
+  maxSearchQueryChars: 120,
+  maxRepoIdChars: 200,
+  maxFilePathChars: 240,
+  maxRevisionChars: 80,
+  catalogTimeoutMs: 20_000,
+  maxRedirects: 8,
+  recommendedMemoryRepoId: 'nomic-ai/nomic-embed-text-v1.5-GGUF',
+  recommendedMemoryFileName: 'nomic-embed-text-v1.5.Q8_0.gguf',
+  recommendedMemoryRevision: 'main'
 } as const;

@@ -6,6 +6,7 @@ import { buildReferenceMemoryFromReply } from '../../utils/promptAndMutations';
 import { orchestrator } from '../../orchestrators';
 import { StructuredJsonMessage } from './StructuredJsonMessage';
 import type { TtsChunkProgress, TtsPlaybackStatus } from '../../hooks/useTtsPlayer';
+import { isInterruptedAssistantMessage } from '../../utils/chatInterrupted';
 
 interface ChatMessageListProps {
   messages: WorkspaceMessage[];
@@ -22,6 +23,7 @@ interface ChatMessageListProps {
   onSaveMemoryCandidate: (candidate: Omit<MemoryFactInput, 'id'>) => void;
   onStartEditingMsg: (msg: WorkspaceMessage, editedContent?: string) => void;
   onVerifyWithWeb?: (claimOrPrompt: string) => void;
+  onContinueGeneration?: () => void;
   ttsActiveMessageId?: string | null;
   ttsStatus?: TtsPlaybackStatus;
   ttsErrorMessage?: string | null;
@@ -45,6 +47,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   onSaveMemoryCandidate,
   onStartEditingMsg,
   onVerifyWithWeb,
+  onContinueGeneration,
   ttsActiveMessageId = null,
   ttsStatus = 'idle',
   ttsErrorMessage = null,
@@ -166,6 +169,11 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
       {resolvedMessages.map((resolvedMsg, idx) => {
         const isUser = resolvedMsg.role === 'user';
         const isLastAssistant = !isUser && idx === resolvedMessages.length - 1;
+        const canContinue =
+          isLastAssistant &&
+          !isStreaming &&
+          Boolean(onContinueGeneration) &&
+          isInterruptedAssistantMessage(resolvedMsg);
 
         return (
           <StructuredJsonMessage
@@ -179,6 +187,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
             onFork={handleItemFork}
             onDelete={handleItemDelete}
             onVerifyWithWeb={onVerifyWithWeb}
+            onContinueGeneration={canContinue ? onContinueGeneration : undefined}
             ttsStatus={ttsActiveMessageId === resolvedMsg.id ? ttsStatus : 'idle'}
             ttsErrorMessage={ttsActiveMessageId === resolvedMsg.id ? ttsErrorMessage : null}
             ttsChunkProgress={ttsActiveMessageId === resolvedMsg.id ? ttsChunkProgress : null}

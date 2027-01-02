@@ -45,12 +45,35 @@ export function isConversationSourceActive(sourceKey: string, activeKeys: Readon
   return activeKeys.has(chunkMarker < 0 ? sourceKey : sourceKey.slice(0, chunkMarker));
 }
 
+export function conversationSessionIdFromRecord(
+  record: Pick<VectorDbRecord, 'sessionId' | 'sourceKey'>
+): string | undefined {
+  if (typeof record.sessionId === 'string' && record.sessionId) return record.sessionId;
+  const sourceKey = record.sourceKey;
+  const prefix = sourceKey.startsWith('turn:') ? 'turn:' : sourceKey.startsWith('tool:') ? 'tool:' : '';
+  if (!prefix) return undefined;
+  const rest = sourceKey.slice(prefix.length);
+  const colon = rest.indexOf(':');
+  return colon < 0 ? rest : rest.slice(0, colon);
+}
+
+export function conversationChatStillPresent(
+  record: Pick<VectorDbRecord, 'sessionId' | 'sourceKey'>,
+  params: {
+    sessions?: Array<{ id: string }>;
+    messagesBySession?: Record<string, unknown>;
+  }
+): boolean {
+  const sessionId = conversationSessionIdFromRecord(record);
+  if (!sessionId) return false;
+  if (params.messagesBySession && Object.prototype.hasOwnProperty.call(params.messagesBySession, sessionId)) {
+    return true;
+  }
+  return Boolean(params.sessions?.some((session) => session.id === sessionId));
+}
+
 export function filterSupersededConversationChunks(records: VectorDbRecord[]): VectorDbRecord[] {
-  const currentSources = new Set(records
-    .filter((record) => record.recordType === 'conversation_turn' && record.sourceActive)
-    .map((record) => record.sourceKey));
-  return records.filter((record) => record.recordType !== 'conversation_turn' ||
-    record.sourceActive !== false || !isConversationSourceActive(record.sourceKey, currentSources));
+  return records.filter((record) => record.recordType !== 'conversation_turn' || record.sourceActive);
 }
 
 export function resolveOriginRole(

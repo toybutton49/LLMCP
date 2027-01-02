@@ -87,9 +87,8 @@ export async function persistGlobalModelSettings(
     repeatPenalty: settings.repeatPenalty ?? repeatPenaltyFallback ?? GENERATION_DEFAULTS.repeatPenalty
   });
 
-  const endpointText = settings.llamaCppEndpoint || DEFAULT_LLAMA_CPP_BASE_URL;
   return hardwareChanged && status?.running && !status.managedByLlmcp
-    ? `Settings saved, but LLMCP's built-in server did not apply them. Stop the external process using ${endpointText} and retry to apply these settings.`
+    ? `Settings saved, but LLMCP's built-in server did not apply them. Retry from Settings after LLMCP starts its own local server.`
     : hardwareChanged && runtimeApplied
       ? reloadedModelId
         ? `Global GPU and context settings saved and applied. ${reloadedModelId} is loaded; selected chat model: ${targetModelId}.`

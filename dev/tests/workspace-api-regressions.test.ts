@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-test('workspace reset clears chats and detaches archived vectors in an isolated workspace', (t) => {
+test('workspace reset clears chats and forgets their conversation vectors in an isolated workspace', (t) => {
   const root = process.cwd();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'llmcp-workspace-api-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));

@@ -18,6 +18,7 @@ import {
 } from '../../utils/sourceVerification';
 import { OctopusIcon } from '../layout/OctopusIcon';
 import { MemoryProbeChip } from './MemoryProbeChip';
+import { stripInterruptionNote } from '../../utils/chatInterrupted';
 
 interface SourceVerificationDrawerProps {
   message: WorkspaceMessage;
@@ -27,6 +28,8 @@ interface SourceVerificationDrawerProps {
   showReasoning?: boolean;
   reasoningStreaming?: boolean;
   onVerifyWithWeb?: (claimOrPrompt: string) => void;
+  /** Clean assistant reply used as the web verification claim. */
+  verifyClaim?: string;
 }
 
 export function summarizeWebSearchActivity(queries: string[], toolCount: number): string {
@@ -48,7 +51,9 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
   isStreaming = false,
   reasoningContent,
   showReasoning = false,
-  reasoningStreaming = false
+  reasoningStreaming = false,
+  onVerifyWithWeb,
+  verifyClaim
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [reasoningOpen, setReasoningOpen] = useState(isStreaming);
@@ -65,16 +70,29 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
   const memoryProbes = message.memoryProbes || [];
   const showGroundingPill = webTools.length === 0 && !isStreaming;
   const hasDetails = analysis.sources.length > 0 || tools.length > 0;
+  const verifyText = stripInterruptionNote(verifyClaim || message.content || '');
+  const showVerifyWithWeb =
+    Boolean(onVerifyWithWeb) &&
+    !isStreaming &&
+    message.role === 'assistant' &&
+    verifyText.length > 0;
   if (
     !showReasoning &&
     webTools.length === 0 &&
     memoryProbes.length === 0 &&
     otherTools.length === 0 &&
-    !hasDetails
+    !hasDetails &&
+    !showVerifyWithWeb
   ) {
     return null;
   }
-  if (!showReasoning && webTools.length === 0 && memoryProbes.length === 0 && otherTools.length === 0 && isStreaming) {
+  if (
+    !showReasoning &&
+    webTools.length === 0 &&
+    memoryProbes.length === 0 &&
+    otherTools.length === 0 &&
+    isStreaming
+  ) {
     return null;
   }
 
@@ -169,6 +187,19 @@ export const SourceVerificationDrawer: React.FC<SourceVerificationDrawerProps> =
                 <span className="opacity-75 tabular-nums">· {CHAT_ACTIVITY_TEXT.webSources(analysis.citationCount)}</span>
               )}
             </span>
+          )}
+
+          {showVerifyWithWeb && onVerifyWithWeb && (
+            <button
+              type="button"
+              data-testid="verify-with-web-btn"
+              title={CHAT_ACTIVITY_TEXT.verifyWithWebTitle}
+              onClick={() => onVerifyWithWeb(verifyText)}
+              className={`${chip} font-medium cursor-pointer bg-accent/10 text-zinc-700 dark:text-zinc-300 border-accent/25 hover:bg-accent/15 hover:border-accent/40`}
+            >
+              <Globe className="w-3.5 h-3.5 shrink-0 text-accent" />
+              <span>{CHAT_ACTIVITY_TEXT.verifyWithWeb}</span>
+            </button>
           )}
         </div>
 

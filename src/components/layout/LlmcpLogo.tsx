@@ -66,14 +66,14 @@ export const LlmcpLogo: React.FC<LlmcpLogoProps> = ({
         </div>
       ) : (
         <div
-          className={`${markDimensions} relative flex items-center justify-center rounded-lg border border-zinc-800/90 bg-[#0d0f17] overflow-hidden shrink-0`}
+          className={`${markDimensions} relative flex items-center justify-center rounded-xl border border-zinc-800/90 bg-black overflow-hidden shrink-0 shadow-[0_0_12px_rgba(242,114,97,0.28)]`}
           title="LLMCP"
         >
           <img
             src={LLMCP_OCTOPUS_JPG_PATH}
             alt="LLMCP Octopus Logo"
             data-testid="llmcp-mark-img"
-            className="w-full h-full object-contain"
+            className="w-full h-full object-cover"
           />
         </div>
       )}

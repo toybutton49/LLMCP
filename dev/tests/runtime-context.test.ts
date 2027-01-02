@@ -169,7 +169,7 @@ test('router routes expose status and an explicit retry result', async () => {
     error: 'binary missing',
     code: 'LLAMA_ROUTER_UNAVAILABLE',
     feature: 'Built-in inference server',
-    action: 'Check that port 8080 is available, then retry the built-in server startup.'
+    action: 'Retry built-in server startup. LLMCP starts its own local server and uses the next free loopback port when needed.'
   });
 
   retryError = null;

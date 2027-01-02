@@ -21,17 +21,18 @@ Browser
           ▼
 Local Node server
   ├─ Chat route: model lifecycle, SSE, built-in tool loop
-  ├─ llama.cpp router (startup or reuse attempted at server startup, loopback)
+  ├─ llama.cpp router (LLMCP starts its own loopback router at server startup)
   │    └─ Main chat model loaded on a chat turn or manual request
   ├─ Temporary CPU llama.cpp server for Nomic memory embeddings
   ├─ Local JSON/vector storage, Kokoro worker, and diagnostics
   └─ Optional web search and page requests
 ```
 
-The server attempts to start or reuse a loopback router at startup. Discovery
-of models does not load them, and refreshing the browser does not load the
-chat model. Model settings can request GPU offload, but CPU inference is
-possible and placement depends on the local llama.cpp build and hardware.
+The server starts its own loopback router at startup and does not reuse a
+foreign llama.cpp process. Discovery of models does not load them, and
+refreshing the browser does not load the chat model. Model settings can
+request GPU offload, but CPU inference is possible and placement depends on
+the local llama.cpp build and hardware.
 
 <a id="2-chat-turn-and-auxiliary-model-behavior"></a>
 
@@ -41,7 +42,10 @@ possible and placement depends on the local llama.cpp build and hardware.
    applies the directive budget, and assembles a versioned prompt envelope.
 2. `POST /api/chat/stream` validates the request, loads or reuses the selected
    chat model, fits history to the available context, and streams inference
-   over SSE. Reasoning and response budgets are passed to llama.cpp.
+   over SSE. Each chat can override the global model and temperature. Attached
+   chat images are stored locally, counted as a fixed token cost, and hydrated
+   for llama.cpp only after context fitting. Reasoning and response budgets are
+   passed to llama.cpp. A stopped reply can be continued from the partial text.
 3. Before inference, the server automatically probes persisted conversation
    memory when another chat or archived turns are available. The probe runs on
    the CPU Nomic embedder, excludes the current hot window, and injects bounded
@@ -88,8 +92,11 @@ reported rather than silently replaced by keyword-only retrieval.
 - `selectActiveWindowMessageIds` and `ContextOffloadManager` retain the
   recent window and queue older turns for CPU Nomic embedding, including turns
   outside the 39-message limit and turns evicted earlier for token overflow.
-  Active directives are also indexed in the background. Chat history remains
-  visible; offload does not unload the chat model or free its VRAM.
+  Evicted turns are compacted into a bounded extractive summary that keeps more
+  of the original user facts. Active directives are also indexed in the
+  background. Chat history remains visible; offload does not unload the chat
+  model or free its VRAM. The CPU Nomic server stays warm for 2 minutes by
+  default between embedding requests.
 - Prompt directives are ranked by importance and recency within a token
   budget. Overflow remains available through the memory tool. Search combines
   dense Nomic similarity, lexical relevance, importance, and origin weights.
@@ -107,12 +114,15 @@ reported rather than silently replaced by keyword-only retrieval.
   text** calls `POST /api/local-db/query` to inspect workspace records.
   **Memory > Instructions > Refresh Memory Search** rebuilds the searchable index
   and reports progress.
-- Records whose source chats or directives are deleted are retained in vector
-  storage rather than removed. A deleted chat's detached records can still be
-  retrieved; inactive directives remain stored but are excluded from active
-  directive retrieval. Syncing edited source text updates its existing record.
-  Re-indexing a reset vector store cannot reconstruct records whose source
-  chats were already deleted.
+- Deleting a chat, or a later sync after that chat is already gone, forgets
+  that chat's conversation-turn and tool records, including chunked records.
+  Those records leave the vector store and cannot be returned by Memory
+  search, `memory_probe`, or automatic recall. A workspace reset that clears
+  chats forgets those conversation records as well. Inactive directives that
+  still exist remain stored but are excluded from active directive retrieval,
+  and deleting a chat does not delete a saved directive. Other chats keep
+  their records and CUIDs. Syncing edited source text updates its existing
+  record.
 
 Document library, document retrieval, and scanned-text extraction features
 have been removed. Long-term recall comes from local memory.
@@ -203,10 +213,13 @@ The main handlers are registered by `server.ts` and `server/routes/`:
 | Method | Endpoints | Responsibility |
 | --- | --- | --- |
 | `POST` | `/api/chat/stream` | SSE inference, model-directed tools, and response streaming. |
+| `POST`, `GET` | `/api/chat/images`, `/api/chat/images/:id` | Store and read resized chat images for vision models. |
 | `GET` | `/api/runtime/status`, `/api/runtime/router` | Runtime telemetry and router readiness. |
 | `POST` | `/api/runtime/router/retry` | Retry router startup. |
 | `GET` | `/api/native/models`, `/api/native/status`, `/api/native/model-configs` | Model discovery, status, and saved configuration. |
 | `POST` | `/api/native/scan-gguf`, `/api/native/load`, `/api/native/unload`, `/api/native/model-configs` | Scan, load, unload, and configure models. |
+| `GET` | `/api/models/library`, `/api/models/downloads` | Installed GGUF files and Hugging Face download status. |
+| `POST` | `/api/models/huggingface/search`, `/api/models/huggingface/files`, `/api/models/huggingface/download`, `/api/models/downloads/cancel`, `/api/models/library/refresh`, `/api/models/library/delete` | Search, download, cancel, refresh, and delete managed GGUF files. |
 | `POST` | `/api/engine/ttl` | Set the application-managed model idle timeout. |
 | `POST` | `/api/memory/probe`, `/api/memory/sync`, `/api/memory/similar-directives` | Semantic probe, vector sync, and directive duplicate checks. |
 | `GET`, `POST` | `/api/memory/reindex` | Re-index progress and start. |
@@ -226,8 +239,9 @@ middleware normally admits loopback, private LAN, and Tailscale clients and
 validates Host and API Origin headers. A `*.run.app` Host exception bypasses
 the remote-IP check, so this policy is not a guarantee of local-only access.
 Bind the UI to `127.0.0.1` when local-only access is required. The managed
-llama.cpp router is loopback-only. Web search deliberately contacts external
-providers and pages; it is not part of local inference.
+llama.cpp router is loopback-only. Hugging Face search and GGUF downloads
+contact huggingface.co and its HTTPS file hosts. Web search deliberately
+contacts external providers and pages; it is not part of local inference.
 
 ## Diagnostics
 

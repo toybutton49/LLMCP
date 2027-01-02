@@ -43,7 +43,7 @@ test('Delete Confirmation Modal: Integrated into active application delete and c
     {
       fileRelPath: 'src/components/layout/Sidebar.tsx',
       titleKeyword: 'Delete Conversation?',
-      descriptionKeyword: 'Are you sure you want to delete this conversation?'
+      descriptionKeyword: 'its conversation memory is forgotten so it can no longer be searched or recalled'
     },
     {
       fileRelPath: 'src/components/chat/ChatMessageList.tsx',

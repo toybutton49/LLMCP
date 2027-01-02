@@ -8,7 +8,7 @@ import { resolveDiscoveredGgufFilePath } from '../db/ggufScanRoots';
 export interface ManagedLibraryFile {
   fileName: string;
   modelId: string;
-  role: 'chat' | 'embedding' | 'other';
+  role: 'chat' | 'embedding' | 'projector' | 'other';
   sizeBytes: number;
   quantization: string;
   managed: boolean;
@@ -41,6 +41,7 @@ export function listManagedLibraryFiles(): ManagedLibraryFile[] {
   };
   for (const file of scan.ggufFiles) push(file, 'chat');
   for (const file of scan.embeddingFiles) push(file, 'embedding');
+  for (const file of scan.projectorFiles) push(file, 'projector');
   files.sort((left, right) => left.fileName.localeCompare(right.fileName));
   return files;
 }
@@ -52,7 +53,7 @@ export function findManagedModelFile(fileName: string): { fileName: string; full
   const match = listManagedLibraryFiles().find((file) => file.fileName === clean && file.managed);
   if (!match) return null;
   const scan = scanLocalFilesystemModels();
-  const discovered = [...scan.ggufFiles, ...scan.embeddingFiles].find((file) => file.fileName === clean);
+  const discovered = [...scan.ggufFiles, ...scan.embeddingFiles, ...scan.projectorFiles].find((file) => file.fileName === clean);
   if (!discovered) return null;
   const fullPath = resolveDiscoveredGgufFilePath(discovered);
   if (!isInsideDirectory(modelsDir, fullPath) || !fs.existsSync(fullPath)) return null;
@@ -62,7 +63,7 @@ export function findManagedModelFile(fileName: string): { fileName: string; full
 export function deleteManagedModelFile(fileName: string): { fileName: string; modelId: string } {
   const match = findManagedModelFile(fileName);
   if (!match) {
-    throw new Error('Only models downloaded into the LLMCP models folder can be deleted here. Library folders stay under your file manager.');
+    throw new Error('Only models stored in the LLMCP models folder can be deleted here.');
   }
   fs.unlinkSync(match.fullPath);
   const parent = path.dirname(match.fullPath);

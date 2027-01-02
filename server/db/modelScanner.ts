@@ -4,7 +4,7 @@ import path from 'path';
 import { GGUF_SCAN_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { deduplicateExactModelIds, isAuxiliaryOrEmbeddingModel, isEmbeddingModelId, isNomicEmbeddingModel } from '../../src/utils/modelIdResolver';
 import { APP_ENV } from '../config/env';
-import { assertNotLfsPointer, classifyGgufRole, readGgufMetadata } from './ggufMetadata';
+import { assertNotLfsPointer, classifyGgufRole, isGgufFileBusy, readGgufMetadata } from './ggufMetadata';
 import {
   describeGgufScanLocations,
   listGgufScanRoots,
@@ -40,6 +40,7 @@ export function scanLocalFilesystemModels(): {
   ggufFiles: DiscoveredGgufFile[];
   embeddingModels: string[];
   embeddingFiles: DiscoveredGgufFile[];
+  projectorFiles: DiscoveredGgufFile[];
   octoHeartModel: string | null;
   modelsDirectory: string;
   scannedFolders: string[];
@@ -52,6 +53,7 @@ export function scanLocalFilesystemModels(): {
   const nonChatIds: string[] = [];
   const ggufFiles: DiscoveredGgufFile[] = [];
   const embeddingFiles: DiscoveredGgufFile[] = [];
+  const projectorFiles: DiscoveredGgufFile[] = [];
   const rejectedFiles: Array<{ fileName: string; relativePath: string; error: string }> = [];
   const filenameCollisions: GgufFilenameCollision[] = [];
   const seenFileNames = new Map<string, string>();
@@ -105,7 +107,9 @@ export function scanLocalFilesystemModels(): {
             continue;
           }
           if (!fileStat.isFile()) continue;
-          if (!readGgufMetadata(realFile)) {
+          const metadata = readGgufMetadata(realFile);
+          const locked = !metadata && isGgufFileBusy(realFile) && fileStat.size > 64;
+          if (!metadata && !locked) {
             let error = 'Invalid or unreadable GGUF header. Restore the complete model weights and scan again.';
             try {
               assertNotLfsPointer(realFile);
@@ -141,9 +145,16 @@ export function scanLocalFilesystemModels(): {
           };
 
           // Filenames supplement valid GGUF metadata when it does not declare a role.
-          const role = classifyGgufRole(realFile);
+          const role = locked
+            ? (ent.name.toLowerCase().includes('mmproj')
+              ? 'projector'
+              : isEmbeddingModelId(baseFile) || isNomicEmbeddingModel(baseFile)
+                ? 'embedding'
+                : 'chat')
+            : classifyGgufRole(realFile);
           if (role === 'projector') {
             nonChatIds.push(baseFile);
+            projectorFiles.push(entryRecord);
           } else if (role === 'embedding') {
             nonChatIds.push(baseFile);
             embeddingFiles.push(entryRecord);
@@ -171,6 +182,7 @@ export function scanLocalFilesystemModels(): {
   for (const root of scanRoots) scanRoot(root);
 
   embeddingFiles.sort((a, b) => a.fileName.localeCompare(b.fileName));
+  projectorFiles.sort((a, b) => a.fileName.localeCompare(b.fileName));
 
   const deduped = deduplicateExactModelIds(rawDiskModels, () => false);
   const embeddingModels = embeddingFiles.map((f) => f.fileName);
@@ -184,6 +196,7 @@ export function scanLocalFilesystemModels(): {
     ggufFiles,
     embeddingModels,
     embeddingFiles,
+    projectorFiles,
     octoHeartModel: preferredHeart ? preferredHeart.fileName : null,
     modelsDirectory: APP_ENV.modelsDir,
     scannedFolders,

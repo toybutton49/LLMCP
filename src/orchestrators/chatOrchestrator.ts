@@ -1,7 +1,8 @@
 import { WorkspaceSession, WorkspaceMessage, INITIAL_SESSIONS } from '../data/seedData';
 import { estimateTokenCount } from '../utils/tokens';
 import { ReasoningEffortLevel } from '../utils/workspaceTypes';
-import { GENERATION_DEFAULTS } from '../data/runtimeDefaults';
+import { GENERATION_DEFAULTS, VISION_DEFAULTS } from '../data/runtimeDefaults';
+import { normalizeChatImageAttachments } from '../utils/chatImages';
 import {
   ProgrammaticPromptEnvelope,
   ProgrammaticResponseEnvelope,
@@ -38,6 +39,7 @@ export interface CreateMessageOptions {
   reasoningTruncated?: boolean;
   memoryProbeCount?: number;
   memoryProbes?: WorkspaceMessage['memoryProbes'];
+  images?: WorkspaceMessage['images'];
 }
 
 /**
@@ -341,7 +343,10 @@ export class ChatOrchestrator {
         options.citationsSummary || (options.role === 'user' ? 'User prompt' : 'llama.cpp'),
       latencyMs: options.latencyMs ?? 0,
       generationMs: options.generationMs,
-      tokenCount: options.tokenCount ?? estimateTokenCount(options.content),
+      tokenCount: options.tokenCount ?? (
+        estimateTokenCount(options.content) +
+        normalizeChatImageAttachments(options.images).length * VISION_DEFAULTS.imageTokenEstimate
+      ),
       ...(typeof options.visibleTokenCount === 'number'
         ? { visibleTokenCount: options.visibleTokenCount }
         : {}),
@@ -353,6 +358,9 @@ export class ChatOrchestrator {
       ...(options.reasoningTruncated ? { reasoningTruncated: true } : {}),
       ...(options.memoryProbeCount ? { memoryProbeCount: options.memoryProbeCount } : {}),
       ...(options.memoryProbes && options.memoryProbes.length > 0 ? { memoryProbes: options.memoryProbes } : {}),
+      ...(normalizeChatImageAttachments(options.images).length > 0
+        ? { images: normalizeChatImageAttachments(options.images) }
+        : {}),
       createdAt: new Date().toISOString()
     };
   }
@@ -372,7 +380,16 @@ export class ChatOrchestrator {
 
   public isAutomaticSessionTitle(title: string): boolean {
     const normalized = title.trim();
-    return normalized === 'New Chat' || /^Chat #\d+$/.test(normalized);
+    if (normalized === 'New Chat') return true;
+    const prefix = 'Chat #';
+    if (!normalized.startsWith(prefix)) return false;
+    const rest = normalized.slice(prefix.length);
+    if (!rest) return false;
+    for (let i = 0; i < rest.length; i += 1) {
+      const code = rest.charCodeAt(i);
+      if (code < 48 || code > 57) return false;
+    }
+    return true;
   }
 
   public buildProgrammaticPromptEnvelope(

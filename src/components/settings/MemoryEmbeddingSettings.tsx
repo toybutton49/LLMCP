@@ -97,7 +97,7 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
   const refreshEmbeddingDiscovery = useCallback(async (triggerScanPost = false) => {
     setIsScanningEmbeds(true);
     try {
-      const modelsRes = triggerScanPost
+      let modelsRes = triggerScanPost
         ? await fetch('/api/native/scan-gguf', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -105,7 +105,13 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
           })
         : await fetch('/api/native/models', { cache: 'no-store' });
       if (!modelsRes.ok) throw new Error(`Model discovery returned HTTP ${modelsRes.status}.`);
-      const modelsData = await modelsRes.json();
+      let modelsData = await modelsRes.json();
+      if (!triggerScanPost && (!Array.isArray(modelsData.embeddingFiles) || modelsData.embeddingFiles.length === 0)) {
+        await new Promise((resolve) => window.setTimeout(resolve, 500));
+        modelsRes = await fetch('/api/native/models', { cache: 'no-store' });
+        if (!modelsRes.ok) throw new Error(`Model discovery returned HTTP ${modelsRes.status}.`);
+        modelsData = await modelsRes.json();
+      }
       if (typeof modelsData?.modelsDirectory === 'string') {
         setModelsDirectory(modelsData.modelsDirectory);
       } else if (typeof modelsData?.scannedDir === 'string') {
@@ -234,6 +240,7 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
           <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300 space-y-1">
             <div>{embedStatus.error || `The selected memory model "${embeddingModel || '(none selected)'}" is missing or unavailable.`}</div>
             {embedStatus.action && <div className="text-rose-200/80">{embedStatus.action}</div>}
+            <div className="text-rose-200/80">Install the Nomic memory model from Settings, Model, Hugging Face model library.</div>
           </div>
         )}
 

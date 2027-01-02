@@ -23,7 +23,7 @@ export interface VectorDbRecord {
   embeddingHash?: string;
   embeddingNormalized?: boolean;
   importance?: number;
-  /** False once the source chat or memory is deleted or deactivated; the record itself is never removed. */
+  /** False for a deactivated directive that still exists. Deleted-chat turns are removed instead. */
   sourceActive: boolean;
   createdAt: string;
   updatedAt: string;

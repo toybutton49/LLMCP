@@ -10,6 +10,8 @@ import {
 } from '../utils/workspaceTypes';
 import { mutateMemoryItem } from '../utils/promptAndMutations';
 import { deduplicateModelIds, isNomicEmbeddingModel } from '../utils/modelIdResolver';
+import { pickDefaultChatModelId, pickDefaultNomicModelId } from '../utils/defaultModelSelection';
+import { formatGgufDisplayName } from '../components/settings/GgufAndHardwareSection';
 import { sanitizeLoopbackEndpoint } from '../utils/endpointSecurity';
 import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS, RUNTIME_DEFAULTS, TTS_DEFAULTS } from '../data/runtimeDefaults';
 import { WorkspaceTab } from '../components/layout/Sidebar';
@@ -26,7 +28,7 @@ import {
   applyHydratedEngineSettings,
   applyHydratedUiAndCollections
 } from './workspaceHydration';
-import { saveWorkspaceSettings, setKnownWorkspaceRevision, withBaseRevision, workspaceWriteQueue } from '../utils/workspaceRevision';
+import { queueWorkspaceWrite, saveWorkspaceSettings, setKnownWorkspaceRevision, withBaseRevision, workspaceWriteQueue } from '../utils/workspaceRevision';
 
 export { DEFAULT_MEMORY_EMBEDDING_CONFIG, DEFAULT_PROVIDERS };
 
@@ -125,9 +127,13 @@ export function useWorkspaceState() {
         const ids = deduplicateModelIds((provider.models || []).map((model) => model.id));
         return {
           ...provider,
-          models: ids.map((id) => ({
-            id, name: id, contextWindow: 'Installed Local Model', recommendedFor: provider.name
-          }))
+          models: ids.map((id) => {
+            const source = (provider.models || []).find((model) => model.id === id);
+            return {
+              id, name: formatGgufDisplayName({ id, name: id }), contextWindow: 'Installed Local Model', recommendedFor: provider.name,
+              visionReady: source?.visionReady === true
+            };
+          })
         };
       });
       setProviders(normalizedProviders);
@@ -136,20 +142,23 @@ export function useWorkspaceState() {
       const availableIds = (provider?.models || []).map((model) => model.id);
       if (availableIds.length > 0) {
         const serverModel = typeof data.activeModelId === 'string' ? data.activeModelId : '';
-        setActiveModelId((current) =>
-          reconcileProviderModelSelection([], current || serverModel, availableIds).activeModelId
-        );
+        setActiveModelId((current) => {
+          const reconciled = reconcileProviderModelSelection([], current || serverModel, availableIds).activeModelId;
+          return pickDefaultChatModelId(availableIds, reconciled || current || serverModel);
+        });
         setSessions((sessions) => reconcileProviderModelSelection(sessions, serverModel, availableIds).sessions);
       }
       const nomicModels = (Array.isArray(data.embeddingModels) ? data.embeddingModels : [])
         .filter((id) => isNomicEmbeddingModel(id));
-      const uniqueEmbedding = nomicModels.length === 1
-        ? nomicModels[0]
-        : (!Array.isArray(data.embeddingModels) && data.octoHeartModel ? data.octoHeartModel : null);
-      if (uniqueEmbedding) {
-        setMemoryEmbeddingConfig((prev) => prev.embeddingModel
-          ? prev
-          : { ...prev, embeddingModel: uniqueEmbedding });
+      if (nomicModels.length > 0 || (!Array.isArray(data.embeddingModels) && data.octoHeartModel)) {
+        setMemoryEmbeddingConfig((prev) => {
+          if (prev.embeddingModel) return prev;
+          const fallback = nomicModels.length > 0
+            ? nomicModels
+            : (data.octoHeartModel ? [data.octoHeartModel] : []);
+          const next = pickDefaultNomicModelId(fallback, prev.embeddingModel);
+          return next ? { ...prev, embeddingModel: next } : prev;
+        });
       }
     } catch (error) {
       if (!mountedRef.current || reqId !== providersReqIdRef.current || controller.signal.aborted) return;
@@ -258,7 +267,7 @@ export function useWorkspaceState() {
     syncTimerRef.current = setTimeout(() => {
       syncTimerRef.current = null;
       unsavedRef.current++;
-      syncQueueRef.current = syncQueueRef.current.then(async () => {
+      void queueWorkspaceWrite(async () => {
         if (syncBlockedRef.current) return;
         const response = await fetch('/api/local-db/sync', {
           method: 'POST',
@@ -381,6 +390,14 @@ export function useWorkspaceState() {
     setSessions((prev) => orchestrator.chatOrchestrator.updateSessionInList(prev, sessionId, { title: clean }));
   }, []);
 
+  const handleTogglePinSession = useCallback((sessionId: string) => {
+    setSessions((prev) => {
+      const current = prev.find((session) => session.id === sessionId);
+      if (!current) return prev;
+      return orchestrator.chatOrchestrator.updateSessionInList(prev, sessionId, { pinned: current.pinned !== true });
+    });
+  }, []);
+
   const handleDeleteSession = useCallback(
     (sessionId: string) => {
       const result = orchestrator.chatOrchestrator.deleteSessionFromState(
@@ -456,7 +473,7 @@ export function useWorkspaceState() {
     activeSession, messagesBySession, setMessagesBySession, activeMessages,
     memories, setMemories,
     refreshProviders, handleSelectGlobalProviderAndModel, handleNewSession,
-    handleUpdateSession, handleRenameSession, handleDeleteSession, handleFactoryResetWorkspace,
+    handleUpdateSession, handleRenameSession, handleTogglePinSession, handleDeleteSession, handleFactoryResetWorkspace,
     mutateMemoryItem
   };
 }

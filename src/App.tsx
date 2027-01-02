@@ -9,6 +9,7 @@ import { StatusNoticeBanner } from './components/layout/StatusNoticeBanner';
 import { RouterReadinessBanner } from './components/layout/RouterReadinessBanner';
 import { DuplicateDirectiveModal } from './components/memory/DuplicateDirectiveModal';
 import { useDynamicViewport } from './hooks/useDynamicViewport';
+import { loadChatDrafts, pruneChatDrafts, saveChatDrafts } from './utils/chatDraftStorage';
 
 const MemoryAndPromptsView = lazy(() =>
   import('./components/MemoryAndPromptsView').then((module) => ({ default: module.MemoryAndPromptsView }))
@@ -24,7 +25,7 @@ export default function App() {
   useDynamicViewport();
   const ws = useWorkspaceState();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [chatDrafts, setChatDrafts] = useState<Record<string, string>>({});
+  const [chatDrafts, setChatDrafts] = useState<Record<string, string>>(() => loadChatDrafts());
 
   const chat = useChatController({
     activeSession: ws.activeSession,
@@ -48,6 +49,30 @@ export default function App() {
   const handlers = useAppHandlers(ws);
 
   useEffect(() => {
+    saveChatDrafts(chatDrafts);
+  }, [chatDrafts]);
+
+  useEffect(() => {
+    if (!ws.isHydrated) return;
+    setChatDrafts((previous) => {
+      const pruned = pruneChatDrafts(previous, ws.sessions.map((session) => session.id));
+      const previousIds = Object.keys(previous);
+      const prunedIds = Object.keys(pruned);
+      if (previousIds.length === prunedIds.length) {
+        let unchanged = true;
+        for (const sessionId of previousIds) {
+          if (!(sessionId in pruned) || previous[sessionId] !== pruned[sessionId]) {
+            unchanged = false;
+            break;
+          }
+        }
+        if (unchanged) return previous;
+      }
+      return pruned;
+    });
+  }, [ws.isHydrated, ws.sessions]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
@@ -67,11 +92,20 @@ export default function App() {
         e.preventDefault();
         ws.handleNewSession();
         ws.setActiveTab('chat');
+      } else if (mod && key === '/') {
+        e.preventDefault();
+        ws.setActiveTab('chat');
+        setTimeout(() => {
+          document.querySelector<HTMLTextAreaElement>('[aria-label="Prompt input"]')?.focus();
+        }, 30);
+      } else if (e.key === 'Escape' && chat.isStreaming) {
+        e.preventDefault();
+        chat.handleStopStreaming();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [ws]);
+  }, [ws, chat.isStreaming, chat.handleStopStreaming]);
 
   if (!ws.isHydrated) {
     return (
@@ -99,6 +133,8 @@ export default function App() {
         onNewSession={ws.handleNewSession}
         onRenameSession={ws.handleRenameSession}
         onDeleteSession={ws.handleDeleteSession}
+        messagesBySession={ws.messagesBySession}
+        onTogglePin={ws.handleTogglePinSession}
         searchQuery={ws.searchQuery}
         onSearchChange={ws.setSearchQuery}
         mobileOpen={mobileMenuOpen}
@@ -169,6 +205,8 @@ export default function App() {
               streamingStatus={chat.streamingStatus}
               liveToolResults={chat.liveToolResults}
               liveMemoryProbes={chat.liveMemoryProbes}
+              liveMemoryHits={chat.liveMemoryHits}
+              liveMemoryProbeSummary={chat.liveMemoryProbeSummary}
               liveMemoryCandidate={chat.liveMemoryCandidate}
               onDismissMemoryCandidate={chat.dismissMemoryCandidate}
               onSendMessage={chat.handleSendMessage}
@@ -177,6 +215,7 @@ export default function App() {
               onEditMessage={chat.handleEditMessage}
               onForkSession={chat.handleForkSession}
               onRegenerateLastResponse={chat.handleRegenerateLastResponse}
+              onContinueGeneration={chat.handleContinueGeneration}
               onSaveMemoryCandidate={handlers.handleAddMemory}
               onUpdateSession={ws.handleUpdateSession}
               onClearSessionMessages={chat.handleClearSessionMessages}

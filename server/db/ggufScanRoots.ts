@@ -1,11 +1,10 @@
-// Designated local GGUF scan roots: primary models dir, operator extras, then well-known libraries.
+// GGUF discovery uses only the LLMCP models folder.
 import fs from 'node:fs';
 import path from 'node:path';
-import { GGUF_SCAN_DEFAULTS, GGUF_SCAN_COPY, RUNTIME_DEFAULTS } from '../../src/data/runtimeDefaults';
-import { APP_ENV, ensureModelsDirectory, resolveGgufLibraryHome, WORKSPACE_ROOT } from '../config/env';
-import { readSettingsDatabase } from './settingsStore';
+import { GGUF_SCAN_COPY } from '../../src/data/runtimeDefaults';
+import { APP_ENV, ensureModelsDirectory, WORKSPACE_ROOT } from '../config/env';
 
-export type GgufScanRootKind = 'primary' | 'configured' | 'wellKnown';
+export type GgufScanRootKind = 'primary';
 
 export interface GgufScanRoot {
   kind: GgufScanRootKind;
@@ -48,128 +47,36 @@ function formatRootLabel(directory: string): string {
   return relative.startsWith('.') ? relative : `./${relative}`;
 }
 
-export function normalizeExtraGgufScanRoots(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  const roots: string[] = [];
-  const seen = new Set<string>();
-  for (const entry of raw) {
-    if (typeof entry !== 'string') continue;
-    const trimmed = entry.trim();
-    if (!trimmed || trimmed.includes('\0') || trimmed.length > GGUF_SCAN_DEFAULTS.maxRootPathChars) continue;
-    const resolved = path.resolve(trimmed);
-    const key = resolved.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    roots.push(resolved);
-    if (roots.length >= GGUF_SCAN_DEFAULTS.maxExtraRoots) break;
-  }
-  return roots;
+export function normalizeExtraGgufScanRoots(_raw: unknown): string[] {
+  return [];
 }
 
 export function validateExtraGgufScanRoots(raw: unknown): { roots: string[]; error?: string } {
   if (raw === undefined) return { roots: [] };
-  if (!Array.isArray(raw)) {
-    return { roots: [], error: 'extraGgufScanRoots must be an array of local folder paths.' };
+  if (!Array.isArray(raw) || raw.length > 0) {
+    return { roots: [], error: 'Models must be stored in the LLMCP models folder.' };
   }
-  if (raw.length > GGUF_SCAN_DEFAULTS.maxExtraRoots) {
-    return { roots: [], error: `At most ${GGUF_SCAN_DEFAULTS.maxExtraRoots} extra GGUF folders can be saved.` };
-  }
-  const roots: string[] = [];
-  const seen = new Set<string>();
-  for (const entry of raw) {
-    if (typeof entry !== 'string' || !entry.trim()) {
-      return { roots: [], error: 'Each extra GGUF folder must be a non-empty local path.' };
-    }
-    const trimmed = entry.trim();
-    if (trimmed.includes('\0') || trimmed.length > GGUF_SCAN_DEFAULTS.maxRootPathChars) {
-      return { roots: [], error: 'An extra GGUF folder path is invalid or too long.' };
-    }
-    const resolved = path.resolve(trimmed);
-    if (fs.existsSync(resolved) && !fs.statSync(resolved).isDirectory()) {
-      return { roots: [], error: `Extra GGUF path is not a folder: ${resolved}` };
-    }
-    const key = resolved.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    roots.push(resolved);
-  }
-  return { roots };
-}
-
-function resolveCurrentWorkspaceDbFile(): string {
-  const raw = (process.env.LOCAL_DB_PATH || APP_ENV.localDbPath || RUNTIME_DEFAULTS.localDbPath).trim();
-  const candidate = path.isAbsolute(raw) ? raw : path.resolve(WORKSPACE_ROOT, raw);
-  const locationFile = `${candidate}.location.json`;
-  if (!fs.existsSync(locationFile)) return candidate;
-  try {
-    const location: unknown = JSON.parse(fs.readFileSync(locationFile, 'utf8'));
-    const selected = location && typeof location === 'object' && 'databaseFilePath' in location
-      ? (location as { databaseFilePath?: unknown }).databaseFilePath
-      : undefined;
-    if (typeof selected === 'string' && selected.trim()) {
-      return path.resolve(WORKSPACE_ROOT, selected.trim());
-    }
-  } catch {
-    // Keep the configured database path when the location file cannot be read.
-  }
-  return candidate;
+  return { roots: [] };
 }
 
 export function readPersistedExtraGgufScanRoots(): string[] {
-  const dbFile = resolveCurrentWorkspaceDbFile();
-  try {
-    const settings = readSettingsDatabase(dbFile);
-    if (settings) return normalizeExtraGgufScanRoots(settings.engineSettings.extraGgufScanRoots);
-  } catch {
-    // A missing or unreadable settings sidecar must not fail model discovery.
-  }
-  try {
-    if (!fs.existsSync(dbFile)) return [];
-    const parsed: unknown = JSON.parse(fs.readFileSync(dbFile, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || !('engineSettings' in parsed)) return [];
-    const engineSettings = (parsed as { engineSettings?: { extraGgufScanRoots?: unknown } }).engineSettings;
-    return normalizeExtraGgufScanRoots(engineSettings?.extraGgufScanRoots);
-  } catch {
-    return [];
-  }
+  return [];
 }
 
-function pushRoot(
-  roots: GgufScanRoot[],
-  seen: Set<string>,
-  kind: GgufScanRootKind,
-  directory: string
-): void {
+export function listGgufScanRoots(): GgufScanRoot[] {
+  const directory = ensureModelsDirectory();
   const realDirectory = realDirectoryIfPresent(directory);
-  if (!realDirectory) return;
-  const key = realDirectory.toLowerCase();
-  if (seen.has(key)) return;
-  seen.add(key);
-  roots.push({
-    kind,
+  if (!realDirectory) return [];
+  return [{
+    kind: 'primary',
     directory: path.resolve(directory),
     realDirectory,
     label: formatRootLabel(realDirectory)
-  });
-}
-
-export function listGgufScanRoots(extraRoots = readPersistedExtraGgufScanRoots()): GgufScanRoot[] {
-  const roots: GgufScanRoot[] = [];
-  const seen = new Set<string>();
-  pushRoot(roots, seen, 'primary', ensureModelsDirectory());
-  for (const extra of extraRoots) pushRoot(roots, seen, 'configured', extra);
-  const home = resolveGgufLibraryHome();
-  for (const segments of GGUF_SCAN_DEFAULTS.wellKnownRelativeRoots) {
-    pushRoot(roots, seen, 'wellKnown', path.join(home, ...segments));
-  }
-  return roots;
+  }];
 }
 
 export function describeGgufScanLocations(roots = listGgufScanRoots()): string {
-  const labels = roots.map((root) => root.label);
-  if (labels.length === 0) return APP_ENV.modelsDir;
-  if (labels.length === 1) return labels[0];
-  return `${labels[0]} and ${labels.slice(1).join(', ')}`;
+  return roots[0]?.label || APP_ENV.modelsDir;
 }
 
 export function ggufScanCopyLabel(): string {

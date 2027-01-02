@@ -208,6 +208,17 @@ export function readGgufMetadata(filePath: string): GgufMetadata | null {
   }
 }
 
+export function isGgufFileBusy(filePath: string): boolean {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    fs.closeSync(fd);
+    return false;
+  } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
+    return code === 'EBUSY' || code === 'EPERM' || code === 'EACCES';
+  }
+}
+
 /** Returns null when the file has no readable GGUF metadata so callers can fall back. */
 export function classifyGgufRole(filePath: string): GgufRole | null {
   const meta = readGgufMetadata(filePath);

@@ -2,6 +2,8 @@ import { useCallback, type MutableRefObject } from 'react';
 import { orchestrator } from '../orchestrators';
 import type { UseChatControllerParams } from './modelLoadCommand';
 import { buildVerificationPrompt, updateChatMessageContent } from './modelLoadCommand';
+import { continueInterruptedTurn } from './chatContinueGeneration';
+import type { ChatSendTurnOptions } from './chatTurnSend';
 
 type ChatSessionActionParams = Pick<
   UseChatControllerParams,
@@ -24,7 +26,7 @@ type ChatSessionActionParams = Pick<
   handleSendMessage: (
     promptText: string,
     truncateBeforeMsgId?: string,
-    options?: { forceWebGrounding?: boolean }
+    options?: ChatSendTurnOptions
   ) => void;
 };
 
@@ -50,10 +52,21 @@ export function useChatSessionActions({
     if (isStreaming || activeMessages.length === 0) return;
     for (let i = activeMessages.length - 1; i >= 0; i--) {
       if (activeMessages[i].role === 'user') {
-        handleSendMessage(activeMessages[i].content, activeMessages[i].id);
+        handleSendMessage(activeMessages[i].content, activeMessages[i].id, { images: activeMessages[i].images });
         return;
       }
     }
+  }, [activeMessages, isStreaming, handleSendMessage]);
+
+  const handleContinueGeneration = useCallback(() => {
+    if (isStreaming) return;
+    const continued = continueInterruptedTurn(activeMessages);
+    if (!continued) return;
+    handleSendMessage(continued.prompt, undefined, {
+      historyOverride: continued.history,
+      continueAssistantId: continued.assistantId,
+      continuePrefix: continued.partialText
+    });
   }, [activeMessages, isStreaming, handleSendMessage]);
 
   const handleForkSession = useCallback(
@@ -129,6 +142,7 @@ export function useChatSessionActions({
 
   return {
     handleRegenerateLastResponse,
+    handleContinueGeneration,
     handleForkSession,
     handleDeleteMessage,
     handleEditMessage,

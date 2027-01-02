@@ -69,3 +69,4 @@ llmcp-router-*/
 .DS_Store
 Thumbs.db
 Desktop.ini
+/memory

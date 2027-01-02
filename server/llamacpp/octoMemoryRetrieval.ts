@@ -237,6 +237,8 @@ export async function probeOctoMemoryWithModel(
     if (isPrunedOrAbortedTurnText(record.text)) return false;
     // Deactivated memory directives stay stored but are not injected as active rules.
     if (record.recordType === 'memory_directive' && !record.sourceActive) return false;
+    // Deleted-chat turns must not remain searchable, even if a leftover inactive record is still on disk.
+    if (record.recordType === 'conversation_turn' && !record.sourceActive) return false;
     if (options.scope === 'memories' && record.recordType !== 'memory_directive') return false;
     if (options.scope === 'conversations' && record.recordType !== 'conversation_turn') return false;
     if (options.excludeSessionId && record.sessionId === options.excludeSessionId) return false;

@@ -300,7 +300,7 @@ export class ContextOffloadManager {
       persist: true
     });
     return filterSupersededConversationChunks(this.dependencies.vectorDb.getAllRecords())
-      .filter((record) => record.recordType === 'conversation_turn' || record.sourceActive)
+      .filter((record) => record.sourceActive)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 

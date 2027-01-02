@@ -128,7 +128,7 @@ test('long chat reserves generation space and rejects a prompt that cannot fit',
   }), (error: unknown) => error instanceof Error && error.message.includes('exceed the estimated context window'));
 });
 
-test('vector synchronization detaches deleted, disabled and legacy records without deleting them', () => {
+test('vector synchronization forgets removed conversation records and keeps deactivated directives', () => {
   fs.mkdirSync(path.join(process.cwd(), '.test-data'), { recursive: true });
   const dir = fs.mkdtempSync(path.join(process.cwd(), '.test-data', 'long-session-vectors-'));
   try {
@@ -156,9 +156,22 @@ test('vector synchronization detaches deleted, disabled and legacy records witho
       sessions: [session], messagesBySession: { [session.id]: [] },
       memories: [{ ...memory, isActive: false }], persist: false
     });
-    const retained = db.getAllRecords();
-    assert.equal(retained.length, 3, 'append-only store keeps every record');
-    assert.ok(retained.every((record) => record.sourceActive === false));
+    const afterTurnDelete = db.getAllRecords();
+    assert.equal(afterTurnDelete.some((record) => record.sourceKey === `turn:${session.id}:message-1`), false);
+    const keptTool = afterTurnDelete.find((record) => record.sourceKey === `tool:${session.id}:legacy`);
+    const keptDirective = afterTurnDelete.find((record) => record.sourceKey === 'memory:memory-1');
+    assert.ok(keptTool, 'a tool record stays while its chat still exists');
+    assert.equal(keptTool.sourceActive, true);
+    assert.ok(keptDirective, 'a deactivated directive that still exists is not treated as a deleted chat');
+    assert.equal(keptDirective.sourceActive, false);
+
+    db.syncFromStores({
+      sessions: [], messagesBySession: {},
+      memories: [{ ...memory, isActive: false }], persist: false
+    });
+    const afterChatDelete = db.getAllRecords();
+    assert.equal(afterChatDelete.some((record) => record.sourceKey === `tool:${session.id}:legacy`), false);
+    assert.equal(afterChatDelete.find((record) => record.sourceKey === 'memory:memory-1')?.sourceActive, false);
   } finally {
     fs.rmSync(dir, { recursive: true });
   }

@@ -1,12 +1,31 @@
 import type { LocalDatabaseSchema } from '../db/localDatabase';
 import { stripThinkingTags } from '../../src/utils/promptAndMutations';
+import { isChatImageId, type ChatImageAttachment } from '../../src/utils/chatImages';
+import { GENERATION_CONNECTION_CLOSED_NOTE } from '../../src/utils/chatInterrupted';
 import { serverLogger } from '../config/logger';
 
 type ChatMessage = {
   id?: string;
   role: 'system' | 'user' | 'assistant';
   content: string;
+  imageIds?: string[];
 };
+
+function attachmentsFromImageIds(imageIds: string[] | undefined): ChatImageAttachment[] {
+  if (!imageIds || imageIds.length === 0) return [];
+  const images: ChatImageAttachment[] = [];
+  for (const id of imageIds) {
+    if (!isChatImageId(id)) continue;
+    images.push({
+      id,
+      mimeType: 'image/jpeg',
+      fileName: 'image.jpg',
+      width: 1,
+      height: 1
+    });
+  }
+  return images;
+}
 
 export function persistInterruptedChatReply(options: {
   getLocalDb: () => LocalDatabaseSchema;
@@ -21,13 +40,24 @@ export function persistInterruptedChatReply(options: {
   const cleanRecovery = options.recoveryText.trim();
   if (!cleanRecovery) return;
   const currentDb = options.getLocalDb();
-  const sourceMessages = options.messages.map((message, index) => ({
-    id: message.id || `recovered_${options.sessionId}_${index}`,
-    sessionId: options.sessionId,
-    role: message.role,
-    content: message.content,
-    createdAt: new Date(options.startMs).toISOString()
-  }));
+  const existing = currentDb.messagesBySession[options.sessionId] || [];
+  const existingById = new Map(existing.filter((message) => message.id).map((message) => [message.id, message]));
+  const sourceMessages = options.messages.map((message, index) => {
+    const id = message.id || `recovered_${options.sessionId}_${index}`;
+    const prior = existingById.get(id);
+    const images = prior?.images && prior.images.length > 0
+      ? prior.images
+      : attachmentsFromImageIds(message.imageIds);
+    return {
+      ...(prior || {}),
+      id,
+      sessionId: options.sessionId,
+      role: message.role,
+      content: message.content,
+      ...(images.length > 0 ? { images } : {}),
+      createdAt: prior?.createdAt || new Date(options.startMs).toISOString()
+    };
+  });
   const visibleRecovery = stripThinkingTags(cleanRecovery).trim();
   const reasoningStart = cleanRecovery.indexOf('<think>');
   const reasoningEnd = cleanRecovery.indexOf('</think>', reasoningStart + 7);
@@ -37,14 +67,13 @@ export function persistInterruptedChatReply(options: {
         reasoningEnd >= 0 ? reasoningEnd : cleanRecovery.length
       ).trim()
     : '';
-  const existing = currentDb.messagesBySession[options.sessionId] || [];
   currentDb.messagesBySession[options.sessionId] = [
     ...sourceMessages,
     {
       id: options.recoveryMessageId,
       sessionId: options.sessionId,
       role: 'assistant' as const,
-      content: `${visibleRecovery ? `${visibleRecovery}\n\n` : ''}*[Reply was preserved after the connection closed. Continue or regenerate to finish it.]*`,
+      content: `${visibleRecovery ? `${visibleRecovery}\n\n` : ''}${GENERATION_CONNECTION_CLOSED_NOTE}`,
       ...(reasoningContent ? { reasoningContent } : {}),
       modelId: options.modelId,
       createdAt: new Date().toISOString(),

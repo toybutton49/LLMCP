@@ -15,6 +15,8 @@ export const CHAT_ACTIVITY_TEXT = {
   widenedFrom: (scope: string) => ` (widened from ${scope})`,
   verifyWithWeb: 'Verify with Web',
   verifyWithWebTitle: 'Search the web for this response',
+  continueGeneration: 'Continue',
+  continueGenerationTitle: 'Continue this interrupted reply',
   toolDuration: (ms: number) => `${ms} ms`
 } as const;
 

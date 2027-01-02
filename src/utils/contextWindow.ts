@@ -1,14 +1,14 @@
 // Shared active-context window estimation. Mirrors the inference-side compaction so
 // context meters report the tokens that are actually sent after oldest-first trimming,
 // instead of staying pegged once older turns are evicted to the Nomic vector DB.
-import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS, TELEMETRY_DEFAULTS } from '../data/runtimeDefaults';
+import { GENERATION_DEFAULTS, HARDWARE_DEFAULTS, TELEMETRY_DEFAULTS, VISION_DEFAULTS } from '../data/runtimeDefaults';
 import { estimateTokenCount } from './tokens';
 
 /** Number of most recent messages per chat that stay in active prompt context (the rest are archivable). */
 export const ACTIVE_CONTEXT_MESSAGES = 39;
 
 export function selectActiveWindowMessageIds(
-  messages: Array<{ id?: string; content?: string; tokenCount?: number; role?: string }>,
+  messages: Array<ActiveWindowMessage & { role?: string }>,
   maxHistoryTokens?: number,
   maxMessages: number = ACTIVE_CONTEXT_MESSAGES
 ): string[] {
@@ -28,9 +28,7 @@ export function selectActiveWindowMessageIds(
     const turn = turns[turnIndex];
     const turnTokens = turn.reduce((sum, index) => {
       const message = messages[index];
-      return sum + (typeof message.tokenCount === 'number' && message.tokenCount > 0
-        ? message.tokenCount
-        : estimateTokenCount(message.content || ''));
+      return sum + messageTokens(message);
     }, 0);
     if (selectedTurns.length > 0 &&
         (selectedCount + turn.length > messageLimit ||
@@ -49,6 +47,8 @@ export interface ActiveWindowMessage {
   id?: string;
   content?: string;
   tokenCount?: number;
+  images?: Array<{ id?: string }>;
+  imageIds?: string[];
 }
 
 export interface ActiveWindowUsage {
@@ -58,10 +58,15 @@ export interface ActiveWindowUsage {
   activeMessageIds: string[];
 }
 
+function imageTokens(message: ActiveWindowMessage): number {
+  const attached = Array.isArray(message.images) ? message.images.length : 0;
+  const ids = Array.isArray(message.imageIds) ? message.imageIds.length : 0;
+  return Math.max(attached, ids) * VISION_DEFAULTS.imageTokenEstimate;
+}
+
 function messageTokens(message: ActiveWindowMessage): number {
-  return typeof message.tokenCount === 'number' && message.tokenCount > 0
-    ? message.tokenCount
-    : estimateTokenCount(message.content || '');
+  if (typeof message.tokenCount === 'number' && message.tokenCount > 0) return message.tokenCount;
+  return estimateTokenCount(message.content || '') + imageTokens(message);
 }
 
 export function estimateActiveWindowUsage(

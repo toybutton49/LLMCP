@@ -254,12 +254,25 @@ test('After a sync, saved directives and archived turns are embedded without wai
   const db = makeLocalDb('nomic-embed-test.gguf');
   db.memories = [{ id: 'mem-1', key: 'Deploys', fact: 'Never deploy to production on Fridays.', category: 'constraint', isActive: true }];
   db.messagesBySession = {
-    'deleted-or-old': [{ id: 'old-1', sessionId: 'deleted-or-old', role: 'user', content: 'An archived turn from a chat that no longer exists.' }]
-  };
-  vectorDb.syncFromStores({ messagesBySession: db.messagesBySession, memories: db.memories, sessions: [], persist: false });
-  db.messagesBySession = {
+    'archived-session': Array.from({ length: 40 }, (_, index) => ({
+      id: `old-${index}`,
+      sessionId: 'archived-session',
+      role: index % 2 ? 'assistant' as const : 'user' as const,
+      content: `An archived turn ${index} from a chat that still exists.`
+    })),
     'live-session': [{ id: 'hot-1', sessionId: 'live-session', role: 'user', content: 'A hot turn that is still in the active context window.' }]
   };
+  db.sessions = [
+    {
+      id: 'archived-session', title: 'Archived chat', providerId: 'llamacpp', modelId: '',
+      temperature: 0.3, enabledPluginIds: [], updatedAt: new Date().toISOString(), messageCount: 40
+    },
+    {
+      id: 'live-session', title: 'Live chat', providerId: 'llamacpp', modelId: '',
+      temperature: 0.3, enabledPluginIds: [], updatedAt: new Date().toISOString(), messageCount: 1
+    }
+  ];
+  vectorDb.syncFromStores({ messagesBySession: db.messagesBySession, memories: db.memories, sessions: db.sessions, persist: false });
   const model: EmbeddingModel = { fileName: 'nomic-embed-test.gguf', fullPath: '/models/nomic.gguf', revision: 'rev-pending' };
   const manager = new ContextOffloadManager(() => db, {
     vectorDb,
@@ -275,7 +288,7 @@ test('After a sync, saved directives and archived turns are embedded without wai
   await manager.indexPending();
   const bySource = new Map(vectorDb.getAllRecords().map((record) => [record.sourceKey, record]));
   assert.equal(bySource.get('memory:mem-1')?.embeddingModel, model.fileName, 'a saved directive is embedded right away');
-  assert.equal(bySource.get('turn:deleted-or-old:old-1')?.embeddingModel, model.fileName, 'an archived turn is embedded');
+  assert.equal(bySource.get('turn:archived-session:old-0')?.embeddingModel, model.fileName, 'an archived turn from a remaining chat is embedded');
   assert.equal(bySource.get('turn:live-session:hot-1')?.embeddingVector, undefined, 'hot turns stay unembedded');
   assert.equal(manager.getStatus().state, 'idle');
   assert.equal(manager.getStatus().staleRecords, 0);

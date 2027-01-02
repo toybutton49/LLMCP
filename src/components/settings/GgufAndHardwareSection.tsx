@@ -136,7 +136,7 @@ export function GgufAndHardwareSection({
               Available Chat Models
             </h4>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Refresh looks in <code className="text-accent font-mono">{modelsDir}</code> and additional local folders that exist. Put <code className="text-zinc-200 font-mono">.gguf</code> chat models in those folders. This screen does not upload model files and does not download them. Selecting a model applies it to the whole app, and settings save automatically.
+              Download GGUF files from Hugging Face below, or place chat, Nomic, and vision projector files in <code className="text-accent font-mono">{modelsDir}</code>. Keep each vision projector in the same folder as its chat model. This screen does not upload model files. Selecting a model applies it to the whole app, and settings save automatically.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -185,7 +185,7 @@ export function GgufAndHardwareSection({
               {settings.activeModelId &&
                 !sortedDiscoveredGgufs.some((m) => (m.name || m.id) === settings.activeModelId) && (
                   <option value={settings.activeModelId} disabled>
-                    {settings.activeModelId} (missing from local GGUF folders)
+                    {settings.activeModelId} (missing from the LLMCP models folder)
                   </option>
                 )}
               {sortedDiscoveredGgufs.map((m, idx) => {

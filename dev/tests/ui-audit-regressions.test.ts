@@ -13,6 +13,24 @@ import { mergeRuntimeLogEntries } from '../../src/components/analytics/RuntimeLo
 import type { StructuredLogEntry } from '../../src/orchestrators';
 import { StructuredJsonMessage } from '../../src/components/chat/StructuredJsonMessage';
 
+function visibleMarkupText(markup: string): string {
+  let text = '';
+  let inTag = false;
+  for (let i = 0; i < markup.length; i++) {
+    const ch = markup[i];
+    if (ch === '<') {
+      inTag = true;
+      continue;
+    }
+    if (ch === '>') {
+      inTag = false;
+      continue;
+    }
+    if (!inTag) text += ch;
+  }
+  return text;
+}
+
 test('user prompts preserve arithmetic operators literally', () => {
   const prompt = 'Verify 180*6*1.10 and 33264+1080+2100+576 exactly.';
   const markup = renderToStaticMarkup(React.createElement(StructuredJsonMessage, {
@@ -25,10 +43,13 @@ test('user prompts preserve arithmetic operators literally', () => {
     onCopy() {},
     copiedId: null
   }));
+  const visible = visibleMarkupText(markup);
   assert.ok(markup.includes('literal-user-prompt'));
-  assert.ok(markup.includes('180*6*1.10'));
-  assert.ok(markup.includes('33264+1080+2100+576'));
+  // Markdown may wrap escaped multiplication marks in spans; the visible prompt must still keep the operators.
+  assert.ok(visible.includes('180*6*1.10'));
+  assert.ok(visible.includes('33264+1080+2100+576'));
   assert.equal(markup.includes('<em>'), false);
+  assert.equal(visible.includes('\\*'), false);
 });
 
 test('runtime logs deduplicate mirrored client/server entries semantically', () => {

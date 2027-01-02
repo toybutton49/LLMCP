@@ -12,14 +12,21 @@ import {
   Volume2,
   Square,
   Loader2,
-  AlertTriangle
+  AlertTriangle,
+  Play
 } from 'lucide-react';
 import type { TtsChunkProgress, TtsPlaybackStatus } from '../../hooks/useTtsPlayer';
 import { WorkspaceMessage } from '../../data/seedData';
+import { chatImageUrl } from '../../utils/chatImages';
 import { MarkdownContent } from './MarkdownContent';
 import { SourceVerificationDrawer } from './SourceVerificationDrawer';
 import { orchestrator } from '../../orchestrators';
 import { CHAT_NOTICES } from '../../data/runtimeDefaults';
+import { CHAT_ACTIVITY_TEXT } from '../../data/chatUiText';
+import {
+  isInterruptedAssistantMessage,
+  stripInterruptionNote
+} from '../../utils/chatInterrupted';
 
 interface StructuredJsonMessageProps {
   message: WorkspaceMessage;
@@ -38,6 +45,7 @@ interface StructuredJsonMessageProps {
   onFork?: (msgId: string) => void;
   onDelete?: (msg: WorkspaceMessage) => void;
   onVerifyWithWeb?: (claimOrPrompt: string) => void;
+  onContinueGeneration?: () => void;
   ttsStatus?: TtsPlaybackStatus;
   ttsErrorMessage?: string | null;
   ttsChunkProgress?: TtsChunkProgress | null;
@@ -45,6 +53,44 @@ interface StructuredJsonMessageProps {
   onDismissTtsError?: () => void;
   /** Live progress line shown inside the bubble header while the response streams. */
   statusText?: string;
+}
+
+function countLines(value: string): number {
+  let lines = 1;
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === '\n') lines += 1;
+  }
+  return lines;
+}
+
+function isAsciiDigit(ch: string): boolean {
+  return ch >= '0' && ch <= '9';
+}
+
+/** Keep multiplication like 180*6 literal while still allowing **bold** and *italic*. */
+function escapeArithmeticAsterisks(value: string): string {
+  let result = '';
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    const prev = i > 0 ? value[i - 1] : '';
+    const next = i + 1 < value.length ? value[i + 1] : '';
+    if (ch === '*' && isAsciiDigit(prev) && isAsciiDigit(next)) {
+      result += '\\*';
+      continue;
+    }
+    result += ch;
+  }
+  return result;
+}
+
+function formatCompactMessageTime(value?: string): string {
+  if (!value) return '';
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) return '';
+  return new Date(parsed).toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit'
+  });
 }
 
 const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
@@ -59,6 +105,7 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
   onFork,
   onDelete,
   onVerifyWithWeb,
+  onContinueGeneration,
   ttsStatus = 'idle',
   ttsErrorMessage = null,
   ttsChunkProgress = null,
@@ -87,6 +134,16 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
   const cleanContent = isUser ? message.content || '' : responseEnvelope?.response || '';
   const reasoningContent = responseEnvelope?.reasoning || undefined;
   const [editDraft, setEditDraft] = useState(cleanContent);
+  const interrupted = !isUser && isInterruptedAssistantMessage({
+    role: message.role,
+    content: message.content || cleanContent
+  });
+  const displayContent = interrupted ? stripInterruptionNote(cleanContent) : cleanContent;
+  const showContinue =
+    interrupted &&
+    !isStreaming &&
+    Boolean(onContinueGeneration);
+  const messageTime = formatCompactMessageTime(message.createdAt || message.timestamp);
 
   const handleStartEdit = () => {
     setEditDraft(cleanContent);
@@ -143,6 +200,16 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
           <span className="truncate text-zinc-500 dark:text-zinc-400">
             {isUser ? 'Prompt' : message.modelId || 'Built-in server'}
           </span>
+          {messageTime && (
+            <time
+              dateTime={message.createdAt || message.timestamp}
+              data-testid="message-timestamp"
+              className="shrink-0 text-[0.6875rem] text-zinc-500 dark:text-zinc-500 tabular-nums"
+              title={message.createdAt || message.timestamp}
+            >
+              {messageTime}
+            </time>
+          )}
           {!isUser && (
             <span
               className="text-xs text-zinc-500 hidden sm:inline tabular-nums"
@@ -316,6 +383,7 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
             showReasoning={Boolean(reasoningContent) || (thinkingEnabled !== false && isStreaming && !cleanContent)}
             reasoningStreaming={isStreaming && !cleanContent}
             onVerifyWithWeb={isStreaming ? undefined : onVerifyWithWeb}
+            verifyClaim={displayContent}
           />
         )}
         {isEditing ? (
@@ -323,7 +391,7 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
             <textarea
               value={editDraft}
               onChange={(e) => setEditDraft(e.target.value)}
-              rows={Math.min(10, Math.max(3, editDraft.split('\n').length + 1))}
+              rows={Math.min(10, Math.max(3, countLines(editDraft) + 1))}
               className="w-full p-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-accent text-xs font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none leading-relaxed"
               aria-label="Edit message content"
             />
@@ -372,16 +440,42 @@ const StructuredJsonMessageInner: React.FC<StructuredJsonMessageProps> = ({
         ) : (
           <div className="text-[0.8125rem] leading-relaxed">
             {isUser ? (
-              <p
-                data-testid="literal-user-prompt"
-                className="whitespace-pre-wrap break-words"
-              >
-                {cleanContent}
-              </p>
+              <div>
+                {Array.isArray(message.images) && message.images.length > 0 && (
+                  <div className="flex flex-wrap gap-2 mb-2">
+                    {message.images.map((image) => (
+                      <img
+                        key={image.id}
+                        src={chatImageUrl(image.id)}
+                        alt={image.fileName}
+                        className="max-h-40 rounded-md border border-zinc-700"
+                      />
+                    ))}
+                  </div>
+                )}
+                <div
+                  data-testid="literal-user-prompt"
+                  className="break-words text-stone-100 [&_p]:text-stone-100 [&_div]:text-stone-100"
+                >
+                  <MarkdownContent content={escapeArithmeticAsterisks(cleanContent)} />
+                </div>
+              </div>
             ) : (
               <MarkdownContent
-                content={cleanContent || (isStreaming ? 'Generating response...' : '')}
+                content={displayContent || (isStreaming ? 'Generating response...' : '')}
               />
+            )}
+            {showContinue && onContinueGeneration && (
+              <button
+                type="button"
+                data-testid="continue-generation-btn"
+                title={CHAT_ACTIVITY_TEXT.continueGenerationTitle}
+                onClick={onContinueGeneration}
+                className="mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[0.75rem] font-medium cursor-pointer bg-accent/15 text-accent border border-accent/40 hover:bg-accent/25"
+              >
+                <Play className="w-3 h-3 shrink-0" />
+                <span>{CHAT_ACTIVITY_TEXT.continueGeneration}</span>
+              </button>
             )}
             {!isUser && !isStreaming && message.truncated && (
               <p

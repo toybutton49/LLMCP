@@ -36,14 +36,16 @@ export function buildOrchestrateTurnOptions(params: {
 
 export function buildChatContextPayload(
   turn: OrchestrateTurnResult,
-  fullHistory?: Array<{ id?: string; role: 'user' | 'assistant' | 'system'; content: string }>,
-  userMessageId?: string
+  fullHistory?: Array<{ id?: string; role: 'user' | 'assistant' | 'system'; content: string; images?: Array<{ id: string }> }>,
+  userMessageId?: string,
+  userImages?: Array<{ id: string }>
 ) {
   const history = turn.assembledContext.normalizedHistory;
   const sourceHistory: Array<{
     id?: string;
     role: 'user' | 'assistant' | 'system';
     content: string;
+    imageIds?: string[];
   }> = Array.isArray(fullHistory)
     ? fullHistory
         .filter((msg) =>
@@ -54,9 +56,13 @@ export function buildChatContextPayload(
         .map((msg) => ({
           ...(typeof msg.id === 'string' && msg.id.trim() ? { id: msg.id.trim() } : {}),
           role: msg.role,
-          content: msg.content
+          content: msg.content,
+          ...(Array.isArray(msg.images) && msg.images.length > 0
+            ? { imageIds: msg.images.map((image) => image.id) }
+            : {})
         }))
     : history;
+  const trailingImageIds = Array.isArray(userImages) ? userImages.map((image) => image.id) : [];
   return {
     history,
     messages: [
@@ -64,7 +70,8 @@ export function buildChatContextPayload(
       {
         ...(userMessageId ? { id: userMessageId } : {}),
         role: 'user' as const,
-        content: turn.resolvedPrompt
+        content: turn.resolvedPrompt,
+        ...(trailingImageIds.length > 0 ? { imageIds: trailingImageIds } : {})
       }
     ],
     preparedSystemPrompt: turn.assembledContext.composedSystemPrompt

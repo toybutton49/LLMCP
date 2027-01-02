@@ -1,5 +1,5 @@
 import type { Express } from 'express';
-import { deduplicateExactModelIds, isMatchingModelId, isNomicEmbeddingModel } from '../../src/utils/modelIdResolver';
+import { deduplicateExactModelIds, isMatchingModelId } from '../../src/utils/modelIdResolver';
 import { sanitizeJsonObject, sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { getLocalDbRelativePath, LocalDatabaseSchema, saveLocalDb, scanLocalFilesystemModels } from '../../server-db';
@@ -12,8 +12,9 @@ import {
   executeLlamaCppLoadWithTtl, getActiveLoadedContextSize, getActiveLoadedLlamaModel,
   hasManagedLlamaServer, isInferenceStreamActive, updateActiveModelTtl, unloadActiveLlamaServer
 } from '../llamacpp/llamaCppTtl';
-import { ensureLlamaRouter, unloadRouterModel } from '../llamacpp/llamaRouter';
+import { ensureLlamaRouter, resolveLlamaRuntimeBaseUrl, unloadRouterModel } from '../llamacpp/llamaRouter';
 import { asyncRoute, clampInt, isOptionalObjectBody } from './routeHelpers';
+import { applyDefaultInstalledModels } from '../models/defaultInstalledModels';
 
 let loadedNativeTtlSeconds: number = APP_ENV.modelTtlSeconds;
 
@@ -205,13 +206,7 @@ export function registerNativeAndQueryRoutes(
     const scanLocations = scanResult.scanLocations || ggufScanCopyLabel();
     const merged = deduplicateExactModelIds(scanResult.ggufModels);
     localDb.engineSettings.customGgufModels = merged;
-    if (localDb.memoryEmbeddingConfig) {
-      const currentEmbeddingModel = (localDb.memoryEmbeddingConfig.embeddingModel || '').trim();
-      const nomicModels = scanResult.embeddingModels.filter((id) => isNomicEmbeddingModel(id));
-      if (!currentEmbeddingModel && nomicModels.length === 1) {
-        localDb.memoryEmbeddingConfig.embeddingModel = nomicModels[0];
-      }
-    }
+    applyDefaultInstalledModels(localDb, merged, scanResult.embeddingModels);
     saveLocalDb(localDb);
     res.json({
       ok: true, scannedDir: modelsDir, scannedFolder: modelsDir,
@@ -225,7 +220,7 @@ export function registerNativeAndQueryRoutes(
       rejectedFiles: scanResult.rejectedFiles,
       message: (merged.length > 0 || scanResult.embeddingModels.length > 0
         ? `Discovered ${merged.length} reasoning .gguf model(s) and ${scanResult.embeddingModels.length} embedding .gguf model(s) in ${scanLocations}.`
-        : `Zero valid .gguf files found in ${scanLocations}. Place a quantized .gguf model file in the configured models folder or an additional local folder, then scan again.`) +
+        : `Zero valid .gguf files found in ${scanLocations}. Place a quantized .gguf model file in the LLMCP models folder, then scan again.`) +
         scanResult.filenameCollisions.map((collision) => ` Kept "${collision.fileName}" from ${collision.keptPath}; skipped duplicate in ${collision.skippedPath}.`).join('') +
         scanResult.rejectedFiles.map((file) => ` Rejected "${file.fileName}": ${file.error}`).join('')
     });
@@ -233,7 +228,7 @@ export function registerNativeAndQueryRoutes(
 
   app.post('/api/native/import-gguf', (_req, res) => {
     res.status(410).json({
-      error: `Model metadata does not upload weights and does not download them. Copy a compatible GGUF file into ${ggufScanCopyLabel()} and scan again.`
+      error: `Model upload is retired. Download a GGUF from Hugging Face in Settings, or copy a compatible file into ${ggufScanCopyLabel()} and scan again.`
     });
   });
 
@@ -368,7 +363,7 @@ export function registerNativeAndQueryRoutes(
           res.status(409).json({ error: 'The selected model is not currently loaded.' });
           return;
         }
-        await unloadRouterModel(sanitizeLoopbackEndpoint(db.engineSettings.llamaCppBaseUrl, APP_ENV.llamaCppBaseUrl), liveTarget);
+        await unloadRouterModel(resolveLlamaRuntimeBaseUrl(sanitizeLoopbackEndpoint(db.engineSettings.llamaCppBaseUrl, APP_ENV.llamaCppBaseUrl)), liveTarget);
         unloadedModelId = liveTarget;
       }
     } catch (error) {

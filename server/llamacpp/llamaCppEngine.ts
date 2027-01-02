@@ -1,7 +1,7 @@
 // Built-In llama.cpp Core Discovery, Tool Schema Formatter & Honest Engineering Diagnostics
 import type { CallableToolSchema } from '../../src/tools';
 import { LocalProviderId } from '../../src/utils/workspaceTypes';
-import { deduplicateExactModelIds, getModelComparisonStem, isAuxiliaryOrEmbeddingModel, isNomicEmbeddingModel, resolveCanonicalModelId } from '../../src/utils/modelIdResolver';
+import { deduplicateExactModelIds, getModelComparisonStem, isAuxiliaryOrEmbeddingModel, resolveCanonicalModelId } from '../../src/utils/modelIdResolver';
 import { sanitizeLoopbackEndpoint } from '../../src/utils/endpointSecurity';
 import {
   LocalDatabaseSchema,
@@ -11,6 +11,9 @@ import {
 } from '../../server-db';
 import { GENERATION_DEFAULTS, GGUF_SCAN_COPY, TTS_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { APP_ENV } from '../config/env';
+import { resolveLlamaRuntimeBaseUrl } from './llamaRouter';
+import { modelSupportsVision } from '../models/visionProjectors';
+import { pickDefaultChatModelId, pickDefaultNomicModelId } from '../../src/utils/defaultModelSelection';
 
 /**
  * Converts enabled tool schemas into llama.cpp OpenAI-compatible `tools` format.
@@ -53,10 +56,10 @@ export async function discoverInstalledModels(localDb: LocalDatabaseSchema): Pro
   llamaCppReachable: boolean;
   liveChatModels: string[];
 }> {
-  const llamaUrl = sanitizeLoopbackEndpoint(
+  const llamaUrl = resolveLlamaRuntimeBaseUrl(sanitizeLoopbackEndpoint(
     localDb.engineSettings.llamaCppBaseUrl,
     APP_ENV.llamaCppBaseUrl
-  );
+  ));
 
   const {
     ggufModels: diskModels,
@@ -118,20 +121,19 @@ export async function discoverInstalledModels(localDb: LocalDatabaseSchema): Pro
 
   localDb.engineSettings.customGgufModels = ggufModels;
   if (ggufModels.length > 0) {
-    localDb.engineSettings.activeModelId = resolveCanonicalModelId(
+    const resolved = resolveCanonicalModelId(
       localDb.engineSettings.activeModelId,
       ggufModels
     );
+    localDb.engineSettings.activeModelId = pickDefaultChatModelId(ggufModels, resolved);
   } else {
     localDb.engineSettings.activeModelId = '';
   }
 
   if (localDb.memoryEmbeddingConfig) {
     const currentEmbed = (localDb.memoryEmbeddingConfig.embeddingModel || '').trim();
-    const nomicModels = embeddingModels.filter((id) => isNomicEmbeddingModel(id));
-    if (!currentEmbed && nomicModels.length === 1) {
-      localDb.memoryEmbeddingConfig.embeddingModel = nomicModels[0];
-    }
+    const nextEmbed = pickDefaultNomicModelId(embeddingModels, currentEmbed);
+    if (nextEmbed) localDb.memoryEmbeddingConfig.embeddingModel = nextEmbed;
   }
 
   return {
@@ -187,10 +189,10 @@ export function formatProvidersList(
     llamaCppReachable?: boolean;
   }
 ) {
-  const llamaUrl = sanitizeLoopbackEndpoint(
+  const llamaUrl = resolveLlamaRuntimeBaseUrl(sanitizeLoopbackEndpoint(
     localDb.engineSettings.llamaCppBaseUrl,
     APP_ENV.llamaCppBaseUrl
-  );
+  ));
 
   const scanLocations = GGUF_SCAN_COPY.locationsLabel;
   const rawList = discovered.ggufModels || [];
@@ -199,7 +201,8 @@ export function formatProvidersList(
     id,
     name: id.endsWith('.gguf') ? id : `${id}.gguf`,
     contextWindow: scanLocations,
-    recommendedFor: `llama.cpp (${llamaUrl})`
+    recommendedFor: `llama.cpp (${llamaUrl})`,
+    visionReady: modelSupportsVision(id)
   }));
 
   const isOnline = Boolean(discovered.llamaCppReachable);
@@ -244,10 +247,10 @@ export function buildSettingsPayload(
     preferredLocalPort: targetPort,
     activeProviderId: 'llamacpp' as LocalProviderId,
     activeModelId: resolvedActiveModel,
-    llamaCppBaseUrl: sanitizeLoopbackEndpoint(
+    llamaCppBaseUrl: resolveLlamaRuntimeBaseUrl(sanitizeLoopbackEndpoint(
       localDb.engineSettings.llamaCppBaseUrl,
       APP_ENV.llamaCppBaseUrl
-    ),
+    )),
     modelsDirectory: APP_ENV.modelsDir,
     extraGgufScanRoots: localDb.engineSettings.extraGgufScanRoots || [],
     ggufScanLocations: GGUF_SCAN_COPY.locationsLabel,

@@ -6,14 +6,14 @@ import {
   RotateCcw,
   BarChart2,
   Download,
-  Database,
-  Globe
+  FileText
 } from 'lucide-react';
 import { WorkspaceSession } from '../../data/seedData';
 import { WorkspaceBranding } from '../../utils/workspaceTypes';
 import { ProviderOption } from '../ChatView';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 import { GENERATION_DEFAULTS } from '../../data/runtimeDefaults';
+import { ChatSettingsMenu } from './ChatSettingsMenu';
 
 interface ChatHeaderProps {
   thinkingEnabled?: boolean;
@@ -35,18 +35,31 @@ interface ChatHeaderProps {
   activeModelId?: string;
   branding?: WorkspaceBranding;
   onOpenAnalyticsTab?: () => void;
+  chatModels?: Array<{ id: string; name: string }>;
+  selectedModelId?: string;
+  onSelectChatModel?: (modelId: string) => void;
+  temperature?: number;
+  onChangeTemperature?: (temperature: number) => void;
 }
 
 export const ChatHeader: React.FC<ChatHeaderProps> = ({
   thinkingEnabled = GENERATION_DEFAULTS.thinkingEnabled,
   reasoningEffort = GENERATION_DEFAULTS.reasoningEffort,
   session,
+  providers,
   messageCount = 0,
   onUpdateSession,
   onClearSessionMessages,
   onOpenTokenAnalytics,
+  onExportMarkdown,
   onDownloadChatDebug,
-  isDownloadingChatDebug = false
+  isDownloadingChatDebug = false,
+  activeModelId,
+  chatModels,
+  selectedModelId,
+  onSelectChatModel,
+  temperature,
+  onChangeTemperature
 }) => {
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(session.title);
@@ -69,6 +82,35 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
       onUpdateSession({ title: titleDraft.trim() });
     }
     setIsEditingTitle(false);
+  };
+
+  const resolvedModels = (chatModels && chatModels.length > 0)
+    ? chatModels
+    : (providers?.[0]?.models || []);
+  const currentModelId = selectedModelId || activeModelId || session.modelId || '';
+  const resolvedTemperature = typeof temperature === 'number' && Number.isFinite(temperature)
+    ? temperature
+    : (typeof session.temperature === 'number' && Number.isFinite(session.temperature)
+      ? session.temperature
+      : GENERATION_DEFAULTS.temperature);
+  const clampedTemperature = Math.min(
+    GENERATION_DEFAULTS.maxTemperature,
+    Math.max(GENERATION_DEFAULTS.minTemperature, resolvedTemperature)
+  );
+
+  const handleModelChange = (modelId: string) => {
+    if (!modelId) return;
+    if (onSelectChatModel) onSelectChatModel(modelId);
+    else onUpdateSession({ modelId });
+  };
+
+  const handleTemperatureChange = (next: number) => {
+    const bounded = Math.min(
+      GENERATION_DEFAULTS.maxTemperature,
+      Math.max(GENERATION_DEFAULTS.minTemperature, next)
+    );
+    if (onChangeTemperature) onChangeTemperature(bounded);
+    else onUpdateSession({ temperature: bounded });
   };
 
   return (
@@ -119,7 +161,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               type="button"
               onClick={() => setIsEditingTitle(true)}
               title="Rename conversation"
-              className="opacity-0 group-hover:opacity-100 focus:opacity-100 shrink-0 p-1 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 transition-opacity cursor-pointer"
+              className="shrink-0 p-1 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
             >
               <Pencil className="w-3 h-3" />
             </button>
@@ -128,59 +170,17 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
       </div>
 
       <div className="chat-header-actions flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 max-w-full">
-        <span
-          role="status"
-          aria-label="Memory is always on"
-          data-testid="chat-memory-status"
-          title="Octopus can use saved instructions and remembered information"
-          className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300"
-        >
-          <Database className="memory-indicator-pulse h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
-          <span>Memory</span>
-        </span>
-
-        <button
-          type="button"
-          data-testid="chat-web-search-toggle"
-          aria-pressed={session.webSearchEnabled === true}
-          onClick={() => onUpdateSession({ webSearchEnabled: session.webSearchEnabled !== true })}
-          title={session.webSearchEnabled === true
-            ? 'Turn off web search for this chat'
-            : 'Allow Octopus to search the web in this chat'}
-          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
-            session.webSearchEnabled === true
-              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-              : 'border-zinc-200 bg-stone-50 text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400'
-          }`}
-        >
-          <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Web Search</span>
-          <span className="font-mono opacity-80">{session.webSearchEnabled === true ? 'On' : 'Off'}</span>
-        </button>
-
-        <label
-          data-testid="chat-thinking-control"
-          className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-900 px-2 py-1 text-xs text-zinc-600 dark:text-zinc-300 shadow-xs"
-        >
-          <span className="font-medium">Thinking:</span>
-          <select
-            aria-label="Chat reasoning effort"
-            value={(session.thinkingEnabled ?? thinkingEnabled) ? (session.reasoningEffort ?? reasoningEffort) : 'off'}
-            onChange={(event) => {
-              const value = event.target.value;
-              if (value === 'off') onUpdateSession({ thinkingEnabled: false });
-              else if (value === 'low' || value === 'medium' || value === 'high') {
-                onUpdateSession({ thinkingEnabled: true, reasoningEffort: value });
-              }
-            }}
-            className="bg-transparent text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none cursor-pointer"
-          >
-            <option value="off">Off</option>
-            <option value="low">Low</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-          </select>
-        </label>
+        <ChatSettingsMenu
+          session={session}
+          thinkingEnabled={thinkingEnabled}
+          reasoningEffort={reasoningEffort}
+          models={resolvedModels}
+          selectedModelId={currentModelId}
+          temperature={clampedTemperature}
+          onUpdateSession={onUpdateSession}
+          onSelectModel={handleModelChange}
+          onChangeTemperature={handleTemperatureChange}
+        />
         {onOpenTokenAnalytics && (
           <button
             type="button"
@@ -191,6 +191,20 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           >
             <BarChart2 className="w-3.5 h-3.5 text-accent shrink-0" />
             <span className="hidden sm:inline font-sans">Tokens</span>
+          </button>
+        )}
+
+        {onExportMarkdown && (
+          <button
+            type="button"
+            data-testid="export-chat-markdown-btn"
+            onClick={onExportMarkdown}
+            title="Export this chat as Markdown"
+            aria-label="Export chat as Markdown"
+            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono rounded-md border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+          >
+            <FileText className="w-3.5 h-3.5 text-accent shrink-0" />
+            <span className="hidden sm:inline font-sans">Markdown</span>
           </button>
         )}
 

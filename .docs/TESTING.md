@@ -5,7 +5,7 @@ LLMCP has two test suites:
 | Suite | Command | Needs running services | Touches your data |
 | --- | --- | --- | --- |
 | Standard | `npm test` | No | No |
-| Live | `npm run test:live` | LLMCP on port 3000 and llama.cpp on port 8080 | Only if you point it at your normal instance |
+| Live | `npm run test:live` | LLMCP on port 3000 and its managed llama.cpp router | Only if you point it at your normal instance |
 
 Run all commands from the repository folder in PowerShell.
 
@@ -62,11 +62,11 @@ Live tests check the real running system:
 
 | File | What it checks | Requires |
 | --- | --- | --- |
-| `live-system.test.ts` | Page loads, API errors, port conflict handling and a real chat reply | LLMCP on `127.0.0.1:3000`, llama.cpp on `127.0.0.1:8080`, a loaded chat model that is also in `models` |
+| `live-system.test.ts` | Page loads, API errors, port conflict handling and a real chat reply | LLMCP on `127.0.0.1:3000`, the managed llama.cpp router, a loaded chat model that is also in `models` |
 | `memory-pipeline.test.ts` | Real Nomic embeddings, memory storage and recall | LLMCP on port 3000 with the Nomic embedding model selected, and Nomic weights in `models` |
 | `tts-live.test.ts` | Kokoro speech synthesis and the `/api/tts` routes | Kokoro weights in `models`; starts its own temporary server |
 
-The live tests always use ports 3000 and 8080. They do not isolate the LLMCP server they connect to. Whatever instance is on port 3000 receives the test chats.
+The live tests always use the UI on port 3000 and the managed llama.cpp router reported by that server. They do not isolate the LLMCP server they connect to. Whatever instance is on port 3000 receives the test chats.
 
 **Never run live tests while your normal LLMCP is on port 3000.** Use a separate, test-only instance instead.
 
@@ -114,7 +114,7 @@ The live tests always use ports 3000 and 8080. They do not isolate the LLMCP ser
 ### Notes
 
 - **Expected failure message:** One test starts a second LLMCP on port 3000 on purpose. It passes when that second server exits with `EADDRINUSE`, so that error in the output is expected.
-- **Shared model server:** If a llama.cpp server is already running on port 8080, the test instance reuses it. Only the loaded model can change. Your chats and memory are not affected.
+- **Managed model server:** Live tests talk to the llama.cpp router LLMCP started. A foreign server on port 8080 is left running; LLMCP uses another loopback port.
 - **Speed:** The chat and embedding tests load real models and can take several minutes.
 
 ## Common failures
@@ -125,7 +125,7 @@ The live tests always use ports 3000 and 8080. They do not isolate the LLMCP ser
 | `Load a chat model on llama.cpp that is also present in ./models` | Load a chat model in **Settings > Model**, or set `LLMCP_LIVE_MODEL`. |
 | `Local Kokoro weights should exist in ./models` | Add the Kokoro-82M ONNX files to `models`. |
 | Embedding dimensions are not `768` | Select the Nomic embedding model in **Settings > Memory**. |
-| `fetch failed` on port 8080 | Make sure llama.cpp is installed (`llama version`) and the router is ready. |
+| `fetch failed` on the managed llama.cpp port | Make sure llama.cpp is installed (`llama version`) and LLMCP's managed router is ready. |
 
 ## Writing tests
 

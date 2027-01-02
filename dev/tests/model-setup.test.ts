@@ -53,13 +53,14 @@ test('fresh workspaces have zero hardcoded model filenames and discover installe
   assert.ok(!discovered.ggufModels.includes(embeddingFile.slice(0, -5)));
   assert.ok(!discovered.ggufModels.includes(projectorFile.slice(0, -5)), 'projector weights are never chat models');
   assert.ok(!discovered.embeddingModels.includes(projectorFile), 'projector weights are never embedding models');
+  assert.ok(discovered.projectorFiles.some((file) => file.fileName === projectorFile), 'projector files are indexed for vision pairing');
   assert.ok(resolveEmbeddingModel(embeddingFile));
   assert.equal('ocrFiles' in discovered, false);
 });
 
-test('default embeddingRetrieval stops its temporary server immediately after retrieval', async () => {
-  // Verify the exported singleton does not retain a warm embedding process between calls (MODEL_RUNTIME.md)
-  assert.equal((embeddingRetrieval as unknown as { idleMs: number }).idleMs, 0);
+test('default embeddingRetrieval keeps the CPU Nomic server warm between retrievals', async () => {
+  // The embedder stays available for 2 minutes so the next chat turn does not reload Nomic.
+  assert.equal((embeddingRetrieval as unknown as { idleMs: number }).idleMs, 120000);
 });
 
 test('unfetched embedding weights report Git LFS recovery', async (t) => {
@@ -153,6 +154,7 @@ test('model setup explains manual placement and rejects metadata-only imports', 
     onScanDirectory: () => {}, onContextLengthChange: () => {}
   }));
   assert.ok(markup.includes('This screen does not upload model files'));
+  assert.ok(markup.includes('Download GGUF files from Hugging Face'));
   assert.ok(!markup.includes('Import .GGUF into'));
 
   const app = express();
@@ -169,5 +171,5 @@ test('model setup explains manual placement and rejects metadata-only imports', 
   };
   route.stack[0].handle({ body: { fileName: 'missing.gguf', sizeBytes: 123 } }, res);
   assert.equal(status, 410);
-  assert.ok(response.error?.includes('does not upload weights'));
+  assert.ok(response.error?.includes('Model upload is retired'));
 });

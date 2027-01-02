@@ -7,6 +7,7 @@ import { acquireInferenceLock } from '../llamacpp/inferenceLock';
 import { scanLocalFilesystemModels } from '../../server-db';
 import { ggufScanCopyLabel } from '../db/ggufScanRoots';
 import { beginActiveInferenceStream, endActiveInferenceStream, executeLlamaCppLoadWithTtl, refreshActiveTtlTimer } from '../llamacpp/llamaCppTtl';
+import { getManagedLlamaRouterBaseUrl, resolveLlamaRuntimeBaseUrl } from '../llamacpp/llamaRouter';
 import { toLlamaCppTools } from '../llamacpp/llamaCppEngine';
 import {
   estimateSessionContextUsage, markActiveContextCompleted, publishContextPressure
@@ -43,6 +44,7 @@ import { persistInterruptedChatReply } from './chatInterruptedReply';
 import { resolveChatTurnBudget } from './chatTurnBudget';
 import { prepareAutomaticMemoryRecall } from '../llamacpp/automaticMemoryRecall';
 import type { ChatStreamResponse, ChatToolInvocation } from './chatStreamTypes';
+import { assertVisionReady, hydrateVisionMessages } from './chatVisionPayload';
 export function registerChatRoutes(
   app: Express,
   getLocalDb: () => LocalDatabaseSchema,
@@ -175,11 +177,11 @@ export function createChatHandler(
     const modelConfig = resolveModelConfig(
       localDb.engineSettings.modelConfigs, modelId, localDb.engineSettings.activeModelId
     );
-    let llamaCppBase = sanitizeLoopbackEndpoint(
+    let llamaCppBase = resolveLlamaRuntimeBaseUrl(sanitizeLoopbackEndpoint(
       localDb.engineSettings.llamaCppBaseUrl, APP_ENV.llamaCppBaseUrl
-    );
+    ));
     while (llamaCppBase.endsWith('/')) llamaCppBase = llamaCppBase.slice(0, -1);
-    const targetEndpoint = `${llamaCppBase}/v1/chat/completions`;
+    let targetEndpoint = `${llamaCppBase}/v1/chat/completions`;
 
     const { messages: prunedMessages, evictedMessages: prePrunedMessages } = pruneChatHistory(
       messages,
@@ -270,6 +272,8 @@ export function createChatHandler(
         throw new Error(`Failed to load model: ${loadResult.error || 'llama.cpp unavailable'}; offline fallback is disabled.`);
       }
       runtimeModelId = loadResult.modelId;
+      const managedBase = getManagedLlamaRouterBaseUrl();
+      if (managedBase) { llamaCppBase = managedBase; targetEndpoint = `${llamaCppBase}/v1/chat/completions`; }
       sendEvent('status', { phase: 'context_preparation', message: 'Preparing the prompt and active context...' });
       const configuredContextTokens = modelConfig.contextSize;
       if (abortController.signal.aborted) return;
@@ -351,9 +355,10 @@ export function createChatHandler(
           remainingReasoningTokens,
           contextSummaryIncluded: unifiedSystemPrompt.includes('Preserved Context Summary')
         });
+        assertVisionReady(runtimeModelId, fittedContext.messages);
         const openAiMessages = [
           { role: 'system', content: unifiedSystemPrompt },
-          ...fittedContext.messages
+          ...hydrateVisionMessages(fittedContext.messages)
         ];
         const memoryProbeMaxTokens = Math.max(1, Math.floor(memoryProbeLimitForRound({
           fitted: fittedContext, roundMessages: [], answerTokens: effectiveRoundGen.maxTokens,

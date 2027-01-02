@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { APP_ENV } from '../config/env';
-import { ensureLocalDb, resolveDiscoveredGgufFilePath, scanLocalFilesystemModels } from '../../server-db';
-import { HARDWARE_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { ensureLocalDb, resolveDiscoveredGgufFilePath, saveLocalDb, scanLocalFilesystemModels } from '../../server-db';
+import { HARDWARE_DEFAULTS, VISION_DEFAULTS } from '../../src/data/runtimeDefaults';
+import { pairVisionProjector } from '../models/visionProjectors';
 import { resolveLlamaServerBinary } from './llamaCppTtl';
 import { stopLlamaChildProcess } from './processLifecycle';
 import { getModelComparisonStem } from '../../src/utils/modelIdResolver';
@@ -45,7 +46,29 @@ function resolveEndpointPortLabel(baseUrl: string): string {
 }
 
 function emptyBuiltInServerError(baseUrl: string): string {
-  return `LLMCP's built-in server is not ready. Stop the other process using port ${resolveEndpointPortLabel(baseUrl)} and retry built-in server startup.`;
+  return `LLMCP's built-in server is not ready. Retry built-in server startup. LLMCP starts its own local server and uses the next free loopback port when ${resolveEndpointPortLabel(baseUrl)} is already taken.`;
+}
+
+function stripTrailingSlash(value: string): string {
+  let next = value;
+  while (next.endsWith('/')) next = next.slice(0, -1);
+  return next;
+}
+
+function persistManagedRouterUrl(baseUrl: string): void {
+  const next = stripTrailingSlash(baseUrl);
+  const db = ensureLocalDb();
+  if (db.engineSettings.llamaCppBaseUrl === next) return;
+  db.engineSettings.llamaCppBaseUrl = next;
+  saveLocalDb(db);
+}
+
+export function getManagedLlamaRouterBaseUrl(): string {
+  return hasManagedRouter() ? stripTrailingSlash(routerStatus.baseUrl) : '';
+}
+
+export function resolveLlamaRuntimeBaseUrl(configured: string): string {
+  return getManagedLlamaRouterBaseUrl() || stripTrailingSlash(configured);
 }
 
 // A hard-killed server never runs its exit cleanup, so sweep old preset folders on the next start.
@@ -142,18 +165,20 @@ function setLlamaRouterStatus(status: LlamaRouterStatus): void {
 
 export async function refreshLlamaRouterStatus(baseUrl = APP_ENV.llamaCppBaseUrl): Promise<LlamaRouterStatus> {
   if (starting || routerStatus.state === 'starting') return getLlamaRouterStatus();
-  const status = await probe(baseUrl);
-  if (status === 'ready' || (status === 'empty' && hasManagedRouter())) {
-    setLlamaRouterStatus({ state: 'ready', baseUrl, managed: hasManagedRouter() });
+  const managedUrl = hasManagedRouter() ? stripTrailingSlash(routerStatus.baseUrl || baseUrl) : '';
+  const probeUrl = managedUrl || baseUrl;
+  const status = await probe(probeUrl);
+  if (hasManagedRouter() && (status === 'ready' || status === 'empty')) {
+    setLlamaRouterStatus({ state: 'ready', baseUrl: probeUrl, managed: true });
   } else {
     setLlamaRouterStatus({
       state: 'unavailable',
-      baseUrl,
+      baseUrl: probeUrl,
       managed: false,
-      error: status === 'empty'
-        ? emptyBuiltInServerError(baseUrl)
+      error: !hasManagedRouter() && (status === 'ready' || status === 'empty' || status === 'occupied')
+        ? emptyBuiltInServerError(probeUrl)
         : status === 'occupied'
-          ? `Port ${resolveEndpointPortLabel(baseUrl)} is occupied by a service that is not a healthy llama.cpp server.`
+          ? `Port ${resolveEndpointPortLabel(probeUrl)} is occupied by a service that is not a healthy llama.cpp server.`
           : 'No healthy llama.cpp router is responding.'
     });
   }
@@ -163,15 +188,20 @@ export async function refreshLlamaRouterStatus(baseUrl = APP_ENV.llamaCppBaseUrl
 export function buildRouterPreset(options?: {
   configs?: Record<string, LlamaCppModelConfig>;
   models?: DiscoveredGgufFile[];
+  projectors?: DiscoveredGgufFile[];
   defaultModelId?: string;
 }): string {
   const localDb = ensureLocalDb();
   const configs = options?.configs ?? localDb.engineSettings.modelConfigs ?? {};
-  const models = options?.models ?? scanLocalFilesystemModels().ggufFiles;
+  const scan = options?.models ? null : scanLocalFilesystemModels();
+  const models = options?.models ?? scan?.ggufFiles ?? [];
+  const projectors = options?.projectors ?? scan?.projectorFiles ?? [];
   const defaultModelId = options?.defaultModelId ?? localDb.engineSettings.activeModelId;
   const lines = ['version = 1'];
   for (const model of models) {
     const modelPath = resolveDiscoveredGgufFilePath(model);
+    const projector = pairVisionProjector(model, projectors, models);
+    const projectorPath = projector ? resolveDiscoveredGgufFilePath(projector) : '';
     if (
       !model.id.trim() ||
       [model.id, modelPath].some((value) => value.includes('\n') || value.includes('\r') || value.includes('\0')) ||
@@ -188,6 +218,9 @@ export function buildRouterPreset(options?: {
       `ctx-size = ${config.contextSize}`, `threads = ${config.threads}`,
       `n-gpu-layers = ${config.gpuLayers === 'auto' ? -1 : config.gpuLayers}`,
       `flash-attn = ${config.flashAttention ? 'on' : 'off'}`, 'parallel = 1');
+    if (projectorPath) {
+      lines.push(`mmproj = ${projectorPath}`, `mmproj-offload = ${VISION_DEFAULTS.mmprojOffload ? 'on' : 'off'}`);
+    }
   }
   return `${lines.join('\n')}\n`;
 }
@@ -195,8 +228,8 @@ export function buildRouterPreset(options?: {
 async function probe(baseUrl: string): Promise<'ready' | 'empty' | 'occupied' | 'absent'> {
   try {
     const [response, health] = await Promise.all([
-      fetch(`${baseUrl}/v1/models`, { redirect: 'error', signal: AbortSignal.timeout(3000) }),
-      fetch(`${baseUrl}/health`, { redirect: 'error', signal: AbortSignal.timeout(3000) })
+      fetch(`${baseUrl}/v1/models`, { redirect: 'error', signal: AbortSignal.timeout(HARDWARE_DEFAULTS.routerProbeTimeoutMs) }),
+      fetch(`${baseUrl}/health`, { redirect: 'error', signal: AbortSignal.timeout(HARDWARE_DEFAULTS.routerProbeTimeoutMs) })
     ]);
     if (!response.ok) return 'occupied';
     const json: unknown = await response.json();
@@ -209,6 +242,20 @@ async function probe(baseUrl: string): Promise<'ready' | 'empty' | 'occupied' | 
   }
 }
 
+async function resolveManagedBindUrl(requestedUrl: string): Promise<string> {
+  if (await probe(requestedUrl) === 'absent') return requestedUrl;
+  const url = new URL(requestedUrl);
+  const startPort = Number(url.port || (url.protocol === 'https:' ? '443' : '80'));
+  for (let offset = 1; offset <= HARDWARE_DEFAULTS.routerFallbackPortAttempts; offset++) {
+    const port = startPort + offset;
+    if (port > 65535) break;
+    url.port = String(port);
+    const candidate = url.origin;
+    if (await probe(candidate) === 'absent') return candidate;
+  }
+  throw new Error(emptyBuiltInServerError(requestedUrl));
+}
+
 export async function ensureLlamaRouter(
   baseUrl = APP_ENV.llamaCppBaseUrl,
   findBinary = resolveLlamaServerBinary,
@@ -216,44 +263,38 @@ export async function ensureLlamaRouter(
 ): Promise<void> {
   if (starting) return starting;
   starting = (async () => {
-    setLlamaRouterStatus({ state: 'starting', baseUrl, managed: hasManagedRouter() });
+    let bindUrl = stripTrailingSlash(child ? (routerStatus.baseUrl || baseUrl) : baseUrl);
+    setLlamaRouterStatus({ state: 'starting', baseUrl: bindUrl, managed: hasManagedRouter() });
     try {
-      const status = await probe(baseUrl);
-      if (status === 'occupied') {
-        throw new Error(`Port ${resolveEndpointPortLabel(baseUrl)} is occupied by a service that is not a healthy llama.cpp server.`);
-      }
-      if (status === 'empty' && !child) {
-        throw new Error(emptyBuiltInServerError(baseUrl));
-      }
       const binary = await findBinary();
       if (!binary) throw new Error("LLMCP's built-in llama.cpp server could not start.");
       const mergedConfigs = configOverrides
         ? { ...(ensureLocalDb().engineSettings.modelConfigs ?? {}), ...configOverrides }
         : undefined;
-      if (status === 'ready' || status === 'empty') {
-        if (!child) {
-          setLlamaRouterStatus({ state: 'ready', baseUrl, managed: false });
-          return;
-        }
+      if (child) {
+        const status = await probe(bindUrl);
         const preset = buildRouterPreset(mergedConfigs ? { configs: mergedConfigs } : undefined);
-        if (preset === activePreset) {
-          setLlamaRouterStatus({ state: 'ready', baseUrl, managed: true });
+        if ((status === 'ready' || status === 'empty') && preset === activePreset) {
+          persistManagedRouterUrl(bindUrl);
+          setLlamaRouterStatus({ state: 'ready', baseUrl: bindUrl, managed: true });
           return;
         }
         await stopManagedRouterAsync();
-        for (let i = 0; i < 50 && await probe(baseUrl) !== 'absent'; i++) {
+        for (let i = 0; i < 50 && await probe(bindUrl) !== 'absent'; i++) {
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
-        if (await probe(baseUrl) !== 'absent') {
-          throw new Error(`Previous llama.cpp router did not release ${baseUrl} in time.`);
+        if (await probe(bindUrl) !== 'absent') {
+          throw new Error(`Previous llama.cpp router did not release ${bindUrl} in time.`);
         }
+      } else {
+        bindUrl = await resolveManagedBindUrl(bindUrl);
       }
       const preset = buildRouterPreset(mergedConfigs ? { configs: mergedConfigs } : undefined);
       removeStaleRouterDirectories();
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), ROUTER_DIR_PREFIX));
       const presetPath = path.join(directory, 'models.ini');
       fs.writeFileSync(presetPath, preset, { mode: 0o600 });
-      const url = new URL(baseUrl);
+      const url = new URL(bindUrl);
       const routerHost = url.hostname.startsWith('[') && url.hostname.endsWith(']')
         ? url.hostname.slice(1, -1)
         : url.hostname;
@@ -263,7 +304,8 @@ export async function ensureLlamaRouter(
         '--models-preset', presetPath,
         '--models-max', String(HARDWARE_DEFAULTS.routerMaxLoadedModels),
         '--host', routerHost,
-        '--port', routerPort
+        '--port', routerPort,
+        '--image-max-tokens', String(VISION_DEFAULTS.imageMaxTokens)
       ], {
         stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true
       });
@@ -278,7 +320,7 @@ export async function ensureLlamaRouter(
         stopManagedRouter();
         setLlamaRouterStatus({
           state: 'unavailable',
-          baseUrl,
+          baseUrl: bindUrl,
           managed: false,
           error: `llama.cpp router exited unexpectedly (${signal || code || 'unknown'}).`
         });
@@ -287,21 +329,23 @@ export async function ensureLlamaRouter(
         cleanupRegistered = true;
         process.once('exit', stopManagedRouter);
       }
-      for (let i = 0; i < 100; i++) {
+      const startupAttempts = Math.max(1, Math.round(HARDWARE_DEFAULTS.routerStartupTimeoutMs / 100));
+      for (let i = 0; i < startupAttempts; i++) {
         await new Promise((resolve) => setTimeout(resolve, 100));
         if (child !== processToStart) throw new Error(`llama.cpp router exited during startup: ${details}`);
-        const startupStatus = await probe(baseUrl);
+        const startupStatus = await probe(bindUrl);
         if (startupStatus === 'ready' || startupStatus === 'empty') {
-          setLlamaRouterStatus({ state: 'ready', baseUrl, managed: true });
+          persistManagedRouterUrl(bindUrl);
+          setLlamaRouterStatus({ state: 'ready', baseUrl: bindUrl, managed: true });
           return;
         }
       }
       await stopManagedRouterAsync();
-      throw new Error(`llama.cpp router did not become ready at ${baseUrl}: ${details}`);
+      throw new Error(`llama.cpp router did not become ready at ${bindUrl}: ${details}`);
     } catch (error) {
       setLlamaRouterStatus({
         state: 'unavailable',
-        baseUrl,
+        baseUrl: bindUrl,
         managed: hasManagedRouter(),
         error: error instanceof Error ? error.message : String(error)
       });
@@ -311,19 +355,24 @@ export async function ensureLlamaRouter(
   return starting;
 }
 
-export async function unloadRouterModel(baseUrl: string, modelId: string, timeoutMs = 30000): Promise<void> {
+export async function unloadRouterModel(
+  baseUrl: string,
+  modelId: string,
+  timeoutMs: number = HARDWARE_DEFAULTS.routerUnloadTimeoutMs
+): Promise<void> {
   const response = await fetch(`${baseUrl}/models/unload`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ model: modelId }),
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(timeoutMs),
     redirect: 'error'
   });
   if (!response.ok) throw new Error(`llama.cpp model unload failed (${response.status}): ${await response.text()}`);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const modelsResponse = await fetch(`${baseUrl}/v1/models`, {
-      signal: AbortSignal.timeout(Math.max(1, Math.min(3000, deadline - Date.now()))), redirect: 'error'
+      signal: AbortSignal.timeout(Math.max(1, Math.min(HARDWARE_DEFAULTS.routerDiscoveryTimeoutMs, deadline - Date.now()))),
+      redirect: 'error'
     });
     if (!modelsResponse.ok) throw new Error(`llama.cpp unload verification failed (HTTP ${modelsResponse.status}).`);
     const body = await modelsResponse.json() as { data?: Array<{ id?: string; status?: { value?: string } }> };
@@ -340,7 +389,10 @@ export async function unloadRouterModel(baseUrl: string, modelId: string, timeou
 export async function loadRouterModel(baseUrl: string, modelId: string, requireModelControl = false): Promise<string> {
   const stem = getModelComparisonStem(modelId);
   const findModel = async () => {
-    const response = await fetch(`${baseUrl}/v1/models`, { signal: AbortSignal.timeout(3000), redirect: 'error' });
+    const response = await fetch(`${baseUrl}/v1/models`, {
+      signal: AbortSignal.timeout(HARDWARE_DEFAULTS.routerDiscoveryTimeoutMs),
+      redirect: 'error'
+    });
     if (!response.ok) throw new Error(`Built-in server model discovery failed (HTTP ${response.status}).`);
     const body = await response.json() as { data?: Array<{ id?: string; status?: { value?: string } }> };
     if (!Array.isArray(body.data)) throw new Error('Built-in server returned an invalid model list.');
@@ -357,11 +409,13 @@ export async function loadRouterModel(baseUrl: string, modelId: string, requireM
   if (model.status.value === 'unloaded') {
     const response = await fetch(`${baseUrl}/models/load`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: id }), signal: AbortSignal.timeout(30000), redirect: 'error'
+      body: JSON.stringify({ model: id }),
+      signal: AbortSignal.timeout(HARDWARE_DEFAULTS.routerLoadTimeoutMs),
+      redirect: 'error'
     });
     if (!response.ok) throw new Error(`llama.cpp could not load "${id}" (HTTP ${response.status}): ${await response.text()}`);
   }
-  const deadline = Date.now() + 180000;
+  const deadline = Date.now() + HARDWARE_DEFAULTS.routerLoadTimeoutMs;
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 150));
     model = await findModel();

@@ -5,10 +5,11 @@ export interface ChatHistoryMessage {
   id?: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
+  imageIds?: string[];
 }
 
 export function pruneChatHistory(
-  messages: Array<{ id?: string; role?: string; content?: string }>,
+  messages: Array<{ id?: string; role?: string; content?: string; imageIds?: string[] }>,
   maxHistoryMessages: number,
   maxHistoryChars: number
 ): { messages: ChatHistoryMessage[]; evictedMessages: ChatHistoryMessage[] } {
@@ -17,7 +18,8 @@ export function pruneChatHistory(
     .map((message) => ({
       ...(typeof message.id === 'string' && message.id.trim() ? { id: message.id.trim() } : {}),
       role: message.role === 'assistant' || message.role === 'system' ? message.role : 'user',
-      content: String(message.content).trim()
+      content: String(message.content).trim(),
+      ...(Array.isArray(message.imageIds) && message.imageIds.length > 0 ? { imageIds: message.imageIds } : {})
     }));
   const evictedMessages: ChatHistoryMessage[] = [];
 

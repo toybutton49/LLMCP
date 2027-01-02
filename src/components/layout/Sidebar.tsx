@@ -1,12 +1,13 @@
 import React from 'react';
 import {
   MessageSquare, BarChart2, Settings,
-  Plus, Pencil, Check, Trash2, Search, X, PanelLeftClose, PanelLeftOpen
+  Plus, Pencil, Check, Trash2, Search, X, PanelLeftClose, PanelLeftOpen, Pin
 } from 'lucide-react';
-import { WorkspaceSession } from '../../data/seedData';
+import { WorkspaceMessage, WorkspaceSession } from '../../data/seedData';
 import { LlmcpLogo } from './LlmcpLogo';
 import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 import { OctopusIcon } from './OctopusIcon';
+import { filterAndSortChatSessions } from '../../utils/chatSessionSearch';
 
 export type WorkspaceTab = 'chat' | 'memory' | 'analytics' | 'gateway';
 
@@ -19,6 +20,8 @@ export interface SidebarProps {
   onNewSession: () => void;
   onRenameSession?: (sessionId: string, title: string) => void;
   onDeleteSession: (sessionId: string) => void;
+  messagesBySession?: Record<string, WorkspaceMessage[]>;
+  onTogglePin?: (sessionId: string) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   mobileOpen: boolean;
@@ -38,6 +41,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onNewSession,
   onRenameSession,
   onDeleteSession,
+  messagesBySession,
+  onTogglePin,
   searchQuery,
   onSearchChange,
   mobileOpen,
@@ -86,10 +91,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const desktopWidthClass = collapsed ? 'lg:w-16' : 'lg:w-64';
-  const normalizedSearch = searchQuery.trim().toLowerCase();
-  const filteredSessions = normalizedSearch
-    ? sessions.filter((s) => s.title.toLowerCase().includes(normalizedSearch))
-    : sessions;
+  const filteredSessions = filterAndSortChatSessions(sessions, searchQuery, messagesBySession);
 
   const sidebarContent = (
     <aside
@@ -215,7 +217,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Chat Sessions List (Hidden on Desktop when Collapsed) */}
       <div
-        className={`flex-1 flex flex-col min-h-0 p-2.5 ${
+        className={`sidebar-conversations flex-1 flex flex-col min-h-0 p-2.5 ${
           collapsed ? 'lg:hidden' : ''
         }`}
       >
@@ -245,8 +247,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Filter chats (Ctrl+K)..."
-            aria-label="Filter chats"
+            placeholder="Filter chats (Ctrl+K)"
+            aria-label="Filter chats and messages"
             className="w-full pl-8 pr-7 py-1.5 text-xs rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 placeholder-zinc-400 focus-accent"
           />
           {searchQuery && (
@@ -327,12 +329,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   ) : (
                     <>
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-medium truncate">{session.title}</div>
+                        <div className="text-xs font-medium truncate flex items-center gap-1">
+                          {session.pinned === true && (
+                            <Pin className="w-3 h-3 shrink-0 text-accent" aria-hidden="true" />
+                          )}
+                          <span className="truncate">{session.title}</span>
+                        </div>
                         <div className="mt-0.5 text-[0.75rem] tabular-nums text-zinc-500 dark:text-zinc-400">
                           <span className="whitespace-nowrap shrink-0">{session.messageCount} msgs</span>
                         </div>
                       </div>
                       <div className="absolute right-1.5 top-1/2 -translate-y-1/2 hidden group-hover:flex group-focus-within:flex items-center gap-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 shadow-xs pointer-coarse:static pointer-coarse:flex pointer-coarse:translate-y-0 pointer-coarse:bg-transparent pointer-coarse:shadow-none pointer-coarse:shrink-0">
+                        <button
+                          type="button"
+                          data-testid={`pin-chat-${session.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onTogglePin?.(session.id);
+                          }}
+                          title={session.pinned === true ? 'Unpin conversation' : 'Pin conversation'}
+                          aria-label={session.pinned === true ? `Unpin conversation ${session.title}` : `Pin conversation ${session.title}`}
+                          aria-pressed={session.pinned === true}
+                          className={`p-1 rounded hover:bg-zinc-300/40 dark:hover:bg-zinc-700/50 transition-all cursor-pointer ${
+                            session.pinned === true
+                              ? 'text-accent'
+                              : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                          }`}
+                        >
+                          <Pin className="w-3 h-3" />
+                        </button>
                         {onRenameSession && (
                           <button
                             type="button"
@@ -426,7 +451,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }
         }}
         title="Delete Conversation?"
-        description="Are you sure you want to delete this conversation? It is removed from your chat list. Memory archived from it stays in the append-only memory store and can still be recalled."
+        description="Are you sure you want to delete this conversation? It is removed from your chat list, and its conversation memory is forgotten so it can no longer be searched or recalled. Saved directives stay unless you delete them."
         itemName={sessionToDelete?.title}
         confirmLabel="Delete"
       />

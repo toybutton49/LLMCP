@@ -8,6 +8,7 @@ import {
   ParsedMarkdownBlock,
   renderInlineTokens
 } from './markdownParser';
+import { highlightCode } from './markdownHighlight';
 
 interface MarkdownContentProps {
   content: string;
@@ -291,7 +292,7 @@ const MarkdownContentInner: React.FC<MarkdownContentProps> = ({ content }) => {
                 </button>
               </div>
               <pre className="p-3.5 text-[0.78125rem] font-mono overflow-x-auto leading-relaxed text-zinc-100">
-                <code>{seg.body}</code>
+                <code>{highlightCode(seg.body, seg.lang)}</code>
               </pre>
             </div>
           );

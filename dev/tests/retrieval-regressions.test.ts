@@ -138,7 +138,7 @@ test('a strong semantic hit prunes the weak tail instead of filling topK with un
   assert.equal(result.hits[0].cuid, records[0].cuid);
 });
 
-test('superseded chunks of current messages are excluded without hiding deleted-chat archives', async (t) => {
+test('inactive conversation records, including deleted-chat turns, stay out of memory search', async (t) => {
   const now = new Date().toISOString();
   const records: VectorDbRecord[] = [
     { cuid: 'c1abcde12345', sourceKey: 'turn:current:message', recordType: 'conversation_turn',
@@ -159,7 +159,7 @@ test('superseded chunks of current messages are excluded without hiding deleted-
       category: 'test', chunkIndex: 0, text: document.content, similarityScore: 0.9
     })) });
   assert.ok(result.formattedContext.includes('SILVER-492'));
-  assert.ok(result.formattedContext.includes('COPPER-234'));
+  assert.ok(!result.formattedContext.includes('COPPER-234'), 'a deleted chat turn must not remain searchable');
   assert.ok(!result.formattedContext.includes('BRONZE-100'));
 });
 

@@ -69,9 +69,18 @@ assert.equal(fs.existsSync(path.join(process.cwd(), '.local-data', 'llmcp-db.bak
 assert.equal(fs.existsSync(path.join(userFilesDir, '.gitkeep')), true);
 assert.equal(fs.existsSync(path.join(userFilesDir, 'sensitive-note.txt')), true);
 assert.equal(fs.readFileSync(path.join(userFilesDir, 'sensitive-note.txt'), 'utf8'), 'private user content');
-const resetRecords = octoVectorDb.getAllRecords().filter((record) =>
-  record.sourceKey === 'memory:reset-memory' ||
-  record.sourceKey === `turn:${sessionId}:reset-message`
+const resetRecords = octoVectorDb.getAllRecords();
+assert.equal(
+  resetRecords.some((record) => record.sourceKey === `turn:${sessionId}:reset-message`),
+  false,
+  'workspace reset forgets conversation records from cleared chats'
 );
-assert.equal(resetRecords.length, 2, 'workspace reset keeps archived vectors (append-only)');
-assert.ok(resetRecords.every((record) => record.sourceActive === false));
+assert.equal(
+  resetRecords.some((record) => record.text.includes('This conversation record must disappear after workspace reset.')),
+  false,
+  'reset chat text must not remain on disk'
+);
+const resetDirective = resetRecords.find((record) => record.sourceKey === 'memory:reset-memory');
+if (resetDirective) {
+  assert.equal(resetDirective.sourceActive, false, 'a reset directive may stay stored only while inactive');
+}

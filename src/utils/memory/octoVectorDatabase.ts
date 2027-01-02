@@ -13,6 +13,7 @@ import type { WorkspaceMessage, WorkspaceSession } from '../../data/seedData';
 import type { EmbedWriteInput, VectorDbFileSchema, VectorDbRecord } from './octoVectorTypes';
 import {
   ORIGIN_SCORE_MULTIPLIERS,
+  conversationChatStillPresent,
   getNeuralEmbeddingHash,
   isPrunedOrAbortedTurnText,
   isLowValueAssistantTurn,
@@ -134,8 +135,8 @@ export class OctoVectorDatabase {
   }
 
   /**
-   * Turns archived before importance rating existed (including detached turns from deleted chats,
-   * which live syncs never revisit) are rated once so every searched record carries a ranking boost.
+   * Turns archived before importance rating existed are rated once so every searched record
+   * carries a ranking boost. Deleted-chat turns are forgotten on sync and are not rated here.
    */
   private rateUnratedTurn(record: VectorDbRecord): VectorDbRecord {
     if (record.recordType !== 'conversation_turn' || typeof record.importance === 'number') return record;
@@ -172,6 +173,15 @@ export class OctoVectorDatabase {
     const record = this.recordsByKey.get(sourceKey);
     if (!record || record.sourceActive === active) return;
     this.recordsByKey.set(sourceKey, { ...record, sourceActive: active, updatedAt: new Date().toISOString() });
+    this.dirty = true;
+  }
+
+  private forgetConversationRecord(sourceKey: string): void {
+    if (!this.recordsByKey.has(sourceKey)) return;
+    this.recordsByKey.delete(sourceKey);
+    this.syncedTurnCache.delete(sourceKey);
+    const chunkMarker = sourceKey.lastIndexOf(':chunk:');
+    if (chunkMarker >= 0) this.syncedTurnCache.delete(sourceKey.slice(0, chunkMarker));
     this.dirty = true;
   }
 
@@ -379,12 +389,24 @@ export class OctoVectorDatabase {
       }
     }
 
-    for (const [key, record] of this.recordsByKey) {
-      const managed =
-        (params.memories !== undefined && key.startsWith('memory:') && record.recordType === 'memory_directive') ||
-        (params.messagesBySession !== undefined && (key.startsWith('turn:') || key.startsWith('tool:')) && record.recordType === 'conversation_turn');
-      // Append-only: records whose chat or memory is gone are detached, never removed.
-      if (managed) this.setSourceActive(key, managedKeys.has(key));
+    for (const [key, record] of Array.from(this.recordsByKey.entries())) {
+      const conversationRecord =
+        params.messagesBySession !== undefined &&
+        (key.startsWith('turn:') || key.startsWith('tool:')) &&
+        record.recordType === 'conversation_turn';
+      if (conversationRecord) {
+        if (key.startsWith('tool:')) {
+          if (conversationChatStillPresent(record, params)) this.setSourceActive(key, true);
+          else this.forgetConversationRecord(key);
+          continue;
+        }
+        if (!managedKeys.has(key)) this.forgetConversationRecord(key);
+        continue;
+      }
+      // Deactivated directives that still exist stay stored and inactive; deleted chats do not.
+      if (params.memories !== undefined && key.startsWith('memory:') && record.recordType === 'memory_directive') {
+        this.setSourceActive(key, managedKeys.has(key));
+      }
     }
 
     const currentPath = this.resolveFilePath();

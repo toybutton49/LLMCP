@@ -11,7 +11,7 @@ import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { getModelComparisonStem } from '../../src/utils/modelIdResolver';
 import { DEFAULT_LLAMA_CPP_MODEL_CONFIG, normalizeModelConfigs } from '../db/modelConfigs';
 import { acquireInferenceLock } from './inferenceLock';
-import { ensureLlamaRouter, hasManagedRouter, loadRouterModel, unloadRouterModel } from './llamaRouter';
+import { ensureLlamaRouter, getManagedLlamaRouterBaseUrl, hasManagedRouter, loadRouterModel, resolveLlamaRuntimeBaseUrl, unloadRouterModel } from './llamaRouter';
 
 const execFileAsync = promisify(execFile);
 export function getLlamaServerPort(baseUrl = APP_ENV.llamaCppBaseUrl): number {
@@ -259,7 +259,7 @@ export async function executeLlamaCppLoadWithTtl(
   const relativeModelPath = resolvedOnDisk?.fullPath
     || `${modelsDir.endsWith('/') ? modelsDir.slice(0, -1) : modelsDir}/${fileName}`;
   const ctxSize = options?.contextSize || DEFAULT_LLAMA_CPP_MODEL_CONFIG.contextSize;
-  const command = `POST ${baseUrl}/models/load`;
+  const command = `POST ${resolveLlamaRuntimeBaseUrl(baseUrl)}/models/load`;
   const now = new Date().toISOString();
 
   if (!cleanModel) {
@@ -297,6 +297,8 @@ export async function executeLlamaCppLoadWithTtl(
           : undefined;
         await ensureLlamaRouter(baseUrl, undefined, override);
       }
+      const managedUrl = getManagedLlamaRouterBaseUrl();
+      if (managedUrl) baseUrl = managedUrl;
     } catch (error) {
       return { success: false, modelId: effectiveModelId, modelPath: relativeModelPath,
         ttlSeconds: boundedTtl, command, error: error instanceof Error ? error.message : String(error), executedAt: now };

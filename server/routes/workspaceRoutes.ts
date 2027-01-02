@@ -29,7 +29,9 @@ import {
 } from '../llamacpp/llamaCppEngine';
 import { APP_ENV } from '../config/env';
 import { registerNativeAndQueryRoutes } from './nativeAndQueryRoutes';
+import { registerModelLibraryRoutes } from './modelLibraryRoutes';
 import { updateActiveModelTtl } from '../llamacpp/llamaCppTtl';
+import { getManagedLlamaRouterBaseUrl } from '../llamacpp/llamaRouter';
 import { validateWorkspaceSync } from './workspaceValidation';
 import { registerMemoryProbeRoute } from './memoryProbeRoute';
 import { asyncRoute, clampInt, clampNumber, isPlainObjectBody, sanitizeObjectBody } from './routeHelpers';
@@ -43,6 +45,7 @@ export function registerWorkspaceRoutes(
 ): void {
   registerMemoryProbeRoute(app, getLocalDb);
   registerNativeAndQueryRoutes(app, getLocalDb);
+  registerModelLibraryRoutes(app, getLocalDb);
 
   // 1. Local Disk Database Persistence Endpoints
   app.get('/api/local-db', (_req, res) => {
@@ -64,7 +67,7 @@ export function registerWorkspaceRoutes(
     const freshDb = resetLocalDbToFreshInstall();
     setLocalDb(freshDb);
     const { current } = bumpWorkspaceRevision();
-    // The vector memory store is append-only; a workspace reset only detaches its sources.
+    // Reset forgets conversation records from cleared chats so they cannot stay searchable.
     octoVectorDb.syncFromStores({
       messagesBySession: freshDb.messagesBySession,
       memories: freshDb.memories,
@@ -120,14 +123,15 @@ export function registerWorkspaceRoutes(
           typeof incoming.engineSettings.activeModelId === 'string'
             ? incoming.engineSettings.activeModelId.trim().slice(0, 120)
             : localDb.engineSettings.activeModelId,
-        llamaCppBaseUrl:
+        llamaCppBaseUrl: getManagedLlamaRouterBaseUrl() || (
           typeof incoming.engineSettings.llamaCppBaseUrl === 'string' &&
           incoming.engineSettings.llamaCppBaseUrl.trim()
             ? sanitizeLoopbackEndpoint(
                 incoming.engineSettings.llamaCppBaseUrl,
                 localDb.engineSettings.llamaCppBaseUrl || APP_ENV.llamaCppBaseUrl
               )
-            : localDb.engineSettings.llamaCppBaseUrl || APP_ENV.llamaCppBaseUrl,
+            : localDb.engineSettings.llamaCppBaseUrl || APP_ENV.llamaCppBaseUrl
+        ),
         defaultTemperature:
           typeof incoming.engineSettings.defaultTemperature === 'number'
             ? Math.max(GENERATION_DEFAULTS.minTemperature, Math.min(GENERATION_DEFAULTS.maxTemperature, incoming.engineSettings.defaultTemperature))
@@ -292,6 +296,8 @@ export function registerWorkspaceRoutes(
         APP_ENV.llamaCppBaseUrl
       );
     }
+    const managedRouterUrl = getManagedLlamaRouterBaseUrl();
+    if (managedRouterUrl) nextEngine.llamaCppBaseUrl = managedRouterUrl;
     nextEngine.defaultTemperature = clampNumber(
       body.defaultTemperature,
       GENERATION_DEFAULTS.minTemperature,
@@ -401,7 +407,7 @@ export function registerWorkspaceRoutes(
         : localDb.engineSettings.llamaCppBaseUrl;
     const targetUrl = sanitizeLoopbackEndpoint(requestedUrl || '', APP_ENV.llamaCppBaseUrl);
 
-    localDb.engineSettings.llamaCppBaseUrl = targetUrl;
+    localDb.engineSettings.llamaCppBaseUrl = getManagedLlamaRouterBaseUrl() || targetUrl;
     localDb.engineSettings.activeProviderId = 'llamacpp';
 
     const discovered = await discoverInstalledModels(localDb);
@@ -414,7 +420,7 @@ export function registerWorkspaceRoutes(
       ? `Connected to built-in llama.cpp runtime at ${targetUrl} (${providerModels.length} .gguf model(s) in ${scanLocations}).`
       : providerModels.length > 0
       ? `Discovered ${providerModels.length} .gguf model(s) in ${scanLocations}. Retry the built-in server startup for live inference.`
-      : `No .gguf models detected in ${scanLocations} yet. Place a quantized .gguf file in a scanned folder and click Scan.`;
+      : `No .gguf models detected in ${scanLocations} yet. Place a quantized .gguf file in the LLMCP models folder and click Scan.`;
 
     res.json({
       reachable,
@@ -433,7 +439,15 @@ export function registerWorkspaceRoutes(
   // 4. Local Providers Endpoint (Built-In llama.cpp Core)
   app.get('/api/providers', asyncRoute(async (_req, res) => {
     const localDb = getLocalDb();
+    const previousChat = localDb.engineSettings.activeModelId;
+    const previousNomic = localDb.memoryEmbeddingConfig.embeddingModel;
     const discovered = await discoverInstalledModels(localDb);
+    if (
+      localDb.engineSettings.activeModelId !== previousChat ||
+      localDb.memoryEmbeddingConfig.embeddingModel !== previousNomic
+    ) {
+      saveLocalDb(localDb);
+    }
 
     res.json({
       proxyMode: 'strictly-local-loopback',

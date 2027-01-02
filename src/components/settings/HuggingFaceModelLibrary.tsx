@@ -6,7 +6,7 @@ import { ConfirmDeleteModal } from '../modals/ConfirmDeleteModal';
 interface LibraryFile {
   fileName: string;
   modelId: string;
-  role: 'chat' | 'embedding' | 'other';
+  role: 'chat' | 'embedding' | 'projector' | 'other';
   sizeBytes: number;
   quantization: string;
   managed: boolean;
@@ -200,7 +200,7 @@ export function HuggingFaceModelLibrary({ onLibraryChanged }: HuggingFaceModelLi
           Hugging Face model library
         </h4>
         <p className="text-xs text-zinc-400 mt-0.5">
-          Search Hugging Face, download a GGUF into the LLMCP models folder, and delete files this app manages. Models found in other library folders stay on disk and are not removed here.
+          Search Hugging Face, download a GGUF into the LLMCP models folder, and delete files stored there. For vision, download both the chat model and its matching mmproj file into that folder.
         </p>
       </div>
 
