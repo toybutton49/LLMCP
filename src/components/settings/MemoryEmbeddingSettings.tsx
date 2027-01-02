@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { AlertCircle, CheckCircle2, Cpu, FolderSearch, Info, RotateCcw } from 'lucide-react';
 import { isNomicEmbeddingModel } from '../../utils/modelIdResolver';
-import { MEMORY_EMBEDDING_DEFAULTS, RUNTIME_DEFAULTS } from '../../data/runtimeDefaults';
+import { GGUF_SCAN_COPY, MEMORY_EMBEDDING_DEFAULTS, RUNTIME_DEFAULTS } from '../../data/runtimeDefaults';
 import type { MemoryEmbeddingConfig } from '../../utils/workspaceTypes';
 
 interface DiscoveredEmbeddingFile {
@@ -144,7 +144,7 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
         checked: true,
         available: false,
         error: error instanceof Error ? error.message : 'Embedding model check failed.',
-        action: `Select a compatible memory model or add one to ${modelsDirectory}.`
+        action: `Select a compatible memory model or add one to ${GGUF_SCAN_COPY.locationsLabel}.`
       });
     } finally {
       setIsScanningEmbeds(false);
@@ -212,11 +212,11 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
               type="button"
               onClick={() => void refreshEmbeddingDiscovery(true)}
               disabled={isScanningEmbeds}
-              title={`Look in ${modelsDirectory} for compatible memory models`}
+              title={`Look in ${GGUF_SCAN_COPY.locationsLabel} for compatible memory models`}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950 hover:bg-zinc-800 text-xs font-mono text-zinc-300 transition-colors cursor-pointer"
             >
               <FolderSearch className="w-3.5 h-3.5 text-accent" />
-              {isScanningEmbeds ? 'Scanning...' : `Scan ${modelsDirectory}`}
+              {isScanningEmbeds ? 'Scanning...' : GGUF_SCAN_COPY.scanAction}
             </button>
             <button
               type="button"
@@ -261,13 +261,13 @@ export const MemoryEmbeddingSettings: React.FC<MemoryEmbeddingSettingsProps> = (
                 <option key={modelFile} value={modelFile}>
                   {discoveredEmbeddingFiles.some((file) => file.fileName === modelFile)
                     ? modelFile
-                    : `${modelFile} (missing from ${modelsDirectory})`}
+                    : `${modelFile} (missing from local GGUF folders)`}
                 </option>
               ))}
             </select>
             <p className="text-[0.75rem] text-zinc-500 truncate">
               {discoveredEmbeddingFiles.length > 0
-                ? `${discoveredEmbeddingFiles.length} auto-discovered in ${modelsDirectory}`
+                ? `${discoveredEmbeddingFiles.length} auto-discovered in ${GGUF_SCAN_COPY.locationsLabel}`
                 : 'No memory model found'}
             </p>
           </div>

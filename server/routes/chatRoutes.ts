@@ -5,6 +5,7 @@ import { saveLocalDb, type LocalDatabaseSchema } from '../db/localDatabase';
 import { getLlamaCppLoadOptions, resolveModelConfig } from '../db/modelConfigs';
 import { acquireInferenceLock } from '../llamacpp/inferenceLock';
 import { scanLocalFilesystemModels } from '../../server-db';
+import { ggufScanCopyLabel } from '../db/ggufScanRoots';
 import { beginActiveInferenceStream, endActiveInferenceStream, executeLlamaCppLoadWithTtl, refreshActiveTtlTimer } from '../llamacpp/llamaCppTtl';
 import { toLlamaCppTools } from '../llamacpp/llamaCppEngine';
 import {
@@ -30,7 +31,7 @@ import { AppError, toAppErrorPayload } from '../../src/utils/appErrors';
 import { parseChatPromptRequestForHttp } from './chatPromptRequest';
 import { collectRetainedMessageIds, normalizeConversationWithSourceIds, pruneChatHistory } from './chatHistoryPruning';
 import {
-  buildRoundUnifiedSystemPrompt,
+  createChatRoundPromptBuilder,
   buildToolRoundPromptMessages,
   normalizeChatGenerationParams,
   prepareFittedChatRound,
@@ -67,8 +68,8 @@ export function createChatHandler(
     const parsedRequest = parseChatPromptRequestForHttp(req.body, res);
     if (!parsedRequest) return;
     const { sessionId, modelId, messages, enabledPluginIds } = parsedRequest;
-    const { preparedSystemPrompt = '', forceWebGrounding = false } = req.body;
-    const modelsDir = APP_ENV.modelsDir;
+    const { forceWebGrounding = false } = req.body;
+    const scanLocations = ggufScanCopyLabel();
     const discoveredGgufs = scanLocalFilesystemModels().ggufFiles;
     const gen = normalizeChatGenerationParams(req.body as Record<string, unknown>, localDb, sessionId);
     const {
@@ -140,17 +141,17 @@ export function createChatHandler(
     if (!modelId || discoveredGgufs.length === 0) {
       const error = !modelId
         ? 'No chat model is selected. Select a GGUF chat model in Settings > Model.'
-        : `No GGUF chat model files were found in ${modelsDir}.`;
+        : `No GGUF chat model files were found in ${scanLocations}.`;
       serverLogger.error('inference', 'chat.stream.model_unavailable', new Error(error));
       const payload = toAppErrorPayload(new AppError(
         'CHAT_MODEL_UNAVAILABLE',
         'Chat',
         error,
-        `Scan ${modelsDir} and select an available chat model in Settings > Model.`
+        `Scan ${scanLocations} and select an available chat model in Settings > Model.`
       ), {
         code: 'CHAT_MODEL_UNAVAILABLE',
         feature: 'Chat',
-        action: `Scan ${modelsDir} and select an available chat model in Settings > Model.`
+        action: `Scan ${scanLocations} and select an available chat model in Settings > Model.`
       });
       sendEvent('error', { ...payload, error: `${payload.error} Next step: ${payload.action}` });
       res.end();
@@ -245,27 +246,12 @@ export function createChatHandler(
     }
     if (abortController.signal.aborted) return;
 
-    // Rule 8: Never duplicate tool outputs in system prompt when role: 'tool' messages are in conversation
-    const buildCurrentUnifiedPrompt = (
-      includeSystemTools: boolean,
-      compactedSummary = '',
-      generationTokens = effectiveMaxTokens,
-      activeContextBudgetTokens = modelConfig.contextSize,
-      contextPressure?: Parameters<typeof buildRoundUnifiedSystemPrompt>[0]['contextPressure']
-    ) =>
-      buildRoundUnifiedSystemPrompt({
-        preparedSystemPrompt: typeof preparedSystemPrompt === 'string' ? preparedSystemPrompt : '',
-        automaticMemoryContext,
-        toolInvocations,
-        includeSystemTools,
-        compactedSummary,
-        generationTokens,
-        contextWindowTokens: modelConfig.contextSize,
-        activeContextBudgetTokens,
-        contextPressure,
-        gen,
-        startMs
-      });
+    const buildCurrentUnifiedPrompt = createChatRoundPromptBuilder({
+      sessionId, modelId, userPrompt: lastUserMsg, memories: localDb.memories,
+      offeredTools: [MEMORY_PROBE_TOOL_SCHEMA.name, ...buildRuntimeToolSchemas(allowWebSearch).map((tool) => tool.name)],
+      automaticMemoryContext, toolInvocations, gen, startMs,
+      contextWindowTokens: modelConfig.contextSize, maxTokens: effectiveMaxTokens
+    });
 
     let activeStream = false;
     let runtimeModelId = modelId;

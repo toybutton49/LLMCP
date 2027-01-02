@@ -1,6 +1,6 @@
 import React from 'react';
 import { FolderSearch, Sliders } from 'lucide-react';
-import { HARDWARE_DEFAULTS, RUNTIME_DEFAULTS } from '../../data/runtimeDefaults';
+import { GGUF_SCAN_COPY, HARDWARE_DEFAULTS, RUNTIME_DEFAULTS } from '../../data/runtimeDefaults';
 import { DEFAULT_LLAMA_CPP_BASE_URL } from '../../utils/endpointSecurity';
 
 export interface AppSettings {
@@ -124,7 +124,6 @@ export function GgufAndHardwareSection({
   const formatGpuLayers = (layers: number) =>
     layers === HARDWARE_DEFAULTS.minGpuLayers ? 'All available GPU' : layers === 0 ? 'CPU only' : String(layers);
   const contextOptions = buildContextOptions(selectedContext);
-  const cleanModelsDir = modelsDir.endsWith('/') ? modelsDir.slice(0, -1) : modelsDir;
   const sortedDiscoveredGgufs = sortDiscoveredGgufsBySize(discoveredGgufs);
 
   return (
@@ -134,10 +133,10 @@ export function GgufAndHardwareSection({
           <div>
             <h4 className="text-sm font-medium text-zinc-100 flex items-center gap-2">
               <FolderSearch className="w-4 h-4 text-accent" />
-              Available Chat Models (<code className="text-accent font-mono">{modelsDir}</code>)
+              Available Chat Models
             </h4>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Put local <code className="text-zinc-200 font-mono">.gguf</code> chat models in <code className="text-accent font-mono">{modelsDir}</code>, then refresh this list. This screen does not upload model files. Selecting a model applies it to the whole app, and settings save automatically.
+              Refresh looks in <code className="text-accent font-mono">{modelsDir}</code> and additional local folders that exist. Put <code className="text-zinc-200 font-mono">.gguf</code> chat models in those folders. This screen does not upload model files and does not download them. Selecting a model applies it to the whole app, and settings save automatically.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -148,7 +147,7 @@ export function GgufAndHardwareSection({
               data-testid="scan-gguf-dir-button"
               className="px-3.5 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-lg text-xs font-medium transition-colors shrink-0 cursor-pointer"
             >
-              {actionLoading === 'scan-gguf' ? 'Refreshing...' : `Refresh ${modelsDir}`}
+              {actionLoading === 'scan-gguf' ? 'Refreshing...' : GGUF_SCAN_COPY.refreshAction}
             </button>
           </div>
         </div>
@@ -167,8 +166,8 @@ export function GgufAndHardwareSection({
               </label>
               <span className="text-xs text-zinc-400">
                 {discoveredGgufs.length > 0
-                  ? `${discoveredGgufs.length} chat ${discoveredGgufs.length === 1 ? 'model' : 'models'} found in ${cleanModelsDir}`
-                  : `No chat models were found in ${modelsDir}. Add a compatible .gguf file, then refresh.`}
+                  ? `${discoveredGgufs.length} chat ${discoveredGgufs.length === 1 ? 'model' : 'models'} found in ${GGUF_SCAN_COPY.locationsLabel}`
+                  : `No chat models were found in ${GGUF_SCAN_COPY.locationsLabel}. Add a compatible .gguf file, then refresh.`}
               </span>
             </div>
             <select
@@ -186,7 +185,7 @@ export function GgufAndHardwareSection({
               {settings.activeModelId &&
                 !sortedDiscoveredGgufs.some((m) => (m.name || m.id) === settings.activeModelId) && (
                   <option value={settings.activeModelId} disabled>
-                    {settings.activeModelId} (missing from {modelsDir})
+                    {settings.activeModelId} (missing from local GGUF folders)
                   </option>
                 )}
               {sortedDiscoveredGgufs.map((m, idx) => {

@@ -17,6 +17,26 @@ export const RUNTIME_DEFAULTS = {
   maxWorkspacePayloadBytes: 64 * 1024 * 1024
 } as const;
 
+// Local GGUF discovery stays inside explicit roots. Nested publisher/repo layouts need depth 4.
+export const GGUF_SCAN_DEFAULTS = {
+  maxDepth: 4,
+  maxExtraRoots: 16,
+  maxRootPathChars: 500,
+  libraryHomeEnv: 'LLMCP_GGUF_LIBRARY_HOME',
+  wellKnownRelativeRoots: [
+    ['.lmstudio', 'models'],
+    ['.lmstudio', 'hub', 'models'],
+    ['.cache', 'lm-studio', 'models'],
+    ['.cache', 'lm-studio']
+  ]
+} as const;
+
+export const GGUF_SCAN_COPY = {
+  locationsLabel: 'the configured models folder and additional local folders that exist',
+  scanAction: 'Scan local GGUF folders',
+  refreshAction: 'Refresh local models'
+} as const;
+
 export const GENERATION_DEFAULTS = {
   // llama.cpp streams: allow slow prompt processing/model loads, then fail only on silence.
   streamFirstResponseTimeoutMs: 300_000,

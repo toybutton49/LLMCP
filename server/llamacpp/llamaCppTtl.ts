@@ -4,8 +4,9 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
-import { WORKSPACE_ROOT, APP_ENV } from '../config/env';
-import { scanLocalFilesystemModels } from '../../server-db';
+import { APP_ENV } from '../config/env';
+import { resolveDiscoveredGgufFilePath, scanLocalFilesystemModels } from '../../server-db';
+import { ggufScanCopyLabel } from '../db/ggufScanRoots';
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { getModelComparisonStem } from '../../src/utils/modelIdResolver';
 import { DEFAULT_LLAMA_CPP_MODEL_CONFIG, normalizeModelConfigs } from '../db/modelConfigs';
@@ -137,7 +138,7 @@ export function resolveModelFileOnDisk(rawModelId: string): {
       f.id.toLowerCase() === trimmed.toLowerCase() ||
       (targetStem && getModelComparisonStem(f.id) === targetStem)
     ) {
-      const resolvedFull = path.resolve(WORKSPACE_ROOT, f.relativePath);
+      const resolvedFull = resolveDiscoveredGgufFilePath(f);
       if (fs.existsSync(resolvedFull)) {
         return { fullPath: resolvedFull, canonicalId: f.id, fileName: f.fileName };
       }
@@ -254,7 +255,9 @@ export async function executeLlamaCppLoadWithTtl(
         ? cleanModel
         : `${cleanModel}.gguf`;
   const modelsDir = APP_ENV.modelsDir;
-  const relativeModelPath = `${modelsDir.endsWith('/') ? modelsDir.slice(0, -1) : modelsDir}/${fileName}`;
+  const scanLocations = ggufScanCopyLabel();
+  const relativeModelPath = resolvedOnDisk?.fullPath
+    || `${modelsDir.endsWith('/') ? modelsDir.slice(0, -1) : modelsDir}/${fileName}`;
   const ctxSize = options?.contextSize || DEFAULT_LLAMA_CPP_MODEL_CONFIG.contextSize;
   const command = `POST ${baseUrl}/models/load`;
   const now = new Date().toISOString();
@@ -279,7 +282,7 @@ export async function executeLlamaCppLoadWithTtl(
       modelPath: relativeModelPath,
       ttlSeconds: boundedTtl,
       command,
-      error: `Model file ${relativeModelPath} not found on disk yet. Place the .gguf file in ${modelsDir}.`,
+      error: `Model file ${relativeModelPath} not found on disk yet. Place the .gguf file in ${scanLocations}.`,
       executedAt: now
     };
   }
@@ -341,7 +344,7 @@ export async function executeLlamaCppLoadWithTtl(
       : undefined,
     error: modelExistsOnDisk
       ? undefined
-      : `Model file ${relativeModelPath} not found on disk yet. Place the .gguf file in ${modelsDir}.`,
+      : `Model file ${relativeModelPath} not found on disk yet. Place the .gguf file in ${scanLocations}.`,
     executedAt: now
   };
 }
