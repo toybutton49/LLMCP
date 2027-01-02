@@ -496,10 +496,10 @@ test('chat route streams a tool round followed by the model answer', async (t) =
       id: `m-${i}`, role: i % 2 ? 'assistant' : 'user',
       content: `Earlier turn ${i}: sapphire archive context.`
     })),
-    memories: [{
+    memories: (db.memories = [{
       id: 'm', key: 'Rule', fact: 'Use the secret sapphire protocol.',
       category: 'constraint', isActive: true
-    }],
+    }]),
     activeProviderId: 'llamacpp', activeModelId: 'chat-route-test'
   });
   Object.assign(req.body, buildChatContextPayload(turn), { enabledPluginIds: [], thinkingEnabled: true });

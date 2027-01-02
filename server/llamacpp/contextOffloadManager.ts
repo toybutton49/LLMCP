@@ -1,6 +1,7 @@
 import type { LocalDatabaseSchema } from '../db/localDatabase';
 import { resolveModelConfig } from '../db/modelConfigs';
 import { APP_ENV } from '../config/env';
+import { ggufScanCopyLabel } from '../db/ggufScanRoots';
 import { serverLogger } from '../config/logger';
 import { MEMORY_EMBEDDING_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { getNeuralEmbeddingHash, octoVectorDb } from '../../src/utils/memory/octoVectorDatabase';
@@ -197,7 +198,7 @@ export class ContextOffloadManager {
       }
       const model = this.dependencies.resolveModel(localDb.memoryEmbeddingConfig.embeddingModel || '');
       if (!model) {
-        const error = `Required Nomic embedding model is missing or not selected in ${APP_ENV.modelsDir}: "${localDb.memoryEmbeddingConfig.embeddingModel || ''}".`;
+        const error = `Required Nomic embedding model is missing or not selected in ${ggufScanCopyLabel()}: "${localDb.memoryEmbeddingConfig.embeddingModel || ''}".`;
         this.nextAttemptAt = Date.now() + APP_ENV.offloadRetryDelayMs;
         this.setStatus({ state: 'blocked', staleRecords: staleConversationRecords.length, lastError: error });
         serverLogger.warn('context', 'Context-length indexing is waiting for an embedding model.', { staleRecords: staleConversationRecords.length });
@@ -313,7 +314,7 @@ export class ContextOffloadManager {
       const records = this.collectReindexRecords(localDb);
       const model = this.dependencies.resolveModel(localDb.memoryEmbeddingConfig.embeddingModel || '');
       if (!model) {
-        throw new Error(`Required Nomic embedding model is missing or not selected in ${APP_ENV.modelsDir}: "${localDb.memoryEmbeddingConfig.embeddingModel || ''}".`);
+        throw new Error(`Required Nomic embedding model is missing or not selected in ${ggufScanCopyLabel()}: "${localDb.memoryEmbeddingConfig.embeddingModel || ''}".`);
       }
       let done = 0;
       this.reindexStatus = { ...this.reindexStatus, total: records.length, done };

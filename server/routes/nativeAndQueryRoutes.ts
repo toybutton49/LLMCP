@@ -4,6 +4,7 @@ import { sanitizeJsonObject, sanitizeLoopbackEndpoint } from '../../src/utils/en
 import { GENERATION_DEFAULTS } from '../../src/data/runtimeDefaults';
 import { getLocalDbRelativePath, LocalDatabaseSchema, saveLocalDb, scanLocalFilesystemModels } from '../../server-db';
 import { APP_ENV } from '../config/env';
+import { ggufScanCopyLabel } from '../db/ggufScanRoots';
 import { getLlamaCppLoadOptions, getMaxCpuThreads, normalizeModelConfigs, resolveModelConfig } from '../db/modelConfigs';
 import { isInferenceLocked, tryAcquireInferenceLock } from '../llamacpp/inferenceLock';
 import { discoverInstalledModels } from '../llamacpp/llamaCppEngine';
@@ -180,10 +181,11 @@ export function registerNativeAndQueryRoutes(
   app.get('/api/native/models', asyncRoute(async (_req, res) => {
     const localDb = getLocalDb();
     const discovered = await discoverInstalledModels(localDb);
-    const { ggufFiles, embeddingModels, embeddingFiles, octoHeartModel, modelsDirectory } = scanLocalFilesystemModels();
+    const { ggufFiles, embeddingModels, embeddingFiles, octoHeartModel, modelsDirectory, scannedFolders, scanLocations, filenameCollisions } = scanLocalFilesystemModels();
     const activeLoaded = getActiveLoadedLlamaModel();
     res.json({
       engine: 'llama.cpp-gguf-core', modelsDirectory, octoHeartModel,
+      scannedFolders, scanLocations, filenameCollisions,
       embeddingModels: discovered.embeddingModels || embeddingModels, embeddingFiles,
       models: discovered.ggufModels.map((id) => {
         const matchedFile = ggufFiles.find((f) => f.id === id || f.fileName.startsWith(id));
@@ -200,6 +202,7 @@ export function registerNativeAndQueryRoutes(
     const localDb = getLocalDb();
     const scanResult = scanLocalFilesystemModels();
     const modelsDir = scanResult.modelsDirectory;
+    const scanLocations = scanResult.scanLocations || ggufScanCopyLabel();
     const merged = deduplicateExactModelIds(scanResult.ggufModels);
     localDb.engineSettings.customGgufModels = merged;
     if (localDb.memoryEmbeddingConfig) {
@@ -213,20 +216,24 @@ export function registerNativeAndQueryRoutes(
     res.json({
       ok: true, scannedDir: modelsDir, scannedFolder: modelsDir,
       modelsDirectory: modelsDir,
+      scannedFolders: scanResult.scannedFolders,
+      scanLocations,
+      filenameCollisions: scanResult.filenameCollisions,
       models: merged, ggufFiles: scanResult.ggufFiles,
       embeddingModels: scanResult.embeddingModels, embeddingFiles: scanResult.embeddingFiles,
       octoHeartModel: scanResult.octoHeartModel,
       rejectedFiles: scanResult.rejectedFiles,
       message: (merged.length > 0 || scanResult.embeddingModels.length > 0
-        ? `Discovered ${merged.length} reasoning .gguf model(s) and ${scanResult.embeddingModels.length} embedding .gguf model(s) in ${modelsDir}.`
-        : `Zero valid .gguf files found in ${modelsDir}. Place a quantized .gguf model file inside ${modelsDir}.`) +
+        ? `Discovered ${merged.length} reasoning .gguf model(s) and ${scanResult.embeddingModels.length} embedding .gguf model(s) in ${scanLocations}.`
+        : `Zero valid .gguf files found in ${scanLocations}. Place a quantized .gguf model file in the configured models folder or an additional local folder, then scan again.`) +
+        scanResult.filenameCollisions.map((collision) => ` Kept "${collision.fileName}" from ${collision.keptPath}; skipped duplicate in ${collision.skippedPath}.`).join('') +
         scanResult.rejectedFiles.map((file) => ` Rejected "${file.fileName}": ${file.error}`).join('')
     });
   }));
 
   app.post('/api/native/import-gguf', (_req, res) => {
     res.status(410).json({
-      error: `Model metadata does not upload weights. Copy a compatible GGUF file into ${APP_ENV.modelsDir} and scan the directory.`
+      error: `Model metadata does not upload weights and does not download them. Copy a compatible GGUF file into ${ggufScanCopyLabel()} and scan again.`
     });
   });
 

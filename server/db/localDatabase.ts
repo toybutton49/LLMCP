@@ -19,6 +19,7 @@ import { clampTtsSpeed, isKnownKokoroVoice } from '../../src/utils/ttsText';
 import { readMemoryEmbeddingConfigSource, stripLegacyWorkspaceFields } from '../../src/utils/legacyWorkspaceFields';
 import { atomicWriteJsonFile, readSettingsDatabase, writeSettingsDatabase } from './settingsStore';
 import { scanLocalFilesystemModels } from './modelScanner';
+import { normalizeExtraGgufScanRoots } from './ggufScanRoots';
 
 export { readMemoryEmbeddingConfigSource, stripLegacyWorkspaceFields };
 
@@ -36,6 +37,7 @@ export interface LocalEngineSettings {
   modelTtlSeconds?: number;
   modelConfigs?: Record<string, LlamaCppModelConfig>;
   customGgufModels: string[];
+  extraGgufScanRoots?: string[];
   preferredLocalPort: number;
   databaseFilePath?: string;
   ttsModelId?: string;
@@ -199,6 +201,7 @@ const DEFAULT_DB: LocalDatabaseSchema = {
     modelTtlSeconds: APP_ENV.modelTtlSeconds,
     modelConfigs: {},
     customGgufModels: [],
+    extraGgufScanRoots: [],
     preferredLocalPort: APP_ENV.port,
     databaseFilePath: APP_ENV.localDbPath,
     ttsModelId: TTS_DEFAULTS.modelId,
@@ -400,6 +403,7 @@ export function ensureLocalDb(): LocalDatabaseSchema {
             : APP_ENV.modelTtlSeconds,
         modelConfigs: normalizeModelConfigs(rawEngine.modelConfigs),
         customGgufModels,
+        extraGgufScanRoots: normalizeExtraGgufScanRoots(rawEngine.extraGgufScanRoots),
         preferredLocalPort:
           typeof rawEngine.preferredLocalPort === 'number' &&
           rawEngine.preferredLocalPort >= RUNTIME_DEFAULTS.minPort &&
@@ -492,6 +496,7 @@ export function saveLocalDb(nextState: LocalDatabaseSchema): void {
     if (target !== current.dbFile) readSettingsDatabase(target);
     nextState.engineSettings.databaseFilePath = normalizedRel;
     nextState.engineSettings.modelConfigs = normalizeModelConfigs(nextState.engineSettings.modelConfigs);
+    nextState.engineSettings.extraGgufScanRoots = normalizeExtraGgufScanRoots(nextState.engineSettings.extraGgufScanRoots);
     atomicWriteDbFile(target, path.dirname(target), nextState);
     writeSettingsDatabase(target, nextState);
     if (target !== current.dbFile) {
